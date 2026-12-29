@@ -72,7 +72,7 @@ export function ChangePasswordForm() {
 
             <Button
               type="submit"
-              disabled={isSubmitting}
+              loading={isSubmitting}
               data-testid="change-password-submit-button"
               className="h-11 w-full md:h-9 md:w-auto"
             >

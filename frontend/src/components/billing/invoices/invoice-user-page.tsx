@@ -1,4 +1,5 @@
 import { useState, useMemo, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { type ColumnDef } from '@tanstack/react-table'
 import { Download, ExternalLink, Eye } from 'lucide-react'
@@ -11,6 +12,8 @@ import { ListPagination } from '@/components/shared'
 import type { InvoiceResponse } from '@/lib/api-generated'
 import { formatDate } from '@/lib/date-utils'
 import { myInvoiceListQueryOptions } from '@/data/invoice-query-options'
+import { userFeatureAvailabilityQueryOptions } from '@/data/query-options'
+import { canViewPurchases } from '@/lib/points-entry'
 import {
   formatInvoiceAmount,
   getProviderLabel,
@@ -218,12 +221,14 @@ export function InvoiceUserPage({
   const [page, setPage] = useState(0)
   const { downloadingInvoiceIds, downloadPdf } = useInvoicePdfDownload()
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, refetch } = useQuery(
     myInvoiceListQueryOptions(realmId, {
       page,
       pageSize: INVOICE_PAGE_SIZE,
     })
   )
+  const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
+  const showViewPurchasesAction = canViewPurchases(features?.user)
 
   const invoices = data?.data ?? []
   const total = data?.total ?? 0
@@ -252,8 +257,18 @@ export function InvoiceUserPage({
             data={invoices}
             isLoading={isLoading}
             error={error instanceof Error ? error : error ? new Error(String(error)) : undefined}
+            onRetry={() => refetch()}
             loadingMessage={m['billing.invoice_loading']()}
             emptyMessage={m['billing.invoice_empty_user_hint']()}
+            emptyAction={
+              showViewPurchasesAction ? (
+                <Button asChild variant="outline">
+                  <Link to="/$realmId/user/subscription-history" params={{ realmId }}>
+                    {m['purchase.history']()}
+                  </Link>
+                </Button>
+              ) : undefined
+            }
             data-testid="invoice-user-table"
           />
         </div>

@@ -18,6 +18,7 @@ import { QUERY_KEYS } from '@/lib/constants'
 import { z } from 'zod'
 import { Loader2, ArrowLeft } from 'lucide-react'
 import type { EnableTotpResponse, VerifyTotpSetupResponse } from '@/lib/api-generated'
+import { m } from '@/paraglide/messages'
 
 type SetupStep = 'password' | 'qr-code' | 'verify'
 
@@ -28,7 +29,7 @@ const STEP_NUMBER: Record<SetupStep, number> = {
 }
 
 const passwordSchema = z.object({
-  password: z.string().min(1, 'Password is required'),
+  password: z.string().min(1, m['profile.totp_password_required']()),
 })
 
 export function TotpSetupPage() {
@@ -51,7 +52,7 @@ export function TotpSetupPage() {
       }
       return response.data as EnableTotpResponse
     },
-    getSuccessMessage: () => 'TOTP secret generated successfully',
+    getSuccessMessage: () => m['profile.totp_setup_generated_success'](),
     onSuccess: (data) => {
       setSetupData({
         secret: data.secret,
@@ -83,7 +84,7 @@ export function TotpSetupPage() {
       return response.data as VerifyTotpSetupResponse
     },
     invalidateQueries: [[QUERY_KEYS.TOTP_STATUS]],
-    getSuccessMessage: () => 'TOTP enabled successfully',
+    getSuccessMessage: () => m['profile.totp_setup_enabled_success'](),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.TOTP_STATUS] })
       navigate({ to: realmPath(realmContext, '/user/security') })
@@ -110,19 +111,19 @@ export function TotpSetupPage() {
           size="icon"
           onClick={() => navigate({ to: realmPath(realmContext, '/user/security') })}
           data-testid="totp-setup-back-to-security"
-          aria-label="Back to security settings"
+          aria-label={m['profile.totp_setup_back_to_security']()}
         >
           <ArrowLeft className="h-5 w-5" />
         </Button>
         <div className="flex-1">
           <h1 className="text-xl font-semibold tracking-tight" data-testid="totp-setup-page-title">
-            Set Up Two-Factor Authentication
+            {m['profile.totp_setup_title']()}
           </h1>
           <p
             className="text-sm text-muted-foreground mt-1"
             data-testid="totp-setup-page-description"
           >
-            Step {currentStepNumber} of 3
+            {m['profile.totp_setup_step_of']({ step: currentStepNumber })}
           </p>
         </div>
       </div>
@@ -154,7 +155,7 @@ export function TotpSetupPage() {
             aria-labelledby="totp-password-heading"
           >
             <p id="totp-password-heading" className="text-sm text-muted-foreground">
-              Enter your current password to begin setting up two-factor authentication.
+              {m['profile.totp_setup_password_heading']()}
             </p>
             <AppForm>
               <form
@@ -168,7 +169,9 @@ export function TotpSetupPage() {
                 <passwordForm.Field name="password">
                   {(field) => (
                     <div className="space-y-2">
-                      <Label htmlFor="totp-password">Current Password</Label>
+                      <Label htmlFor="totp-password">
+                        {m['profile.totp_setup_password_label']()}
+                      </Label>
                       <PasswordInput
                         id="totp-password"
                         value={field.state.value ?? ''}
@@ -180,7 +183,7 @@ export function TotpSetupPage() {
                         aria-required="true"
                       />
                       <p id="totp-password-hint" className="text-xs text-muted-foreground">
-                        Enter your password to generate a TOTP secret
+                        {m['profile.totp_setup_password_hint']()}
                       </p>
                       {(field.state.meta.isTouched || passwordForm.state.isSubmitted) &&
                         field.state.meta.errors.length > 0 && (
@@ -208,8 +211,7 @@ export function TotpSetupPage() {
             aria-labelledby="totp-qr-heading"
           >
             <p id="totp-qr-heading" className="text-sm text-muted-foreground">
-              Scan the QR code below with your authenticator app (e.g., Google Authenticator,
-              Authy).
+              {m['profile.totp_setup_qr_heading']()}
             </p>
 
             <div className="flex justify-center">
@@ -218,7 +220,7 @@ export function TotpSetupPage() {
                 data-testid="totp-qr-code-container"
                 data-secret={setupData.secret}
                 role="img"
-                aria-label="QR code for TOTP setup"
+                aria-label={m['profile.totp_setup_qr_alt']()}
               >
                 <QRCodeCanvas
                   value={setupData.qrCodeUrl}
@@ -245,7 +247,7 @@ export function TotpSetupPage() {
                 data-testid="totp-saved-backup-codes-label"
                 id="saved-backup-codes-label"
               >
-                I have saved my backup codes in a secure location
+                {m['profile.totp_setup_saved_codes_label']()}
               </Label>
             </div>
           </div>
@@ -259,11 +261,13 @@ export function TotpSetupPage() {
             aria-labelledby="totp-verify-heading"
           >
             <p id="totp-verify-heading" className="text-sm text-muted-foreground">
-              Enter the 6-digit verification code from your authenticator app to complete setup.
+              {m['profile.totp_setup_verify_heading']()}
             </p>
 
             <div className="space-y-2">
-              <Label htmlFor="totp-verification-code">Verification Code</Label>
+              <Label htmlFor="totp-verification-code">
+                {m['profile.verification_code_label']()}
+              </Label>
               <OtpCodeInput
                 value={verificationCode}
                 onChange={setVerificationCode}
@@ -279,7 +283,7 @@ export function TotpSetupPage() {
                 aria-live="polite"
               >
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                Verifying code...
+                {m['profile.totp_setup_verifying_code']()}
               </div>
             )}
           </div>
@@ -289,7 +293,7 @@ export function TotpSetupPage() {
       <div
         className="flex flex-wrap justify-between gap-2 pt-4"
         role="navigation"
-        aria-label="TOTP setup navigation"
+        aria-label={m['profile.totp_setup_nav_aria']()}
       >
         {step === 'password' && (
           <>
@@ -298,15 +302,15 @@ export function TotpSetupPage() {
               onClick={() => passwordForm.handleSubmit()}
               disabled={generateMutation.isSubmitting}
               data-testid="totp-setup-generate-button"
-              aria-label="Generate QR code for TOTP setup"
+              aria-label={m['profile.totp_setup_generate_aria']()}
             >
               {generateMutation.isSubmitting ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" aria-hidden="true" />
-                  Generating...
+                  {m['profile.totp_setup_generating']()}
                 </>
               ) : (
-                'Generate QR Code'
+                m['profile.totp_setup_generate']()
               )}
             </Button>
           </>
@@ -322,17 +326,17 @@ export function TotpSetupPage() {
                 setSavedBackupCodes(false)
               }}
               data-testid="totp-setup-back-button"
-              aria-label="Go back to password step"
+              aria-label={m['profile.totp_setup_back_to_password_aria']()}
             >
-              Back
+              {m['common.back']()}
             </Button>
             <Button
               onClick={() => setStep('verify')}
               disabled={!savedBackupCodes}
               data-testid="totp-setup-next-button"
-              aria-label="Proceed to verification step"
+              aria-label={m['profile.totp_setup_next_aria']()}
             >
-              Next
+              {m['profile.totp_setup_next']()}
             </Button>
           </>
         )}
@@ -343,9 +347,9 @@ export function TotpSetupPage() {
               variant="outline"
               onClick={() => setStep('qr-code')}
               data-testid="totp-verify-back-button"
-              aria-label="Go back to QR code step"
+              aria-label={m['profile.totp_setup_back_to_qr_aria']()}
             >
-              Back
+              {m['common.back']()}
             </Button>
             <Button
               onClick={() => {
@@ -358,15 +362,15 @@ export function TotpSetupPage() {
               }}
               disabled={isVerifyDisabled}
               data-testid="totp-verify-submit-button"
-              aria-label="Verify and enable TOTP authentication"
+              aria-label={m['profile.totp_setup_verify_aria']()}
             >
               {verifyMutation.isSubmitting ? (
                 <>
                   <Loader2 className="h-4 w-4 mr-2 animate-spin" aria-hidden="true" />
-                  Verifying...
+                  {m['profile.totp_verifying']()}
                 </>
               ) : (
-                'Verify & Enable'
+                m['profile.totp_setup_verify_enable']()
               )}
             </Button>
           </>
@@ -461,7 +465,7 @@ function OtpCodeInput({
             focus:border-primary focus:ring-2 focus:ring-primary/20 focus:outline-none
             transition-all disabled:cursor-not-allowed disabled:border-transparent disabled:bg-muted disabled:text-muted-foreground
             md:w-12 md:h-14 md:text-2xl"
-          aria-label={`Digit ${index + 1}`}
+          aria-label={m['profile.totp_setup_digit_aria']({ digit: index + 1 })}
         />
       ))}
     </div>

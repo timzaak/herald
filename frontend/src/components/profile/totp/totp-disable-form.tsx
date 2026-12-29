@@ -105,7 +105,7 @@ export function TotpDisableForm({ onSuccess, onCancel, isForceTotpEnabled }: Tot
             <Button
               type="submit"
               variant="destructive"
-              disabled={isSubmitting}
+              loading={isSubmitting}
               data-testid="totp-disable-submit-button"
             >
               {getSubmitButtonText(isSubmitting)}

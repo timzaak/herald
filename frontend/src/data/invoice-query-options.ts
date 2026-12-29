@@ -1,4 +1,4 @@
-import { queryOptions } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions } from '@tanstack/react-query'
 import {
   listInvoices,
   getInvoice,
@@ -127,6 +127,7 @@ export function myInvoiceListQueryOptions(
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_2_MIN,
     gcTime: GC_TIME_5_MIN,
+    placeholderData: keepPreviousData,
   })
 }
 

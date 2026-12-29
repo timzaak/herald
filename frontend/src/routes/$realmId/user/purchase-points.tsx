@@ -1,6 +1,6 @@
 import { m } from '@/paraglide/messages'
 import { useState, useEffect, useMemo } from 'react'
-import { createFileRoute, useNavigate, useRouter } from '@tanstack/react-router'
+import { createFileRoute, Link, useNavigate, useRouter } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import { AlertCircle, ArrowLeft, ArrowRight, Loader2, CheckCircle2, XCircle } from 'lucide-react'
@@ -83,8 +83,12 @@ export function PurchasePointsRoute() {
   if (!clientAppId) {
     return (
       <div className="container" data-testid="purchase-points-page">
-        <div className="p-4 text-center text-muted-foreground" data-testid="no-client-app-message">
-          {m['billing.subscription_no_client_app']()}
+        <div
+          className="space-y-1 p-4 text-center text-muted-foreground"
+          data-testid="no-client-app-message"
+        >
+          <p>{m['billing.subscription_no_client_app']()}</p>
+          <p className="text-sm">{m['billing.subscription_no_client_app_hint']()}</p>
         </div>
       </div>
     )
@@ -544,10 +548,16 @@ export function PurchasePointsPage({
               />
             ) : !hasAnyOptions ? (
               <div
-                className="rounded-lg border border-dashed p-8 text-center text-muted-foreground"
+                className="space-y-3 rounded-lg border border-dashed p-8 text-center text-muted-foreground"
                 data-testid="purchase-empty-state"
               >
-                {m['points.purchase_no_mappings']()}
+                <p>{m['points.purchase_no_mappings']()}</p>
+                <p className="text-sm">{m['points.purchase_no_mappings_hint']()}</p>
+                <Button variant="outline" asChild>
+                  <Link to="/$realmId/user/subscription-history" params={{ realmId }}>
+                    {m['purchase.history']()}
+                  </Link>
+                </Button>
               </div>
             ) : (
               <>
@@ -619,6 +629,7 @@ export function PurchasePointsPage({
               availableProviders={
                 providers?.filter((p) => p.platform === selectedOption?.paymentProvider) ?? []
               }
+              isLoading={providersLoading}
               selectedProvider={selectedOption?.paymentProvider ?? null}
               onSelect={() => {
                 /* provider is derived from the selected price; no-op */

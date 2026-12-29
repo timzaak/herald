@@ -77,7 +77,12 @@ export function TotpStatusCard({ onEnable, onDisable, onRegenerate }: TotpStatus
           <Button variant="outline" onClick={onRegenerate} data-testid="totp-regenerate-button">
             {m['profile.totp_regenerate_codes_button']()}
           </Button>
-          <Button variant="destructive" onClick={onDisable} data-testid="totp-disable-button">
+          <Button
+            variant="destructive"
+            className="h-11 md:h-8"
+            onClick={onDisable}
+            data-testid="totp-disable-button"
+          >
             {m['profile.totp_disable_button']()}
           </Button>
         </div>

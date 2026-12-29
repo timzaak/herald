@@ -107,7 +107,8 @@ function SelfServiceAttributesFormInner({ entries }: { entries: UserAttributeEnt
       )}
       <Button
         onClick={handleSubmit}
-        disabled={mutation.isPending || !hasChanges}
+        disabled={!hasChanges}
+        loading={mutation.isPending}
         data-testid="self-service-attributes-save-button"
       >
         {mutation.isPending ? m['user_attributes.saving']() : m['common.save']()}

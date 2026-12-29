@@ -52,7 +52,7 @@ export function ProfileIndex() {
                 <Button
                   variant="link"
                   size="sm"
-                  className="h-auto p-0"
+                  className="h-auto min-h-11 p-0 md:min-h-6"
                   data-testid="change-email-button"
                   onClick={() => setChangeEmailOpen(true)}
                 >

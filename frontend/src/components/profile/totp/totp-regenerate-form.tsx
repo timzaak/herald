@@ -141,7 +141,7 @@ export function TotpRegenerateForm({ onSuccess, onCancel }: TotpRegenerateFormPr
               </Button>
               <Button
                 type="submit"
-                disabled={regenerateMutation.isSubmitting}
+                loading={regenerateMutation.isSubmitting}
                 data-testid="totp-regenerate-submit-button"
               >
                 {getSubmitButtonText(regenerateMutation.isSubmitting, 'confirm')}

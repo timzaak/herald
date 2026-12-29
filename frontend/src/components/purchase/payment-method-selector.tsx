@@ -1,12 +1,13 @@
 import { m } from '@/paraglide/messages'
 import { type PaymentProviderInfo } from '@/lib/api-generated'
 import { Card, CardContent } from '@/components/ui/card'
-import { Check } from 'lucide-react'
+import { Check, Loader2 } from 'lucide-react'
 import { formatProviderName } from '@/components/billing/format-provider-name'
 import { handleButtonKeyActivation } from '@/components/shared'
 
 interface PaymentMethodSelectorProps {
   availableProviders: PaymentProviderInfo[]
+  isLoading?: boolean
   selectedProvider: string | null
   onSelect: (provider: string) => void
   disabled?: boolean
@@ -14,14 +15,31 @@ interface PaymentMethodSelectorProps {
 
 export function PaymentMethodSelector({
   availableProviders,
+  isLoading = false,
   selectedProvider,
   onSelect,
   disabled = false,
 }: PaymentMethodSelectorProps) {
+  // The providers list is still resolving — an empty array here means "not
+  // loaded yet", not "no providers"; rendering the empty state would be a
+  // false dead end.
+  if (isLoading) {
+    return (
+      <div
+        className="flex items-center justify-center gap-2 rounded-lg border border-dashed p-8 text-muted-foreground"
+        data-testid="payment-method-selector-loading"
+      >
+        <Loader2 className="h-5 w-5 animate-spin" />
+        {m['common.loading']()}
+      </div>
+    )
+  }
+
   if (availableProviders.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed p-8 text-center text-muted-foreground">
-        {m['points.payment_no_providers']()}
+      <div className="space-y-1 rounded-lg border border-dashed p-8 text-center text-muted-foreground">
+        <p>{m['points.payment_no_providers']()}</p>
+        <p className="text-sm">{m['points.payment_no_providers_hint']()}</p>
       </div>
     )
   }

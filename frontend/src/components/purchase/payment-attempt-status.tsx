@@ -161,7 +161,7 @@ export function PaymentAttemptStatus({
   const renderRedirectPrompt = (providerName: string, checkoutUrl: string) => (
     <div data-testid="payment-redirect-prompt" className="space-y-4">
       <div className="flex items-center gap-3">
-        <Clock className="h-8 w-8 text-warning animate-pulse" />
+        <Clock className="h-8 w-8 text-warning" />
         <div>
           <h3 className="font-semibold text-lg">{m['points.payment_redirect_title']()}</h3>
           <p className="text-sm text-muted-foreground">
@@ -242,7 +242,7 @@ export function PaymentAttemptStatus({
         return (
           <div data-testid="payment-status-pending" className="space-y-4">
             <div className="flex items-center gap-3">
-              <Clock className="h-8 w-8 text-warning animate-pulse" />
+              <Clock className="h-8 w-8 text-warning" />
               <div>
                 <h3 className="font-semibold text-lg">{m['points.payment_pending_title']()}</h3>
                 <p className="text-sm text-muted-foreground">

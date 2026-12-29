@@ -58,7 +58,7 @@ export function NicknameEditForm({ initialNickname }: NicknameEditFormProps) {
         />
         <Button
           type="submit"
-          disabled={isSubmitting}
+          loading={isSubmitting}
           data-testid="nickname-save-button"
           className="h-9 w-full md:w-auto"
         >
