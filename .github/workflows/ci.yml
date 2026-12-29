@@ -118,8 +118,6 @@ jobs:
     needs: detect-changes
     if: github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.backend == 'true'
     uses: ./.github/workflows/backend-test.yml
-    with:
-      shards: 20
 
   frontend-ci:
     name: Frontend CI

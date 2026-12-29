@@ -5,12 +5,6 @@ on:
   # Reusable by ci.yml on push/PR so manual/t-release full runs and CI gates
   # share one sharded definition.
   workflow_call:
-    inputs:
-      shards:
-        description: 'Number of deterministic nextest hash partitions'
-        required: false
-        type: number
-        default: 20
   # schedule:
   #   - cron: "0 17 * * *"  # UTC 17:00 = 北京时间 01:00
 
@@ -47,7 +41,7 @@ jobs:
           fi
 
   nextest:
-    name: Nextest (shard ${{ matrix.shard }}/${{ inputs.shards || 20 }})
+    name: Nextest (shard ${{ matrix.shard }}/20)
     needs: [check-backend-changes]
     if: >-
       always() &&
@@ -91,8 +85,8 @@ jobs:
           # never contend on identical cache uploads.
           save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
 
-      - name: Run nextest shard ${{ matrix.shard }}/${{ inputs.shards || 20 }}
-        run: python scripts/backend-test.py -- --workspace --partition hash:${{ matrix.shard }}/${{ inputs.shards || 20 }}
+      - name: Run nextest shard ${{ matrix.shard }}/20
+        run: python scripts/backend-test.py -- --workspace --partition hash:${{ matrix.shard }}/20
 
       # The Rust SDK's wiremock unit tests used to run via the backend
       # workspace's `nextest --workspace`; the crate is standalone now.
