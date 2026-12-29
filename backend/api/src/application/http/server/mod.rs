@@ -1033,9 +1033,39 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
         // MCP protocol endpoint (not a REST resource): no OpenAPI, own OAuth
         // resource-server middleware; merged so the middleware sees the full
         // /mcp/{realmId} path and the outer layers still apply.
-        .merge(super::mcp::create_mcp_router((*state).clone()));
+        .merge(super::mcp::create_mcp_router((*state).clone()))
+        .merge(enterprise_identity_routes_if_enabled((*state).clone()));
 
     router.merge(billing_test_routes)
+}
+
+fn enterprise_identity_routes_if_enabled(state: AppState) -> Router<AppState> {
+    use axum::middleware::from_fn_with_state;
+
+    if !state.enterprise_identity_enabled {
+        return Router::new();
+    }
+
+    Router::new()
+        .nest(
+            "/api/admin/enterprise-identity",
+            herald_api_admin::enterprise_identity::router()
+                .layer(axum::middleware::from_fn(require_admin_console_token))
+                .layer(from_fn_with_state(state, inject_token_identity)),
+        )
+        .nest(
+            "/api/auth/enterprise",
+            herald_api_auth::enterprise_pending::router(),
+        )
+        .nest("/api/auth/saml", herald_api_auth::saml_login::router())
+        .nest(
+            "/api/auth/org-ldap",
+            herald_api_auth::org_ldap_login::router(),
+        )
+        .nest(
+            "/scim/v2/{realmId}/{orgId}",
+            herald_api_auth::scim::router(),
+        )
 }
 
 /// Health check endpoint for monitoring and orchestration

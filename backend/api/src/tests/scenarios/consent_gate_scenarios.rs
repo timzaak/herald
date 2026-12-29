@@ -233,7 +233,7 @@ async fn current_version_ids(ctx: &TestContext, realm_id: &str) -> Vec<(Agreemen
 }
 
 /// Admin-publish a new custom version of the agreement type and return the newly minted version_id.
-async fn publish_new_version_as_admin(
+pub(super) async fn publish_new_version_as_admin(
     ctx: &TestContext,
     _realm_id: &str,
     agreement_type: &str,
@@ -795,7 +795,7 @@ async fn test_consent_required_appears_only_when_flag_true(ctx: &mut TestContext
 }
 
 /// Upsert the realm's legal consent switch row directly (admin HTTP face covered in legal_http_scenarios.rs).
-async fn set_legal_consent_switch(ctx: &TestContext, realm_id: &str, enabled: bool) {
+pub(super) async fn set_legal_consent_switch(ctx: &TestContext, realm_id: &str, enabled: bool) {
     sqlx::query(
         "INSERT INTO realm_config (realm_id, config_type, config_key, config_value, enabled)
          VALUES ($1, 'legal', 'settings', $2, true)

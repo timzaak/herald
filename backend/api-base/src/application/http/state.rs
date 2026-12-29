@@ -318,4 +318,9 @@ pub struct AppState {
     /// CIMD metadata fetcher as a trait object so scenario tests replace it with a stub.
     pub cimd_metadata_fetcher:
         std::sync::Arc<dyn herald_core::domain::client::cimd::CimdMetadataFetcher>,
+
+    pub enterprise_identity_enabled: bool,
+
+    pub enterprise_identity_repo:
+        Arc<herald_core::infrastructure::enterprise_identity::PostgresEnterpriseIdentityRepository>,
 }

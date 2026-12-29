@@ -529,6 +529,13 @@ pub async fn build_app_state_with_migrations(
         .build()
         .map_err(|e| anyhow::anyhow!("Failed to build HTTP client: {}", e))?;
 
+    let enterprise_identity_repo = Arc::new(
+        herald_core::infrastructure::enterprise_identity::PostgresEnterpriseIdentityRepository::new(
+            pg_pool.clone(),
+            jwt_secret.clone(),
+        ),
+    );
+
     let state = Arc::new(AppState {
         service: application_service,
         pool: pg_pool.clone(),
@@ -587,6 +594,8 @@ pub async fn build_app_state_with_migrations(
         org_service,
         webhook_outbound: webhook_outbound_service,
         user_attribute_service,
+        enterprise_identity_enabled: config.enterprise_identity.enabled,
+        enterprise_identity_repo,
     });
 
     // Initialize the Redis Function libraries (no-ops on the memory backend,

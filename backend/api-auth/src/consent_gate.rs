@@ -243,6 +243,54 @@ pub async fn record_oauth_callback_consent(
     }
 }
 
+/// Called only after an enterprise session or authorization code was issued.
+/// A failed write is retried naturally on the next successful enterprise login.
+pub(crate) async fn record_enterprise_login_consent(
+    state: &AppState,
+    realm_id: &str,
+    user_id: Uuid,
+) {
+    if !legal_consent_enabled_or_default(state, realm_id).await {
+        return;
+    }
+    let status = match state.legal_service.consent_status(user_id, realm_id).await {
+        Ok(status) => status,
+        Err(error) => {
+            tracing::warn!(%error, %user_id, %realm_id, "Enterprise consent status lookup failed");
+            return;
+        }
+    };
+    let items: Vec<_> = status
+        .into_iter()
+        .filter(|item| item.needs_reconsent)
+        .map(|item| (item.agreement_type, item.current_version_id))
+        .collect();
+    if items.is_empty() {
+        return;
+    }
+    let ctx = AuditContext {
+        actor_id: user_id.to_string(),
+        actor_type: Some(ActorType::User),
+        actor_name: None,
+        ip_address: None,
+        user_agent: None,
+        trace_id: None,
+    };
+    if let Err(error) = state
+        .legal_service
+        .record_consent(
+            user_id,
+            realm_id,
+            items,
+            ConsentSource::EnterpriseLogin,
+            ctx,
+        )
+        .await
+    {
+        tracing::warn!(%error, %user_id, %realm_id, "Enterprise consent recording failed");
+    }
+}
+
 /// Best-effort "registration = consent": records Register-source consent for
 /// ToS + Privacy. Failures never block the entrance; the login gate re-prompts.
 pub async fn record_register_consent(

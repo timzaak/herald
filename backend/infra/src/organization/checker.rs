@@ -154,6 +154,24 @@ impl CachedOrgAuthorizationChecker {
             })?;
         Ok(status.is_none_or(|(code,)| UserStatus::from(code).is_disabled()))
     }
+
+    /// Per-request org-level enterprise identity denial check (never cached):
+    /// SCIM deprovisioning must immediately deny existing sessions for this org
+    /// even if the membership cache still holds a stale entry.
+    async fn org_identity_denied(&self, org_id: Uuid, user_id: Uuid) -> Result<bool, CoreError> {
+        let row: Option<(bool,)> = sqlx::query_as(
+            "SELECT EXISTS(SELECT 1 FROM org_identity_denials WHERE org_id = $1 AND user_id = $2)",
+        )
+        .bind(org_id)
+        .bind(user_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = %e, "org identity denial lookup failed");
+            CoreError::DatabaseError(format!("org identity denial lookup failed: {e}"))
+        })?;
+        Ok(row.is_some_and(|(exists,)| exists))
+    }
 }
 
 impl OrgAuthorizationChecker for CachedOrgAuthorizationChecker {
@@ -170,12 +188,12 @@ impl OrgAuthorizationChecker for CachedOrgAuthorizationChecker {
             return Ok(OrgCheckOutcome::NonMember);
         };
 
-        let (denied, policies) = tokio::join!(
+        let (denied, org_denied, policies) = tokio::join!(
             self.account_denied(user_id),
+            self.org_identity_denied(org.id, user_id),
             self.load_role_policies(&org.realm_id, member.role_id),
         );
-        if denied? {
-            // member: true, allowed: false — disabled member stays distinguishable.
+        if denied? || org_denied? {
             return Ok(OrgCheckOutcome::MemberDenied);
         }
         let policies = policies?;

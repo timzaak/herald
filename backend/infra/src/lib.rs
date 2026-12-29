@@ -18,6 +18,7 @@ pub mod creem;
 pub mod crypto_provider;
 pub mod custom_domain;
 pub mod dashboard;
+pub mod enterprise_identity;
 pub mod ldap;
 pub mod legal;
 pub mod mcp_resources;
