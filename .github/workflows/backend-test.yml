@@ -40,15 +40,64 @@ jobs:
             echo "has_changes=false" >> "$GITHUB_OUTPUT"
           fi
 
-  nextest:
-    name: Nextest (shard ${{ matrix.shard }}/20)
+  build-tests:
+    name: Build test archive
     needs: [check-backend-changes]
     if: >-
       always() &&
       (github.event_name != 'schedule' ||
       needs.check-backend-changes.outputs.has_changes == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (github.com/dtolnay/rust-toolchain)
+        with:
+          toolchain: "1.101.0"
+
+      - name: Install nextest
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2 (github.com/taiki-e/install-action)
+        with:
+          tool: cargo-nextest
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
+        with:
+          workspaces: |
+            backend -> target
+            sdk/rust -> target
+
+      # Build test binaries once so the 20 shards skip redundant compilation
+      # and avoid 20x concurrent herald-api-base/build.rs network fetches.
+      - name: Archive backend tests
+        working-directory: backend
+        run: cargo nextest archive --workspace --archive-file ../nextest-archive.tar.zst
+
+      - name: Upload nextest archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (github.com/actions/upload-artifact)
+        with:
+          name: nextest-archive
+          path: nextest-archive.tar.zst
+          # Archive is already zstd-compressed.
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      # The Rust SDK's wiremock unit tests used to run via the backend
+      # workspace's `nextest --workspace`; the crate is standalone now.
+      # Run once here so manual/full runs cover it without duplicating 20x.
+      - name: Run Rust SDK unit tests
+        working-directory: sdk/rust
+        run: cargo nextest run
+
+  nextest:
+    name: Nextest (shard ${{ matrix.shard }}/20)
+    needs: [build-tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       # Auth & billing repo: never cancel sibling shards on first failure so
       # the full failure surface is visible in one run.
@@ -75,26 +124,14 @@ jobs:
         with:
           tool: cargo-nextest
 
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
+      - name: Download nextest archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8 (github.com/actions/download-artifact)
         with:
-          workspaces: |
-            backend -> target
-            sdk/rust -> target
-          # Only shard 1 writes the cache on main/manual runs so parallel shards
-          # never contend on identical cache uploads.
-          save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
+          name: nextest-archive
+          path: .
 
       - name: Run nextest shard ${{ matrix.shard }}/20
-        run: python scripts/backend-test.py -- --workspace --partition hash:${{ matrix.shard }}/20
-
-      # The Rust SDK's wiremock unit tests used to run via the backend
-      # workspace's `nextest --workspace`; the crate is standalone now.
-      # Run once on shard 1 so manual/full runs cover it without duplicating 20x.
-      - name: Run Rust SDK unit tests
-        if: matrix.shard == 1
-        working-directory: sdk/rust
-        run: cargo nextest run
+        run: python scripts/backend-test.py -- --archive-file ../nextest-archive.tar.zst --workspace-remap . --partition hash:${{ matrix.shard }}/20
 
       - name: Upload backend test log
         if: always()
