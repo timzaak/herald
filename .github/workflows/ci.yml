@@ -41,6 +41,7 @@ jobs:
       backend_packages: ${{ steps.backend-route.outputs.packages }}
       backend_shards: ${{ steps.backend-route.outputs.shards }}
       backend_reason: ${{ steps.backend-route.outputs.reason }}
+      backend_touched_crates: ${{ steps.backend-route.outputs.touched_crates }}
       frontend: ${{ steps.filter.outputs.frontend }}
       demo: ${{ steps.filter.outputs.demo }}
       node-sdk: ${{ steps.filter.outputs.node-sdk }}
@@ -89,6 +90,7 @@ jobs:
             echo "packages=" >> "$GITHUB_OUTPUT"
             echo "shards=20" >> "$GITHUB_OUTPUT"
             echo "reason=workflow_dispatch" >> "$GITHUB_OUTPUT"
+            echo "touched_crates=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$EVENT_NAME" == "pull_request" ]]; then
@@ -103,6 +105,7 @@ jobs:
             echo "packages=" >> "$GITHUB_OUTPUT"
             echo "shards=20" >> "$GITHUB_OUTPUT"
             echo "reason=missing or zero base SHA" >> "$GITHUB_OUTPUT"
+            echo "touched_crates=" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           python3 scripts/ci-select-crates.py --base "$BASE" --head "$HEAD" --github-output "$GITHUB_OUTPUT"
@@ -140,7 +143,29 @@ jobs:
 
       - name: Run clippy
         working-directory: backend
-        run: cargo clippy --all-targets --all-features --no-deps -- -D warnings
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BACKEND_MODE: ${{ needs.detect-changes.outputs.backend_mode }}
+          BACKEND_TOUCHED_CRATES: ${{ needs.detect-changes.outputs.backend_touched_crates }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" || "$BACKEND_MODE" == "full" ]]; then
+            echo "Running full workspace clippy"
+            cargo clippy --all-targets --all-features --no-deps -- -D warnings
+          elif [[ "$BACKEND_MODE" == "selected" && -n "${BACKEND_TOUCHED_CRATES// /}" ]]; then
+            PKG_ARGS=()
+            for pkg in $BACKEND_TOUCHED_CRATES; do
+              if [[ ! "$pkg" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+                echo "Invalid crate name: $pkg" >&2
+                exit 1
+              fi
+              PKG_ARGS+=(-p "$pkg")
+            done
+            echo "Running incremental clippy for touched crates: ${PKG_ARGS[*]}"
+            cargo clippy "${PKG_ARGS[@]}" --all-targets --all-features --no-deps -- -D warnings
+          else
+            echo "Skipping backend clippy (mode=${BACKEND_MODE:-none}, no backend crates touched); fmt check remains full."
+          fi
 
       - name: Check formatting (Rust SDK)
         working-directory: sdk/rust
@@ -159,9 +184,12 @@ jobs:
   backend-tests:
     name: Backend Tests
     needs: detect-changes
+    # Skip heavy sharded test runs on push to main (already gated by the PR);
+    # keep them on PRs, develop-* pushes, and manual workflow_dispatch.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (needs.detect-changes.outputs.backend == 'true' &&
+      ((github.event_name != 'push' || github.ref != 'refs/heads/main') &&
+      needs.detect-changes.outputs.backend == 'true' &&
       needs.detect-changes.outputs.backend_mode != 'none')
     uses: ./.github/workflows/backend-test.yml
     with:
