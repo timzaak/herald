@@ -96,6 +96,9 @@ jobs:
   nextest:
     name: Nextest (shard ${{ matrix.shard }}/20)
     needs: [build-tests]
+    # check-backend-changes is skipped on push/PR/dispatch; without always(),
+    # GitHub Actions skips downstream jobs transitively.
+    if: always() && needs.build-tests.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
