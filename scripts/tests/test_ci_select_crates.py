@@ -77,6 +77,7 @@ class TestCiSelectCrates(unittest.TestCase):
             "backend/Cargo.lock",
             "backend/.config/nextest.toml",
             "backend/.cargo/config.toml",
+            "backend/app/migrations/0099_new.sql",
             ".github/workflows/ci.yml",
             ".github/workflows/backend-test.yml",
             "scripts/backend-test.py",

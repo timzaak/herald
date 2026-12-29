@@ -34,7 +34,12 @@ FULL_TRIGGER_FILES = frozenset(
 )
 
 # Changes under these prefixes always trigger a full workspace test run.
-FULL_TRIGGER_PREFIXES = ("backend/.cargo/",)
+# `backend/app/migrations/` is loaded by `test-db` and embedded by `api` without
+# a Cargo dependency edge on `herald-app`.
+FULL_TRIGGER_PREFIXES = (
+    "backend/.cargo/",
+    "backend/app/migrations/",
+)
 
 # Crates whose test suites are large enough to require full 20-way sharding.
 HEAVY_CRATES = frozenset({"herald-api", "herald-integration-tests", "herald-infra"})
