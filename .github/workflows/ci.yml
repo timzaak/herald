@@ -51,6 +51,9 @@ jobs:
               # The Rust SDK is a standalone crate outside backend/'s Cargo
               # workspace; its lint job rides along with backend-ci.
               - 'sdk/rust/**'
+              # CI workflow changes must exercise the backend test shards.
+              - '.github/workflows/backend-test.yml'
+              - '.github/workflows/ci.yml'
             frontend:
               - 'frontend/**'
               # The browser SDK is a file: dependency of the frontend; SDK
@@ -105,11 +108,18 @@ jobs:
         run: cargo clippy --all-targets --all-features --no-deps -- -D warnings
 
       # Wiremock unit tests need no backend environment, so they can gate
-      # pushes; the backend suites (which need the docker test env) stay in
-      # backend-test.yml.
+      # pushes; the sharded backend suites run in backend-tests below.
       - name: Run Rust SDK unit tests
         working-directory: sdk/rust
         run: cargo nextest run
+
+  backend-tests:
+    name: Backend Tests
+    needs: detect-changes
+    if: github.event_name == 'workflow_dispatch' || needs.detect-changes.outputs.backend == 'true'
+    uses: ./.github/workflows/backend-test.yml
+    with:
+      shards: 20
 
   frontend-ci:
     name: Frontend CI

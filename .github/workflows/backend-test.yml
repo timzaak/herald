@@ -2,6 +2,15 @@ name: Backend Tests
 
 on:
   workflow_dispatch:
+  # Reusable by ci.yml on push/PR so manual/t-release full runs and CI gates
+  # share one sharded definition.
+  workflow_call:
+    inputs:
+      shards:
+        description: 'Number of deterministic nextest hash partitions'
+        required: false
+        type: number
+        default: 20
   # schedule:
   #   - cron: "0 17 * * *"  # UTC 17:00 = 北京时间 01:00
 
@@ -20,7 +29,7 @@ jobs:
       has_changes: ${{ steps.check.outputs.has_changes }}
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
         with:
           fetch-depth: 0
 
@@ -38,55 +47,68 @@ jobs:
           fi
 
   nextest:
-    name: Nextest
+    name: Nextest (shard ${{ matrix.shard }}/${{ inputs.shards || 20 }})
     needs: [check-backend-changes]
     if: >-
       always() &&
-      (github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'schedule' && needs.check-backend-changes.outputs.has_changes == 'true'))
+      (github.event_name != 'schedule' ||
+      needs.check-backend-changes.outputs.has_changes == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      # Auth & billing repo: never cancel sibling shards on first failure so
+      # the full failure surface is visible in one run.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
 
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7 (github.com/actions/setup-python)
         with:
           python-version: "3.12"
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@v1
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (github.com/dtolnay/rust-toolchain)
         with:
           toolchain: "1.101.0"
 
       - name: Install nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2 (github.com/taiki-e/install-action)
         with:
           tool: cargo-nextest
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
         with:
           workspaces: |
             backend -> target
             sdk/rust -> target
+          # Only shard 1 writes the cache on main/manual runs so parallel shards
+          # never contend on identical cache uploads.
+          save-if: ${{ matrix.shard == 1 && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') }}
 
-      - name: Run nextest
-        run: python scripts/backend-test.py
+      - name: Run nextest shard ${{ matrix.shard }}/${{ inputs.shards || 20 }}
+        run: python scripts/backend-test.py -- --workspace --partition hash:${{ matrix.shard }}/${{ inputs.shards || 20 }}
 
       # The Rust SDK's wiremock unit tests used to run via the backend
       # workspace's `nextest --workspace`; the crate is standalone now.
+      # Run once on shard 1 so manual/full runs cover it without duplicating 20x.
       - name: Run Rust SDK unit tests
+        if: matrix.shard == 1
         working-directory: sdk/rust
         run: cargo nextest run
 
       - name: Upload backend test log
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7 (github.com/actions/upload-artifact)
         with:
-          name: backend-test-output
+          name: backend-test-output-shard-${{ matrix.shard }}
           path: backend-test-output.log
+          retention-days: 7
           if-no-files-found: ignore
 
       - name: Stop test environment
