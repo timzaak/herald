@@ -20,7 +20,9 @@ function SubscriptionDetailHistoryRoute() {
   const {
     data: historyData,
     isLoading: historyLoading,
+    isFetching: refetchingHistory,
     error: historyError,
+    refetch: refetchHistory,
   } = useQuery(subscriptionHistoryQueryOptions(realmId, subscriptionId))
 
   // Query subscription details
@@ -44,7 +46,12 @@ function SubscriptionDetailHistoryRoute() {
                 error: historyError instanceof Error ? historyError.message : 'Unknown error',
               })}
             </p>
-            <Button variant="outline" className="mt-4" onClick={() => window.location.reload()}>
+            <Button
+              variant="outline"
+              className="mt-4"
+              onClick={() => void refetchHistory()}
+              disabled={refetchingHistory}
+            >
               {m['common.retry']()}
             </Button>
           </CardContent>

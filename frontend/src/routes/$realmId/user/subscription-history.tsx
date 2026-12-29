@@ -154,11 +154,20 @@ export function PurchaseRecordsRoute() {
             purchases={purchaseHistoryData?.items || []}
             isLoading={purchaseHistoryLoading}
             error={error}
+            onRetry={() => refetch()}
             onDetailsClick={handleDetailsClick}
             realmId={invoicesVisible ? realmId : undefined}
             onApplyInvoice={invoicesVisible ? handleApplyInvoice : undefined}
+            emptyAction={
+              canPurchasePoints ? (
+                <Button asChild variant="outline" className="mt-4">
+                  <Link to={realmPath(realmContext, '/user/purchase-points')}>
+                    {m['billing.my_subscriptions_browse_plans']()}
+                  </Link>
+                </Button>
+              ) : undefined
+            }
           />
-          {error && <Button onClick={() => refetch()}>{m['common.retry']()}</Button>}
           {purchaseHistoryData && purchaseHistoryData.total > 0 && (
             <ListPagination
               page={purchaseHistoryPage - 1}

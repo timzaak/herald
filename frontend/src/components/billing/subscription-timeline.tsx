@@ -262,6 +262,9 @@ export function SubscriptionTimeline({
         <div className="text-center">
           <Info className="mx-auto mb-2 h-12 w-12 text-muted-foreground" />
           <p className="text-sm text-muted-foreground">{m['billing.subscription_no_history']()}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {m['billing.subscription_no_history_hint']()}
+          </p>
         </div>
       </div>
     )

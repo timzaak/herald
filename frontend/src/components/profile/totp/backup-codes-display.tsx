@@ -30,7 +30,7 @@ export function BackupCodesDisplay({ backupCodes }: BackupCodesDisplayProps) {
           size="sm"
           onClick={handleCopyAll}
           data-testid="backup-codes-copy-all-button"
-          className="shrink-0"
+          className="h-11 shrink-0 md:h-7"
         >
           {allCopied ? (
             <>

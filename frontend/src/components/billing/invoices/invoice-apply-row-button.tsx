@@ -33,7 +33,7 @@ export function InvoiceApplyRowButton({
   variant = 'ghost',
   testIdPrefix,
 }: InvoiceApplyRowButtonProps) {
-  const { data: eligibility } = useQuery(
+  const { data: eligibility, isLoading: eligibilityLoading } = useQuery(
     invoiceApplyEligibilityQueryOptions(realmId, referenceType, referenceId)
   )
 
@@ -59,6 +59,7 @@ export function InvoiceApplyRowButton({
         variant={variant}
         size="sm"
         disabled={disabled}
+        loading={eligibilityLoading}
         onClick={onApply}
         data-testid={testIdPrefix}
       >

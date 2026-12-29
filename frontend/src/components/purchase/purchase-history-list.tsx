@@ -1,5 +1,5 @@
 import { m } from '@/paraglide/messages'
-import { memo, useMemo } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import { format } from 'date-fns'
 import { ChevronRight, Calendar, Coins, CreditCard, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -27,11 +27,13 @@ interface PurchaseHistoryListProps {
   purchases: PurchaseHistoryItem[]
   isLoading: boolean
   error?: unknown
+  onRetry?: () => void
   onDetailsClick: (attemptId: string) => void
   // Row Invoice button: hidden for Stripe purchases (webhook-pushed invoices;
   // applied via "My Invoices"), per-row eligibility via the apply-eligibility API.
   realmId?: string
   onApplyInvoice?: (attemptId: string) => void
+  emptyAction?: ReactNode
 }
 
 interface HistoryTableRowProps {
@@ -126,9 +128,11 @@ export function PurchaseHistoryList({
   purchases,
   isLoading,
   error,
+  onRetry,
   onDetailsClick,
   realmId,
   onApplyInvoice,
+  emptyAction,
 }: PurchaseHistoryListProps) {
   if (isLoading) {
     return (
@@ -151,6 +155,11 @@ export function PurchaseHistoryList({
         <AlertCircle className="mb-4 h-12 w-12 text-destructive" />
         <h3 className="text-lg font-semibold">{m['points.purchase_history_error_title']()}</h3>
         <p className="text-sm text-muted-foreground">{getErrorMessage(error)}</p>
+        {onRetry && (
+          <Button className="mt-4" onClick={onRetry}>
+            {m['common.retry']()}
+          </Button>
+        )}
       </div>
     )
   }
@@ -166,6 +175,7 @@ export function PurchaseHistoryList({
         <p className="text-sm text-muted-foreground">
           {m['points.purchase_history_empty_description']()}
         </p>
+        {emptyAction}
       </div>
     )
   }

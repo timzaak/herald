@@ -977,6 +977,7 @@ export const userSubscriptionsQueryOptions = (realmId: string, page: number) =>
       return response.data
     },
     retry: RETRY_COUNT,
+    placeholderData: keepPreviousData,
   })
 
 export async function getSubscriptionHistory(
@@ -1209,6 +1210,7 @@ export const purchaseHistoryQueryOptions = (
     },
     retry: RETRY_COUNT,
     staleTime: STALE_TIME_2_MIN,
+    placeholderData: keepPreviousData,
   })
 
 export interface PaymentAttemptStatusOptions {

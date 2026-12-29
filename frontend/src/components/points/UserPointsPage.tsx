@@ -13,6 +13,7 @@ import {
   userFeatureAvailabilityQueryOptions,
 } from '@/data/query-options'
 import { DEFAULT_PAGE_SIZE } from '@/lib/constants'
+import { canBrowseProducts } from '@/lib/points-entry'
 import { RetryAlert } from '@/components/shared'
 import type { TransactionFilters as TransactionFiltersType } from '@/lib/schemas/points-forms'
 import { m } from '@/paraglide/messages'
@@ -49,6 +50,9 @@ export function UserPointsPage({
   // Purchase entry is independent of wallet existence (cold start): fulfillment of the
   // first purchase creates the wallet in the same transaction.
   const purchaseVisible = features?.user?.purchaseVisible === true
+  // Shared predicate (purchase OR subscription visibility) — matches the
+  // purchase-points route guard so entry CTAs never drift from what's reachable.
+  const canPurchase = canBrowseProducts(features?.user)
   const hasWallet = features?.user?.hasWallet === true
 
   // The admin-only credit-buckets endpoint 403s for regular users, so bucket names
@@ -197,9 +201,16 @@ export function UserPointsPage({
         <RetryAlert message={m['points.wallets_load_failed']()} onRetry={() => refetchWallets()} />
       ) : cards.length === 0 ? (
         !hasWallet && (
-          <p className="text-sm text-muted-foreground" data-testid="user-points-empty-wallet">
-            {m['points.no_wallet_yet']()}
-          </p>
+          <div className="space-y-3" data-testid="user-points-empty-wallet">
+            <p className="text-sm text-muted-foreground">{m['points.no_wallet_yet']()}</p>
+            {canPurchase && (
+              <Button asChild size="sm">
+                <Link to="/$realmId/user/purchase-points" params={{ realmId }}>
+                  {m['points.purchase_points_cta']()}
+                </Link>
+              </Button>
+            )}
+          </div>
         )
       ) : (
         <div className="space-y-4">

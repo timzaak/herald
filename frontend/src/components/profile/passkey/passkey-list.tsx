@@ -118,7 +118,7 @@ function PasskeyRenameForm({ target, onClose }: { target: RenameState; onClose: 
           </Button>
           <Button
             type="submit"
-            disabled={renameMutation.isSubmitting}
+            loading={renameMutation.isSubmitting}
             data-testid="passkey-rename-submit-button"
           >
             {m['profile.passkey_list_rename_save']()}
@@ -261,6 +261,7 @@ export function PasskeyList({ onAdd }: PasskeyListProps) {
               <Button
                 variant="destructive"
                 size="sm"
+                className="h-11 md:h-7"
                 onClick={() => setDeleteTarget(cred)}
                 data-testid="passkey-delete-button"
               >

@@ -39,6 +39,7 @@ import { CreditNoteList } from './credit-note-list'
 import { RecordRefundDialog } from './record-refund-dialog'
 import type { InvoiceDetailResponse } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
+import { getErrorMessage, resolveApiError } from '@/lib/error-utils'
 import { usePermission } from '@/hooks/use-permission'
 
 interface InvoiceDetailDialogProps {
@@ -86,7 +87,17 @@ export function InvoiceDetailDialog({
     enabled: open && !!invoiceId && variant === 'user',
   })
 
-  const { data: invoice, isLoading } = variant === 'user' ? userQuery : adminQuery
+  const {
+    data: invoice,
+    isLoading,
+    isError,
+    error,
+    refetch,
+  } = variant === 'user' ? userQuery : adminQuery
+  // 404 and query failures both land in `isError` (queryFn throws on every
+  // response.error); only the former is a genuine "does not exist" — other
+  // statuses get a retryable error state instead of the not-found copy.
+  const isNotFound = isError && resolveApiError(error).status === 404
 
   const pdfUrl = invoiceId
     ? variant === 'user'
@@ -121,6 +132,11 @@ export function InvoiceDetailDialog({
               </DialogTitle>
               <DialogDescription>{m['billing.invoice_detail_description']()}</DialogDescription>
             </>
+          ) : isError && !isNotFound ? (
+            <>
+              <DialogTitle>{m['billing.invoice_load_failed']()}</DialogTitle>
+              <DialogDescription>{getErrorMessage(error)}</DialogDescription>
+            </>
           ) : (
             <>
               <DialogTitle>{m['billing.invoice_not_found']()}</DialogTitle>
@@ -133,6 +149,12 @@ export function InvoiceDetailDialog({
           <LoadingSkeleton />
         ) : invoice ? (
           <InvoiceContent invoice={invoice} realmId={realmId} variant={variant} />
+        ) : isError && !isNotFound ? (
+          <div className="flex justify-center py-2">
+            <Button variant="outline" onClick={() => refetch()}>
+              {m['common.retry']()}
+            </Button>
+          </div>
         ) : null}
 
         <DialogFooter showCloseButton>

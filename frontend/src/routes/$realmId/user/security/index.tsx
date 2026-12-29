@@ -100,6 +100,7 @@ export function ProfileSecurity() {
             <span>{m['profile.passkey_force_banner_description']()}</span>
             <Button
               size="sm"
+              className="h-11 md:h-7"
               onClick={() => {
                 setActiveTab('passkey')
                 setPasskeyRegistering(true)
@@ -119,6 +120,7 @@ export function ProfileSecurity() {
             <span>{m['profile.totp_force_banner_description']()}</span>
             <Button
               size="sm"
+              className="h-11 md:h-7"
               onClick={() => navigate({ to: realmPath(realmContext, '/user/security/totp-setup') })}
               data-testid="totp-force-guidance-action"
             >

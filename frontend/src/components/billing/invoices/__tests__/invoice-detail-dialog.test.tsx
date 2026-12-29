@@ -598,7 +598,12 @@ describe('InvoiceDetailDialog', () => {
     it('shows "Invoice Not Found" when API returns 404', async () => {
       server.use(
         http.get(`${BASE_URL}/api/bill/invoices/${INVOICE_ID}`, () => {
-          return HttpResponse.json({ message: 'Invoice not found' }, { status: 404 })
+          // Mirror the backend ErrorResponse body ({ status, code, message }):
+          // the dialog keys the not-found branch off the body's `status`.
+          return HttpResponse.json(
+            { status: 404, code: 'invoice_not_found', message: 'Invoice not found' },
+            { status: 404 }
+          )
         })
       )
 
@@ -619,6 +624,36 @@ describe('InvoiceDetailDialog', () => {
       )
 
       expect(screen.getByText('The requested invoice could not be loaded.')).toBeInTheDocument()
+    })
+
+    it('shows a retryable error state for non-404 failures (not masquerading as 404)', async () => {
+      server.use(
+        http.get(`${BASE_URL}/api/bill/invoices/${INVOICE_ID}`, () => {
+          return HttpResponse.json(
+            { status: 500, code: 'internal_error', message: 'boom' },
+            { status: 500 }
+          )
+        })
+      )
+
+      renderWithProviders(
+        <InvoiceDetailDialog
+          open
+          onOpenChange={defaultOnOpenChange}
+          realmId={REALM_ID}
+          invoiceId={INVOICE_ID}
+        />
+      )
+
+      await waitFor(
+        () => {
+          expect(screen.getByText('Failed to load invoice')).toBeInTheDocument()
+        },
+        { timeout: 5000 }
+      )
+
+      expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+      expect(screen.queryByText('Invoice Not Found')).not.toBeInTheDocument()
     })
 
     it('shows "Invoice Not Found" when invoiceId is null', () => {

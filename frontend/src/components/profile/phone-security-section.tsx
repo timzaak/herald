@@ -56,6 +56,7 @@ export function PhoneSecuritySection() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="h-11 md:h-7"
                   onClick={() => setBindDialogOpen(true)}
                   data-testid="phone-bind-button"
                 >
@@ -65,6 +66,7 @@ export function PhoneSecuritySection() {
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="h-11 md:h-7"
                   onClick={() => {
                     setUnbindTarget(status.maskedPhone ?? '')
                     setUnbindDialogOpen(true)
@@ -87,6 +89,7 @@ export function PhoneSecuritySection() {
               <Button
                 type="button"
                 size="sm"
+                className="h-11 md:h-7"
                 onClick={() => setBindDialogOpen(true)}
                 data-testid="phone-bind-button"
               >
