@@ -1,0 +1,87 @@
+name: Warm Rust Cache
+
+# Periodically warms the default-branch Swatinem/rust-cache entries so PRs
+# avoid cold-cache compiles. Uses the exact same `shared-key` and `workspaces`
+# values as `ci.yml` (Backend CI) and `backend-test.yml` (Build test archive).
+on:
+  schedule:
+    - cron: "17 */6 * * *" # Every 6 hours, offset from :00 to avoid spikes
+  push:
+    branches:
+      - 'main'
+    paths:
+      - 'backend/Cargo.lock'
+      - 'sdk/rust/Cargo.lock'
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: never
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warm-rust-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm-test-archive:
+    name: Warm Test Archive Cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (github.com/dtolnay/rust-toolchain)
+        with:
+          toolchain: "1.101.0"
+
+      - name: Install nextest
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2 (github.com/taiki-e/install-action)
+        with:
+          tool: cargo-nextest
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
+        with:
+          shared-key: "backend-test-archive"
+          workspaces: |
+            backend -> target
+            sdk/rust -> target
+
+      - name: Build backend test archive (discard output)
+        working-directory: backend
+        run: |
+          cargo nextest archive --workspace --archive-file /tmp/warm-nextest.tar.zst
+          rm -f /tmp/warm-nextest.tar.zst
+
+  warm-clippy:
+    name: Warm Clippy Cache
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Match ci.yml's backend-ci job: Swatinem/rust-cache hashes all CARGO* env vars.
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1 (github.com/dtolnay/rust-toolchain)
+        with:
+          toolchain: "1.101.0"
+          components: clippy
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
+        with:
+          shared-key: "backend-clippy"
+          workspaces: |
+            backend -> target
+            sdk/rust -> target
+
+      - name: Warm backend clippy cache
+        working-directory: backend
+        run: cargo clippy --all-targets --all-features --no-deps -- -D warnings

@@ -125,6 +125,7 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
         with:
+          shared-key: "backend-test-archive"
           workspaces: |
             backend -> target
             sdk/rust -> target
@@ -244,6 +245,9 @@ jobs:
       needs.check-backend-changes.outputs.has_changes == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      # Match ci.yml's backend-ci job so nightly full-clippy shares its rust-cache key.
+      CARGO_TERM_COLOR: always
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (github.com/actions/checkout)
@@ -257,7 +261,10 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2 (github.com/Swatinem/rust-cache)
         with:
-          workspaces: backend -> target
+          shared-key: "backend-clippy"
+          workspaces: |
+            backend -> target
+            sdk/rust -> target
 
       - name: Run full workspace clippy
         working-directory: backend
