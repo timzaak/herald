@@ -220,9 +220,17 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
     let apple_sub = format!("apple-returning-{}", uuid::Uuid::now_v7());
     let email = format!("apple-return-{}@test.com", uuid::Uuid::now_v7());
 
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    // Use distinct iat/exp so both tokens are unique JWTs even when minted within
+    // the same second; apple_native_login enforces one-time replay protection.
     let first_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: Some(email.clone()),
+        iat: now.saturating_sub(60),
+        exp: now + 3540,
         ..Default::default()
     });
     let first_resp = post_apple_native(ctx, &jwks_url, &first_token, &ctx._client_id, None).await;
@@ -236,6 +244,8 @@ async fn apple_native_matches_existing_user_by_open_id(ctx: &mut TestContext) {
     let second_token = mint_test_apple_id_token(&MintAppleIdTokenOpts {
         sub: apple_sub.clone(),
         email: Some(email.clone()),
+        iat: now,
+        exp: now + 3600,
         ..Default::default()
     });
     let second_resp = post_apple_native(ctx, &jwks_url, &second_token, &ctx._client_id, None).await;
