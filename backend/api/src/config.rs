@@ -28,6 +28,14 @@ pub struct ApiConfig {
     pub apple_oauth: AppleOAuthConfig,
     #[serde(default)]
     pub webhook_delivery: herald_core::domain::webhook_outbound::WebhookDeliveryConfig,
+    #[serde(default)]
+    pub enterprise_identity: EnterpriseIdentityConfig,
+}
+
+#[derive(serde::Deserialize, Clone, Debug, Default)]
+pub struct EnterpriseIdentityConfig {
+    #[serde(default)]
+    pub enabled: bool,
 }
 
 #[derive(serde::Deserialize, Clone)]

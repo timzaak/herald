@@ -164,6 +164,23 @@ pub enum AuditAction {
     UserAttributeExtSet,
     #[serde(rename = "user_attribute.self_set")]
     UserAttributeSelfSet,
+    /// Enterprise identity connection configuration updates (secrets excluded)
+    #[serde(rename = "enterprise_identity.connection_update")]
+    EnterpriseIdentityConnectionUpdate,
+    #[serde(rename = "enterprise_identity.connection_toggle")]
+    EnterpriseIdentityConnectionToggle,
+    #[serde(rename = "enterprise_identity.connection_delete")]
+    EnterpriseIdentityConnectionDelete,
+    #[serde(rename = "enterprise_identity.scim_token_issue")]
+    EnterpriseIdentityScimTokenIssue,
+    #[serde(rename = "enterprise_identity.scim_token_revoke")]
+    EnterpriseIdentityScimTokenRevoke,
+    #[serde(rename = "enterprise_identity.scim_sync")]
+    EnterpriseIdentityScimSync,
+    #[serde(rename = "enterprise_identity.login")]
+    EnterpriseIdentityLogin,
+    #[serde(rename = "enterprise_identity.login_denied")]
+    EnterpriseIdentityLoginDenied,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

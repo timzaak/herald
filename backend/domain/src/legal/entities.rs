@@ -154,6 +154,7 @@ pub enum ConsentSource {
     /// returning provider callback is treated as acceptance of the current
     /// versions (legal-consent PRD, social-entrance rule).
     OAuthCallback,
+    EnterpriseLogin,
 }
 
 impl ConsentSource {
@@ -164,6 +165,7 @@ impl ConsentSource {
             ConsentSource::Reconsent => "reconsent",
             ConsentSource::Explicit => "explicit",
             ConsentSource::OAuthCallback => "oauth_callback",
+            ConsentSource::EnterpriseLogin => "enterprise_login",
         }
     }
 }

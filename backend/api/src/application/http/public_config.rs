@@ -86,6 +86,7 @@ pub struct PublicConfigResponse {
     /// consent checkbox/statement on the register and login pages; `true` by
     /// default (internal deployments disable it via Settings → Legal).
     pub legal_consent_enabled: bool,
+    pub enterprise_identity_enabled: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, ToSchema)]
@@ -328,5 +329,6 @@ async fn load_public_config(
         white_label,
         email_channel_configured,
         legal_consent_enabled,
+        enterprise_identity_enabled: state.enterprise_identity_enabled,
     })
 }

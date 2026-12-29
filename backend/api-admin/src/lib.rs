@@ -11,6 +11,7 @@ pub mod api_keys;
 pub mod audit;
 pub mod client_apps;
 pub mod dashboard;
+pub mod enterprise_identity;
 pub mod mcp_resources;
 pub mod permission;
 pub mod role_definitions;
@@ -95,6 +96,18 @@ pub use admin::admin_router_with_middleware;
         crate::webhooks::delete_webhook_subscription,
         crate::webhooks::rotate_webhook_secret,
         crate::webhooks::set_webhook_subscription_status,
+        crate::enterprise_identity::list_apps,
+        crate::enterprise_identity::list_orgs,
+        crate::enterprise_identity::list_connections,
+        crate::enterprise_identity::get_connection,
+        crate::enterprise_identity::upsert_connection,
+        crate::enterprise_identity::enable_connection,
+        crate::enterprise_identity::disable_connection,
+        crate::enterprise_identity::pause_scim,
+        crate::enterprise_identity::resume_scim,
+        crate::enterprise_identity::delete_connection,
+        crate::enterprise_identity::rotate_scim_token,
+        crate::enterprise_identity::revoke_scim_token,
     ),
     components(schemas(
         crate::role_definitions::types::RoleCreateRequest,
@@ -162,6 +175,20 @@ pub use admin::admin_router_with_middleware;
         crate::webhooks::WebhookSubscriptionItem,
         crate::webhooks::WebhookSubscriptionItemWithSecret,
         herald_api_base::application::http::server::api_entities::PageResponse<crate::webhooks::WebhookSubscriptionItem>,
+        crate::enterprise_identity::EnterpriseAppItem,
+        crate::enterprise_identity::EnterpriseAppsResponse,
+        crate::enterprise_identity::EnterpriseOrgItem,
+        crate::enterprise_identity::EnterpriseOrgsResponse,
+        crate::enterprise_identity::ConnectionOverviewItem,
+        crate::enterprise_identity::ConnectionsOverviewResponse,
+        crate::enterprise_identity::ScimTokenStatusView,
+        crate::enterprise_identity::ConnectionDetailResponse,
+        crate::enterprise_identity::UpsertConnectionRequest,
+        crate::enterprise_identity::RotateScimTokenResponse,
+        crate::enterprise_identity::RevokeScimTokenResponse,
+        crate::enterprise_identity::DeleteConnectionResponse,
+        herald_core::domain::enterprise_identity::EnterpriseProtocol,
+        herald_core::domain::enterprise_identity::SamlIdpCertificateSummary,
     ))
 )]
 pub struct ApiDoc;

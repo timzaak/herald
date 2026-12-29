@@ -481,6 +481,13 @@ impl AsyncTestContext for SchemaTestContext {
             cimd_metadata_fetcher: std::sync::Arc::new(
                 herald_core::infrastructure::client::cimd_fetcher::ReqwestCimdMetadataFetcher::new(),
             ),
+            enterprise_identity_enabled: false,
+            enterprise_identity_repo: std::sync::Arc::new(
+                herald_core::infrastructure::enterprise_identity::PostgresEnterpriseIdentityRepository::new(
+                    pool_with_schema.clone(),
+                    TEST_JWT_SECRET.to_string(),
+                ),
+            ),
             // No key generated here (RSA-2048 keygen per schema would tax every
             // scenario); OIDC scenarios bootstrap lazily via `ensure_active_key`.
             oidc_signing_key_store: std::sync::Arc::new(
