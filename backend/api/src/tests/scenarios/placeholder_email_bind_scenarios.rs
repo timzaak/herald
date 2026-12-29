@@ -94,6 +94,7 @@ async fn age_out_user_sessions(ctx: &TestContext, user_id: uuid::Uuid, age_secon
         if let Some(raw) = raw {
             let mut meta: serde_json::Value = serde_json::from_str(&raw).unwrap();
             meta["created_at"] = serde_json::json!(aged_ts);
+            meta["auth_ceremony_at"] = serde_json::json!(aged_ts);
             conn.set_ex(
                 &key,
                 serde_json::to_string(&meta).unwrap().into_bytes(),

@@ -216,7 +216,9 @@ where
 
         // Reject any credential_id already registered in this (realm, rp) so another user
         // cannot register a shadow credential that collides on authentication lookup.
-        if self
+        // Same-user duplicates return Conflict; cross-user duplicates return generic
+        // VerificationFailed so registration does not act as a cross-user existence oracle.
+        if let Some(existing) = self
             .repo
             .find_by_credential_id(
                 &payload.realm_id,
@@ -225,8 +227,12 @@ where
             )
             .await
             .map_err(PasskeyError::Repo)?
-            .is_some()
         {
+            if existing.user_id == payload.user_id {
+                return Err(PasskeyError::Repo(CoreError::Conflict(
+                    "Passkey credential already exists".to_string(),
+                )));
+            }
             return Err(PasskeyError::VerificationFailed);
         }
 

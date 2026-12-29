@@ -436,7 +436,6 @@ pub struct UpsertRealmConfigValidator {
     pub config_type: String,
     #[validate(length(min = 1))]
     pub config_key: String,
-    #[validate(length(min = 1))]
     pub config_value: String,
     pub is_secret: Option<bool>,
     pub enabled: Option<bool>,
@@ -773,6 +772,11 @@ pub async fn upsert_realm_config(
             .ok_or_else(|| ApiError::bad_request("Secret value is required"))?;
         return Ok(Json(to_response(existing)));
     }
+    if payload.config_value.is_empty() {
+        return Err(ApiError::bad_request(
+            "Validation error: config_value must not be empty",
+        ));
+    }
 
     let is_secret = payload.is_secret.unwrap_or(false)
         || is_sensitive_config_key(&config_type, &payload.config_key);
@@ -934,6 +938,11 @@ pub async fn batch_upsert_realm_configs(
                 .ok_or_else(|| ApiError::bad_request("Secret value is required"))?;
             skipped_existing.push(existing);
             continue;
+        }
+        if r.config_value.is_empty() {
+            return Err(ApiError::bad_request(
+                "Validation error: config_value must not be empty",
+            ));
         }
 
         let is_secret =
