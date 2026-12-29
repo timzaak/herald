@@ -15,6 +15,9 @@ const ALLOWED_PROVIDER_HOSTS: &[&str] = &[
     "api.storekit-sandbox.itunes.apple.com",
     "androidpublisher.googleapis.com",
     "oauth2.googleapis.com",
+    "api.resend.com",
+    "dysmsapi.aliyuncs.com",
+    "api.twilio.com",
 ];
 
 fn is_loopback_host(host: &str) -> bool {
@@ -88,6 +91,9 @@ mod tests {
     fn https_is_accepted_only_for_allowed_hosts() {
         assert!(validate_provider_base_url("https://api.creem.io").is_ok());
         assert!(validate_provider_base_url("https://api.stripe.com/v1").is_ok());
+        assert!(validate_provider_base_url("https://api.resend.com").is_ok());
+        assert!(validate_provider_base_url("https://dysmsapi.aliyuncs.com").is_ok());
+        assert!(validate_provider_base_url("https://api.twilio.com").is_ok());
         assert!(validate_provider_base_url("https://127.0.0.1:8443/base").is_ok());
         // Third-party HTTPS hosts rejected to prevent credential exfiltration outside production labels
         assert!(validate_provider_base_url("https://attacker.example/v1").is_err());

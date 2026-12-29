@@ -679,11 +679,28 @@ pub fn is_public_ip(ip: IpAddr) -> bool {
                 return is_public_ipv4(mapped);
             }
             let seg = v6.segments();
-            // :: (unspecified), ::1 (loopback), fc00::/7 (ULA),
-            // fe80::/10 (link local), ff00::/8 (multicast)
-            if seg == [0, 0, 0, 0, 0, 0, 0, 0] || seg == [0, 0, 0, 0, 0, 0, 0, 1] {
+            // ::/96 (unspecified ::, loopback ::1, deprecated IPv4-compatible ::w.x.y.z)
+            if seg[0] == 0
+                && seg[1] == 0
+                && seg[2] == 0
+                && seg[3] == 0
+                && seg[4] == 0
+                && seg[5] == 0
+            {
                 return false;
             }
+            // 64:ff9b::/96 (NAT64 well-known) and 64:ff9b:1::/48 (NAT64 local-use)
+            if seg[0] == 0x0064
+                && seg[1] == 0xff9b
+                && ((seg[2] == 0 && seg[3] == 0 && seg[4] == 0 && seg[5] == 0) || seg[2] == 0x0001)
+            {
+                return false;
+            }
+            // 2002::/16 (6to4) and 2001::/32 (Teredo)
+            if seg[0] == 0x2002 || (seg[0] == 0x2001 && seg[1] == 0x0000) {
+                return false;
+            }
+            // fc00::/7 (ULA), fe80::/10 (link local), ff00::/8 (multicast)
             if (seg[0] & 0xfe00) == 0xfc00 {
                 return false;
             }

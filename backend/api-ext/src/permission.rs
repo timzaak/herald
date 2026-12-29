@@ -120,6 +120,16 @@ pub async fn check_permission(
     Extension(identity): Extension<Identity>,
     Json(req): Json<ExtPermissionCheckRequest>,
 ) -> Result<Json<ExtPermissionCheckResponse>, ApiError> {
+    // Per-realm rate limit before token lookup, DB lookups, and permission checks.
+    const PERMISSION_CHECK_REALM_RATE_LIMIT: (i64, usize) = (100, 60);
+    herald_api_base::application::http::auth::util::rate_limit_hit(
+        &state,
+        format!("rl:ext:permission_check:realm:{}", identity.realm_id()),
+        PERMISSION_CHECK_REALM_RATE_LIMIT.0,
+        PERMISSION_CHECK_REALM_RATE_LIMIT.1,
+    )
+    .await?;
+
     // A missing or empty rules array is a request-contract error, not a
     // vacuous "all allowed": SDK callers that fail to populate rules must get
     // a 400 `rules_required`, never allowed=true with the caller's user id.
@@ -129,10 +139,8 @@ pub async fn check_permission(
             message: "Permission check requires a non-empty rules array",
         })
     })?;
-    // Each rule triggers a Redis-backed permission check on the checker
-    // shared by every bearer and admin route; an unbounded array converts
-    // one ~2 MB request into tens of thousands of sequential roundtrips
-    // (no TimeoutLayer/rate limit covers this route).
+    // Each unique rule triggers a cached permission check on the checker
+    // shared by every bearer and admin route; cap the array to bound per-request work.
     const PERMISSION_CHECK_RULES_MAX: usize = 50;
     if rules.len() > PERMISSION_CHECK_RULES_MAX {
         return Err(ApiError::bad_request_json(RulesRequiredBody {
@@ -272,8 +280,12 @@ pub async fn check_permission(
 
     let permission_checker = &state.permission_checker;
 
+    let mut seen_rules = std::collections::HashSet::with_capacity(rules.len());
     let mut all_allowed = true;
     for rule in &rules {
+        if !seen_rules.insert((rule.resource.as_str(), rule.action.as_str())) {
+            continue;
+        }
         match permission_checker
             .check_permission(
                 &token_data.realm_id,

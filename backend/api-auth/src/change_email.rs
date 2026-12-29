@@ -25,7 +25,7 @@ use herald_core::domain::audit::{
     NewAuditEvent,
 };
 use herald_core::domain::authentication::{
-    BrowserTokenService, CredentialScope, TargetOperation, TokenCredentialContext,
+    CredentialScope, TargetOperation, TokenCredentialContext,
 };
 use herald_core::domain::oauth::is_placeholder_email;
 use herald_core::domain::security_constants::{
@@ -40,6 +40,7 @@ use herald_core::third::email::{EmailService, EmailTemplateKind};
 #[serde(rename_all = "camelCase")]
 pub struct ChangeEmailRequest {
     #[validate(email)]
+    #[validate(length(max = 254))]
     pub new_email: String,
 
     /// Required except on the placeholder-bind path (see `require_fresh_login_session`).
@@ -99,7 +100,7 @@ pub async fn request(
     let new_email = normalize_email(&payload.new_email);
 
     // A placeholder target would recreate the exact state this flow eliminates.
-    if is_placeholder_email(&new_email) {
+    if is_any_placeholder_email(&new_email) {
         return Err(ApiError::bad_request(
             "New email must be a real address".to_string(),
         ));
@@ -130,7 +131,7 @@ pub async fn request(
     }
 
     // Placeholder mailboxes own no reauth factor; a fresh login session is the compensating control.
-    if is_placeholder_email(&user.email) {
+    if is_any_placeholder_email(&user.email) {
         require_fresh_login_session(&state, &context).await?;
         audit_placeholder_bind_requested(&state, user, &ip, &headers, &new_email).await;
     } else {
@@ -170,14 +171,14 @@ async fn require_fresh_login_session(
     context: &TokenCredentialContext,
 ) -> Result<(), ApiError> {
     let token_service = &state.browser_token_service;
-    let created_at = token_service
-        .family_created_at(context.family_id)
+    let ceremony_at = token_service
+        .family_auth_ceremony_at(context.family_id)
         .await
         .map_err(|e| {
-            tracing::error!(%e, "Failed to read session creation time for placeholder bind");
+            tracing::error!(%e, "Failed to read session ceremony time for placeholder bind");
             ApiError::internal("Failed to verify session freshness")
         })?;
-    let fresh = created_at.is_some_and(|created| {
+    let fresh = ceremony_at.is_some_and(|created| {
         Utc::now().signed_duration_since(created).num_seconds()
             <= PLACEHOLDER_EMAIL_BIND_SESSION_MAX_AGE_SECONDS
     });
@@ -387,7 +388,7 @@ pub async fn confirm(
     let cached_locale = take_change_email_locale(&state, &code).await;
     if let Some(previous_email) = previous_email {
         // Provider-synthesized placeholder is undeliverable; skip notification.
-        if !is_placeholder_email(&previous_email) {
+        if !is_any_placeholder_email(&previous_email) {
             let locale =
                 match crate::mailflow::load_user_locale(&state, &identity.user_id()).await {
                     Some(user_locale) => user_locale,
@@ -405,6 +406,10 @@ pub async fn confirm(
 
 /// Best-effort notification to the displaced mailbox; a send failure never
 /// rolls back or fails the committed change.
+fn is_any_placeholder_email(email: &str) -> bool {
+    is_placeholder_email(email) || crate::ldap_login::is_ldap_placeholder_email(email)
+}
+
 async fn notify_previous_email(state: &AppState, realm_id: &str, old_email: &str, locale: &str) {
     let link = match realm_public_url(state, realm_id, "auth/login").await {
         Ok(link) => link,
@@ -488,7 +493,7 @@ async fn confirm_email_change_internal(
             })?;
 
     let update_result = sqlx::query(
-        "UPDATE account SET email = $1, updated_at = NOW() WHERE realm_id = $2 AND id = $3",
+        "UPDATE account SET email = $1, email_verified = TRUE, updated_at = NOW() WHERE realm_id = $2 AND id = $3",
     )
     .bind(&new_email)
     .bind(current_realm_id)

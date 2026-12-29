@@ -156,6 +156,18 @@ pub async fn device_token(
                 ApiError::bad_request("device code client is invalid")
             })?;
 
+        if !client_app.enabled || !client_app.device_code_grant_enabled {
+            return Err(ApiError::with_json(
+                axum::http::StatusCode::FORBIDDEN,
+                DeviceTokenErrorResponse {
+                    error: "access_denied".to_string(),
+                    error_description:
+                        "Client application is disabled or device authorization is not enabled"
+                            .to_string(),
+                },
+            ));
+        }
+
         let effective_auth_method = parsed
             .get("auth_method")
             .and_then(|v| v.as_str())
@@ -183,13 +195,16 @@ pub async fn device_token(
 
         let token_service = &state.browser_token_service;
         let tokens = if client_app.is_first_party {
+            // Device-grant polling is not a direct login ceremony on this client; leave
+            // `auth_ceremony_at` unset so it cannot bypass the fresh-session placeholder bind gate.
             token_service
-                .create_first_party_token_family_with_auth_method(
+                .create_first_party_token_family_with_ceremony_at(
                     &user,
                     &client_app,
                     None,
                     None,
                     effective_auth_method,
+                    None,
                 )
                 .await
                 .map_err(|e| {

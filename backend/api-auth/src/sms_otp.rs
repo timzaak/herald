@@ -110,6 +110,9 @@ impl Validate for SmsOtpVerifyRequest {
         if self.code.len() != 6 || !self.code.bytes().all(|b| b.is_ascii_digit()) {
             errors.add("code", validator::ValidationError::new("invalid_format"));
         }
+        if self.agreements.as_ref().is_some_and(|a| a.len() > 2) {
+            errors.add("agreements", validator::ValidationError::new("length"));
+        }
 
         if errors.is_empty() {
             Ok(())
@@ -201,28 +204,7 @@ pub async fn sms_otp_send(
     headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<SmsOtpSendRequest>>,
 ) -> Result<Json<SmsOtpSendResponse>, ApiError> {
-    // 1. Realm switch gate (fail-closed).
-    let settings = load_phone_login_settings(&state, &realm_id).await?;
-    if !settings.enabled {
-        return Err(ApiError::bad_request(
-            "Phone login is not enabled for this realm".to_string(),
-        ));
-    }
-
-    // 2. Validate Client App before Turnstile (D-PROTECT-01).
-    let client_app =
-        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
-
-    // 3. Client App phone policy gate (explicit 403, never fake 200; US-SP-007).
-    if !client_app.phone_policy.allows_sms_otp(settings.enabled) {
-        return Err(phone_login_disabled_for_client_error());
-    }
-
-    // 4. Turnstile gate.
-    verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
-        .await?;
-
-    // 5. IP rate limit.
+    // IP rate limit before DB lookups and outbound Turnstile calls.
     rate_limit_hit(
         &state,
         format!("rl:sms:login:send:ip:{ip}"),
@@ -230,6 +212,25 @@ pub async fn sms_otp_send(
         SMS_OTP_SEND_IP_RATE_LIMIT.1,
     )
     .await?;
+
+    let settings = load_phone_login_settings(&state, &realm_id).await?;
+    if !settings.enabled {
+        return Err(ApiError::bad_request(
+            "Phone login is not enabled for this realm".to_string(),
+        ));
+    }
+
+    // Validate Client App before Turnstile (D-PROTECT-01).
+    let client_app =
+        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
+
+    // Client App phone policy gate (explicit 403, never fake 200; US-SP-007).
+    if !client_app.phone_policy.allows_sms_otp(settings.enabled) {
+        return Err(phone_login_disabled_for_client_error());
+    }
+
+    verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
+        .await?;
 
     // 5b. Target OAuth client policy & locale (checked after Turnstile + IP rate limit).
     let mut effective_default_locale = client_app.default_locale.clone();
@@ -400,31 +401,7 @@ pub async fn sms_otp_verify(
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    // 1. Realm switch gate (fail-closed).
-    let settings = load_phone_login_settings(&state, &realm_id).await?;
-    if !settings.enabled {
-        return Err(ApiError::bad_request(
-            "Phone login is not enabled for this realm".to_string(),
-        ));
-    }
-
-    // 2. OAuth/PKCE parameter completeness.
-    ensure_oauth_redirect_fields(
-        payload.oauth_client_id.as_deref(),
-        payload.redirect_uri.as_deref(),
-        payload.state.as_deref(),
-    )?;
-
-    // 3. Validate Client App before Turnstile (D-PROTECT-01).
-    let client_app =
-        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
-
-    // 4. Parse E.164 phone.
-    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
-        .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
-    let e164 = parsed.e164;
-
-    // 5. Dual rate limiting (no monetary cost; the attempts counter bounds brute force).
+    // IP rate limit before DB lookups.
     rate_limit_hit(
         &state,
         format!("rl:sms:login:verify:ip:{ip}"),
@@ -432,6 +409,28 @@ pub async fn sms_otp_verify(
         SMS_OTP_VERIFY_IP_RATE_LIMIT.1,
     )
     .await?;
+
+    let settings = load_phone_login_settings(&state, &realm_id).await?;
+    if !settings.enabled {
+        return Err(ApiError::bad_request(
+            "Phone login is not enabled for this realm".to_string(),
+        ));
+    }
+
+    ensure_oauth_redirect_fields(
+        payload.oauth_client_id.as_deref(),
+        payload.redirect_uri.as_deref(),
+        payload.state.as_deref(),
+    )?;
+
+    // Validate Client App before Turnstile (D-PROTECT-01).
+    let client_app =
+        mailflow::require_enabled_client(&state, &realm_id, &payload.client_id).await?;
+
+    let parsed = parse_phone(&payload.phone, &settings.default_country_code)
+        .ok_or_else(|| ApiError::bad_request("Invalid phone number"))?;
+    let e164 = parsed.e164;
+
     rate_limit_hit(
         &state,
         format!("rl:sms:login:verify:realm:{realm_id}:phone:{e164}"),

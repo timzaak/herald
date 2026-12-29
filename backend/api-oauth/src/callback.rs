@@ -9,18 +9,21 @@ use utoipa::ToSchema;
 use validator::Validate;
 
 use crate::helper::{
-    audit_oauth_login_failure, audit_oauth_login_success, handle_oauth_callback,
-    handle_oauth_callback_error, issue_downstream_authorization_code,
+    audit_oauth_login_failure, audit_oauth_login_success, build_oauth_2fa_login_redirect,
+    handle_oauth_callback, handle_oauth_callback_error, issue_downstream_authorization_code,
+    peek_downstream_state,
 };
 use herald_api_auth::browser_token::BrowserTokenResponse;
 use herald_api_auth::consent_gate::{evaluate_login_consent_gate, record_oauth_callback_consent};
 use herald_api_base::application::http::auth::util::{ClientIp, user_agent_from_headers};
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
-use herald_core::domain::authentication::{BrowserTokenService, BrowserTokenSet};
+use herald_core::domain::authentication::{AuthMethod, BrowserTokenService, BrowserTokenSet};
 use herald_core::domain::client::{entities::ClientApp, ports::ClientService};
 use herald_core::domain::legal::LegalAgreementSummary;
 use herald_core::domain::user::{User, UserRepository};
+use herald_core::domain::user_totp::UserTotpRepository;
+use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
 
 /// A denial carries `error` (+ optional description) with `state` per RFC 6749 §4.1.2.1; both
 /// shapes land on the same endpoint, so every field except `state` is optional.
@@ -51,6 +54,18 @@ pub struct OAuthCallbackResponse {
     #[serde(flatten)]
     #[schema(required = false)]
     pub tokens: Option<BrowserTokenSet>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub requires_totp: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub second_factors: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub temp_token: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(required = false)]
+    pub expires_in_seconds: Option<i64>,
     // Historical consent-gate fields: entrances now record deemed consent server-side, so these are never populated.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
@@ -61,6 +76,56 @@ pub struct OAuthCallbackResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
     pub restricted_session: Option<BrowserTokenResponse>,
+}
+
+#[derive(Debug, Clone)]
+pub struct OAuthSecondFactorChallenge {
+    pub user_id: String,
+    pub second_factors: Vec<String>,
+    pub temp_token: String,
+    pub expires_in_seconds: i64,
+}
+
+pub enum DownstreamAuthOutcome {
+    Authorized { redirect_uri: String },
+    SecondFactorRequired(OAuthSecondFactorChallenge),
+}
+
+pub(crate) fn second_factor_json_response(challenge: OAuthSecondFactorChallenge) -> Response {
+    let requires_totp = challenge.second_factors.iter().any(|f| f == "totp");
+    Json(OAuthCallbackResponse {
+        message: "ok".to_string(),
+        user_id: challenge.user_id,
+        tokens: None,
+        requires_totp: Some(requires_totp),
+        second_factors: Some(challenge.second_factors),
+        temp_token: Some(challenge.temp_token),
+        expires_in_seconds: Some(challenge.expires_in_seconds),
+        consent_required: None,
+        agreements: None,
+        restricted_session: None,
+    })
+    .into_response()
+}
+
+pub(crate) async fn downstream_outcome_redirect(
+    state: &AppState,
+    realm_id: &str,
+    outcome: DownstreamAuthOutcome,
+) -> Result<Response, ApiError> {
+    match outcome {
+        DownstreamAuthOutcome::Authorized { redirect_uri } => Ok(downstream_redirect(redirect_uri)),
+        DownstreamAuthOutcome::SecondFactorRequired(challenge) => {
+            let login_redirect = build_oauth_2fa_login_redirect(
+                state,
+                realm_id,
+                &challenge.temp_token,
+                &challenge.second_factors,
+            )
+            .await?;
+            Ok(downstream_redirect(login_redirect))
+        }
+    }
 }
 
 /// Handle OAuth callback from provider for a realm
@@ -97,7 +162,7 @@ pub async fn oauth_callback(
     Query(query): Query<OAuthCallbackQuery>,
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
-    oauth_callback_inner(state, realm_id, provider, query, user_agent, ip).await
+    oauth_callback_inner(state, realm_id, provider, query, headers, user_agent, ip).await
 }
 
 /// Handle OAuth callback submitted as an HTML form (Apple `response_mode=form_post`
@@ -129,7 +194,7 @@ pub async fn oauth_callback_form(
     Form(query): Form<OAuthCallbackQuery>,
 ) -> Result<Response, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
-    oauth_callback_inner(state, realm_id, provider, query, user_agent, ip).await
+    oauth_callback_inner(state, realm_id, provider, query, headers, user_agent, ip).await
 }
 
 async fn oauth_callback_inner(
@@ -137,6 +202,7 @@ async fn oauth_callback_inner(
     realm_id: String,
     provider: String,
     query: OAuthCallbackQuery,
+    headers: HeaderMap,
     user_agent: Option<String>,
     client_ip: String,
 ) -> Result<Response, ApiError> {
@@ -180,18 +246,19 @@ async fn oauth_callback_inner(
         handle_oauth_callback(&state, realm_id.clone(), provider_type, code, state_token).await?;
 
     if let Some(downstream_state) = callback.downstream_state {
-        let redirect_uri = issue_downstream_authorization(
+        let outcome = issue_downstream_authorization(
             &state,
             &realm_id,
             callback.user_id,
             &downstream_state,
             &callback.client_id,
             &method,
+            &headers,
             user_agent,
             Some(client_ip),
         )
         .await?;
-        return Ok(downstream_redirect(redirect_uri));
+        return downstream_outcome_redirect(&state, &realm_id, outcome).await;
     }
 
     let user_id = callback.user_id;
@@ -202,6 +269,7 @@ async fn oauth_callback_inner(
         user_id,
         &client_id,
         &method,
+        &headers,
         user_agent,
         Some(client_ip),
     )
@@ -283,12 +351,113 @@ async fn load_gated_oauth_user(
     Ok(user)
 }
 
+pub(crate) async fn probe_user_second_factors(
+    state: &AppState,
+    user: &User,
+    headers: &HeaderMap,
+    client_app_id: Option<uuid::Uuid>,
+) -> Result<Vec<String>, ApiError> {
+    let totp_repo = PostgresUserTotpRepository::new(state.db.clone());
+    let totp_fut = async {
+        totp_repo
+            .get_config_by_user_id(user.id)
+            .await
+            .map_err(ApiError::from)
+    };
+    let passkey_fut = herald_api_auth::passkey_rp::login_second_factor_has_passkey(
+        state,
+        &user.realm_id,
+        user.id,
+        headers,
+        client_app_id,
+    );
+    let (totp_config, has_passkey) = tokio::try_join!(totp_fut, passkey_fut)?;
+    let has_totp = totp_config
+        .as_ref()
+        .map(|config| config.enabled)
+        .unwrap_or(false);
+
+    let mut second_factors = Vec::new();
+    if has_totp {
+        second_factors.push("totp".to_string());
+    }
+    if has_passkey {
+        second_factors.push("passkey".to_string());
+    }
+    Ok(second_factors)
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn create_oauth_2fa_challenge(
+    state: &AppState,
+    realm_id: &str,
+    user: &User,
+    client_id: &str,
+    client_app: &ClientApp,
+    client_ip: Option<&str>,
+    second_factors: Vec<String>,
+    downstream_oauth: Option<(&str, &str, &str)>,
+) -> Result<OAuthSecondFactorChallenge, ApiError> {
+    const TEMP_SESSION_TTL_SECONDS: u64 = 300;
+    let temp_token = format!("totp_login_{}", uuid::Uuid::now_v7());
+    let temp_key = format!("totp:temp:{temp_token}");
+
+    let mut temp_session_data = serde_json::json!({
+        "user_id": user.id,
+        "realm_id": realm_id,
+        "client_id": client_id,
+        "client_app_id": client_app.id,
+        "client_ip": client_ip.unwrap_or_default(),
+        "flow": "custom_user_ui",
+        "auth_method": AuthMethod::Oauth.as_str(),
+    });
+    if let (Some((oauth_client_id, redirect_uri, oauth_state)), Some(obj)) =
+        (downstream_oauth, temp_session_data.as_object_mut())
+    {
+        obj.insert(
+            "oauth_client_id".to_string(),
+            serde_json::json!(oauth_client_id),
+        );
+        obj.insert("redirect_uri".to_string(), serde_json::json!(redirect_uri));
+        obj.insert("state".to_string(), serde_json::json!(oauth_state));
+    }
+
+    state
+        .cache
+        .set_ex(
+            &temp_key,
+            temp_session_data.to_string().into_bytes(),
+            TEMP_SESSION_TTL_SECONDS,
+        )
+        .await
+        .map_err(|e| {
+            tracing::error!(%e, "Failed to store OAuth 2FA temp session");
+            ApiError::internal("Internal server error".to_string())
+        })?;
+
+    tracing::debug!(
+        user_id = %user.id,
+        realm_id = %realm_id,
+        second_factors = ?second_factors,
+        "Social login requires second-factor verification"
+    );
+
+    Ok(OAuthSecondFactorChallenge {
+        user_id: user.id.to_string(),
+        second_factors,
+        temp_token,
+        expires_in_seconds: TEMP_SESSION_TTL_SECONDS as i64,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub async fn issue_callback_token_response(
     state: &AppState,
     realm_id: &str,
     user_id: uuid::Uuid,
     client_id: &str,
     method: &str,
+    headers: &HeaderMap,
     user_agent: Option<String>,
     client_ip: Option<String>,
 ) -> Result<Response, ApiError> {
@@ -307,6 +476,26 @@ pub async fn issue_callback_token_response(
         client_ip.as_deref(),
     )
     .await?;
+
+    // Social login is a first factor only: if the user has enrolled TOTP or Passkey 2FA,
+    // challenge for the second factor before recording consent or minting a session.
+    let second_factors =
+        probe_user_second_factors(state, &user, headers, Some(client_app.id)).await?;
+    if !second_factors.is_empty() {
+        let challenge = create_oauth_2fa_challenge(
+            state,
+            realm_id,
+            &user,
+            client_id,
+            &client_app,
+            client_ip.as_deref(),
+            second_factors,
+            None,
+        )
+        .await?;
+        return Ok(second_factor_json_response(challenge));
+    }
+
     // Deemed consent: entrances surface agreements BEFORE the provider redirect, so a returning
     // callback records deemed consent and continues straight to the full session; best-effort.
     if let Some(summaries) = evaluate_login_consent_gate(
@@ -336,7 +525,7 @@ pub async fn issue_callback_token_response(
             &client_app,
             user_agent.clone(),
             client_ip.clone(),
-            herald_core::domain::authentication::AuthMethod::Oauth,
+            AuthMethod::Oauth,
         )
         .await
         .map_err(|error| {
@@ -357,6 +546,10 @@ pub async fn issue_callback_token_response(
         message: "OAuth login successful".to_string(),
         user_id: user_id.to_string(),
         tokens: Some(tokens),
+        requires_totp: None,
+        second_factors: None,
+        temp_token: None,
+        expires_in_seconds: None,
         consent_required: None,
         agreements: None,
         restricted_session: None,
@@ -398,10 +591,8 @@ pub(crate) async fn provider_error_response(
     .into_response())
 }
 
-/// Issues a downstream authorization code; runs the login policy shared with
-/// [`issue_callback_token_response`] BEFORE the one-time downstream state is consumed — the
-/// downstream code path mints the same full browser family, so skipping the gate would let a
-/// disabled user reach a complete session. Same deemed-consent rule as the direct branch.
+/// Runs login policy BEFORE consuming the one-time downstream state so disabled users or
+/// unverified second factors cannot mint a downstream authorization code.
 #[allow(clippy::too_many_arguments)]
 pub async fn issue_downstream_authorization(
     state: &AppState,
@@ -410,12 +601,13 @@ pub async fn issue_downstream_authorization(
     downstream_state: &str,
     client_id: &str,
     method: &str,
+    headers: &HeaderMap,
     user_agent: Option<String>,
     client_ip: Option<String>,
-) -> Result<String, ApiError> {
+) -> Result<DownstreamAuthOutcome, ApiError> {
     // Re-check client enablement: a client disabled mid-flow (state ≤ OAUTH_STATE_TTL_SECONDS)
     // must not receive a code that could only dead-end against the disabled app.
-    load_enabled_client_app(state, realm_id, client_id).await?;
+    let client_app = load_enabled_client_app(state, realm_id, client_id).await?;
     let user = load_gated_oauth_user(
         state,
         realm_id,
@@ -425,6 +617,45 @@ pub async fn issue_downstream_authorization(
         client_ip.as_deref(),
     )
     .await?;
+
+    // Keep `oauth:state:{downstream_state}` intact until 2FA succeeds.
+    let second_factors =
+        probe_user_second_factors(state, &user, headers, Some(client_app.id)).await?;
+    if !second_factors.is_empty() {
+        let Some(downstream) = peek_downstream_state(&state.cache, downstream_state).await? else {
+            return Err(ApiError::bad_request(
+                "Downstream state not found or already used; restart authorization",
+            ));
+        };
+        if downstream.realm_id != realm_id {
+            return Err(ApiError::bad_request("Downstream state realm mismatch"));
+        }
+        if downstream.client_id.is_empty()
+            || downstream.redirect_uri.is_empty()
+            || downstream.code_challenge.is_empty()
+        {
+            return Err(ApiError::bad_request(
+                "Incomplete downstream authorization state",
+            ));
+        }
+        let challenge = create_oauth_2fa_challenge(
+            state,
+            realm_id,
+            &user,
+            client_id,
+            &client_app,
+            client_ip.as_deref(),
+            second_factors,
+            Some((
+                &downstream.client_id,
+                &downstream.redirect_uri,
+                downstream_state,
+            )),
+        )
+        .await?;
+        return Ok(DownstreamAuthOutcome::SecondFactorRequired(challenge));
+    }
+
     if let Some(summaries) = evaluate_login_consent_gate(
         state,
         &user,
@@ -457,7 +688,7 @@ pub async fn issue_downstream_authorization(
         user_agent,
     )
     .await;
-    Ok(redirect_uri)
+    Ok(DownstreamAuthOutcome::Authorized { redirect_uri })
 }
 
 // Governance: the oauth callback/token paths carry the provider auth `code`, CSRF `state`,

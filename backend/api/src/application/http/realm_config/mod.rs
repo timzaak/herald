@@ -154,14 +154,15 @@ fn provider_string_for_config_type(config_type: &ConfigType) -> Option<&'static 
 }
 
 /// Provider/SMS `base_url` overrides exist for local wiremock tests only; accepting one
-/// from a tenant in production would be an authenticated SSRF primitive.
+/// from a tenant in production would be an authenticated SSRF primitive. Outside production,
+/// non-empty overrides are still constrained to allowed provider hosts or loopback fixtures.
 fn reject_production_provider_base_url(
     app_env: &str,
     config_type: &ConfigType,
     config_key: &str,
+    config_value: &str,
 ) -> Result<(), ApiError> {
-    if herald_core::config::is_production(app_env)
-        && config_key == "base_url"
+    if config_key == "base_url"
         && matches!(
             config_type,
             ConfigType::Stripe
@@ -173,9 +174,18 @@ fn reject_production_provider_base_url(
                 | ConfigType::Email
         )
     {
-        return Err(ApiError::bad_request(
-            "Provider base_url overrides are disabled in production",
-        ));
+        if herald_core::config::is_production(app_env) {
+            return Err(ApiError::bad_request(
+                "Provider base_url overrides are disabled in production",
+            ));
+        }
+        let trimmed = config_value.trim();
+        if !trimmed.is_empty() {
+            herald_core::domain::common::entities::provider_url::validate_provider_base_url(
+                trimmed,
+            )
+            .map_err(|e| ApiError::bad_request(e.to_string()))?;
+        }
     }
     Ok(())
 }
@@ -436,7 +446,7 @@ pub struct UpsertRealmConfigValidator {
 #[derive(Debug, Deserialize, Serialize, ToSchema, Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchUpsertRealmConfigValidator {
-    #[validate(length(min = 1))]
+    #[validate(length(min = 1, max = 100), nested)]
     pub configs: Vec<UpsertRealmConfigValidator>,
 }
 
@@ -731,7 +741,12 @@ pub async fn upsert_realm_config(
     reject_white_label_config(&config_type)?;
     reject_phone_login_config(&config_type)?;
     reject_sms_routing_config(&config_type, &payload.config_key)?;
-    reject_production_provider_base_url(&state.app_env, &config_type, &payload.config_key)?;
+    reject_production_provider_base_url(
+        &state.app_env,
+        &config_type,
+        &payload.config_key,
+        &payload.config_value,
+    )?;
     if let Some(provider_type) =
         is_empty_secret_to_preserve(&config_type, &payload.config_key, &payload.config_value)
     {
@@ -887,7 +902,12 @@ pub async fn batch_upsert_realm_configs(
         reject_white_label_config(&config_type)?;
         reject_phone_login_config(&config_type)?;
         reject_sms_routing_config(&config_type, &r.config_key)?;
-        reject_production_provider_base_url(&state.app_env, &config_type, &r.config_key)?;
+        reject_production_provider_base_url(
+            &state.app_env,
+            &config_type,
+            &r.config_key,
+            &r.config_value,
+        )?;
         if let Some(provider_type) =
             is_empty_secret_to_preserve(&config_type, &r.config_key, &r.config_value)
         {
@@ -1463,13 +1483,41 @@ mod tests {
             ConfigType::Email,
         ] {
             assert!(
-                reject_production_provider_base_url("production", &provider, "base_url").is_err()
+                reject_production_provider_base_url(
+                    "production",
+                    &provider,
+                    "base_url",
+                    "http://127.0.0.1:8080",
+                )
+                .is_err()
             );
-            assert!(reject_production_provider_base_url("test", &provider, "base_url").is_ok());
+            assert!(
+                reject_production_provider_base_url(
+                    "test",
+                    &provider,
+                    "base_url",
+                    "http://127.0.0.1:8080",
+                )
+                .is_ok()
+            );
+            assert!(
+                reject_production_provider_base_url(
+                    "test",
+                    &provider,
+                    "base_url",
+                    "https://attacker.example",
+                )
+                .is_err()
+            );
         }
         assert!(
-            reject_production_provider_base_url("production", &ConfigType::Stripe, "api_key")
-                .is_ok()
+            reject_production_provider_base_url(
+                "production",
+                &ConfigType::Stripe,
+                "api_key",
+                "sk_test_123",
+            )
+            .is_ok()
         );
     }
 

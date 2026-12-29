@@ -1,10 +1,32 @@
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
+use std::sync::OnceLock;
+
+type HmacSha256 = Hmac<Sha256>;
+
+const PEPPER_DOMAIN_CONTEXT: &[u8] = b"herald-verification-code-pepper-v1";
+const FALLBACK_TEST_PEPPER: [u8; 32] = *b"herald-test-code-digest-pepper!!";
+
+static CODE_DIGEST_PEPPER: OnceLock<[u8; 32]> = OnceLock::new();
+
+/// Initialize the deployment-scoped pepper used by [`hash_verification_code`].
+/// Called once at server startup from the deployment secret so a read-only Redis
+/// or DB dump cannot offline-brute-force short 6-digit OTP codes.
+pub fn init_code_digest_pepper(deployment_secret: &str) {
+    let mut mac = HmacSha256::new_from_slice(deployment_secret.as_bytes())
+        .expect("HMAC-SHA256 accepts any key length");
+    mac.update(PEPPER_DOMAIN_CONTEXT);
+    let derived: [u8; 32] = mac.finalize().into_bytes().into();
+    let _ = CODE_DIGEST_PEPPER.set(derived);
+}
+
 /// One-way at-rest representation for verification codes (OTP family + `email_verification_code`
-/// rows): the sha256 hex digest. Claim paths compare digests, so a read-only leak exposes nothing
-/// directly redeemable. Single shared implementation for api-base and infra — the write paths
-/// cannot drift apart.
+/// rows): keyed HMAC-SHA256 hex digest using the deployment pepper. Claim paths compare digests,
+/// so a read-only Redis/DB leak exposes nothing directly redeemable or offline-enumerable.
+/// Single shared implementation for api-base and infra — the write paths cannot drift apart.
 pub fn hash_verification_code(code: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(code.as_bytes());
-    hex::encode(hasher.finalize())
+    let key = CODE_DIGEST_PEPPER.get().unwrap_or(&FALLBACK_TEST_PEPPER);
+    let mut mac = HmacSha256::new_from_slice(key).expect("HMAC-SHA256 accepts any key length");
+    mac.update(code.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
 }

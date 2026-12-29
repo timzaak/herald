@@ -142,7 +142,7 @@ pub async fn list_subscriptions(
     require_billing_permission(&state, &identity, &realm_id, "view").await?;
 
     let page = query.page.unwrap_or(1).max(1);
-    let page_size = query.page_size.unwrap_or(20);
+    let page_size = query.page_size.unwrap_or(20).clamp(1, 100);
 
     let (subs, total) = state
         .billing_repository

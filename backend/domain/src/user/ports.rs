@@ -102,6 +102,41 @@ pub trait UserRepository: Send + Sync {
         status: i16,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Returns whether the account has proved ownership of its email address.
+    /// Self-service password registration clears this flag until a mailbox proof
+    /// ceremony completes, preventing OAuth/LDAP email-match linking into squatted accounts.
+    fn is_email_verified(
+        &self,
+        user_id: Uuid,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send {
+        let _ = user_id;
+        async { Ok(true) }
+    }
+
+    fn set_email_verified(
+        &self,
+        user_id: Uuid,
+        verified: bool,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send {
+        let _ = (user_id, verified);
+        async { Ok(()) }
+    }
+
+    fn create_user_with_email_verified(
+        &self,
+        request: CreateUserRequest,
+        password_hash: Option<String>,
+        email_verified: bool,
+    ) -> impl Future<Output = Result<User, CoreError>> + Send {
+        async move {
+            let user = self.create_user(request, password_hash).await?;
+            if !email_verified {
+                self.set_email_verified(user.id, false).await?;
+            }
+            Ok(user)
+        }
+    }
+
     fn list_users(
         &self,
         realm_id: &str,

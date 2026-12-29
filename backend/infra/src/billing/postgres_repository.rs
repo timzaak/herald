@@ -1347,6 +1347,48 @@ impl BillingRepository for PostgresBillingRepository {
         Self::update_subscription_conn(&self.db, sub).await
     }
 
+    async fn advance_renewal_period_if_not_canceled(
+        &self,
+        subscription_id: Uuid,
+        period_start: chrono::DateTime<chrono::Utc>,
+        period_end: chrono::DateTime<chrono::Utc>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<bool, CoreError> {
+        use herald_domain::billing::entities::SubscriptionStatus;
+        use sea_orm::sea_query::Expr;
+
+        let now_tz = sea_orm::prelude::DateTimeWithTimeZone::from(now);
+        let res = subscription::Entity::update_many()
+            .col_expr(
+                subscription::Column::Status,
+                Expr::value(SubscriptionStatus::Active.as_str()),
+            )
+            .col_expr(
+                subscription::Column::CurrentPeriodStart,
+                Expr::value(Some(sea_orm::prelude::DateTimeWithTimeZone::from(
+                    period_start,
+                ))),
+            )
+            .col_expr(
+                subscription::Column::CurrentPeriodEnd,
+                Expr::value(Some(sea_orm::prelude::DateTimeWithTimeZone::from(
+                    period_end,
+                ))),
+            )
+            .col_expr(subscription::Column::CancelAtPeriodEnd, Expr::value(false))
+            .col_expr(
+                subscription::Column::CancelAt,
+                Expr::value(Option::<sea_orm::prelude::DateTimeWithTimeZone>::None),
+            )
+            .col_expr(subscription::Column::SyncedAt, Expr::value(Some(now_tz)))
+            .col_expr(subscription::Column::UpdatedAt, Expr::value(now_tz))
+            .filter(subscription::Column::Id.eq(subscription_id))
+            .filter(subscription::Column::Status.ne(SubscriptionStatus::Canceled.as_str()))
+            .exec(&self.db)
+            .await?;
+        Ok(res.rows_affected > 0)
+    }
+
     async fn create_payment_event(&self, event: PaymentEvent) -> Result<PaymentEvent, CoreError> {
         let model = payment_event::ActiveModel {
             id: Set(event.id),
@@ -2016,7 +2058,11 @@ impl BillingRepository for PostgresBillingRepository {
         page_size: u64,
     ) -> Result<(Vec<Subscription>, u64), CoreError> {
         let page = page.max(1);
-        let offset = page.saturating_sub(1).saturating_mul(page_size);
+        let page_size = page_size.clamp(1, 100);
+        let offset = page
+            .saturating_sub(1)
+            .saturating_mul(page_size)
+            .min(i64::MAX as u64);
 
         let mut conditions = vec!["realm_id = $1".to_string()];
         let mut param_idx = 2u32;

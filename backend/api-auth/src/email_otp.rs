@@ -56,6 +56,7 @@ pub struct EmailOtpSendRequest {
     pub turnstile_token: Option<String>,
     #[serde(default)]
     #[schema(required = false)]
+    #[validate(length(max = 2))]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 
@@ -99,6 +100,9 @@ impl Validate for EmailOtpVerifyRequest {
         // 6 ASCII digits — matches the `code` field regex ^[0-9]{6}$.
         if self.code.len() != 6 || !self.code.bytes().all(|b| b.is_ascii_digit()) {
             errors.add("code", validator::ValidationError::new("invalid_format"));
+        }
+        if self.agreements.as_ref().is_some_and(|a| a.len() > 2) {
+            errors.add("agreements", validator::ValidationError::new("length"));
         }
 
         if errors.is_empty() {
@@ -259,6 +263,19 @@ pub async fn send(
     headers: HeaderMap,
     Valid(Json(payload)): Valid<Json<EmailOtpSendRequest>>,
 ) -> Result<Json<EmailOtpSendResponse>, ApiError> {
+    let email = normalize_email(&payload.email);
+
+    // Rate-limit by IP before DB lookups and outbound Turnstile calls (matching sms_otp_send).
+    // Per-email rate limiting runs after client + Turnstile checks so unauthenticated callers
+    // cannot exhaust a victim's email OTP quota without solving Turnstile.
+    rate_limit_hit(
+        &state,
+        rate_key_send(&ip),
+        OTP_SEND_IP_RATE_LIMIT.0,
+        OTP_SEND_IP_RATE_LIMIT.1,
+    )
+    .await?;
+
     let otp_settings = load_email_otp_settings(&state, &realm_id).await?;
     if !otp_settings.enabled {
         return Err(ApiError::bad_request(
@@ -273,15 +290,6 @@ pub async fn send(
     verify_turnstile_for_client_app(&state, &client_app, payload.turnstile_token.as_deref(), &ip)
         .await?;
 
-    let email = normalize_email(&payload.email);
-
-    rate_limit_hit(
-        &state,
-        rate_key_send(&ip),
-        OTP_SEND_IP_RATE_LIMIT.0,
-        OTP_SEND_IP_RATE_LIMIT.1,
-    )
-    .await?;
     rate_limit_hit(
         &state,
         rate_key_send_email(&realm_id, &email),
@@ -983,6 +991,15 @@ async fn record_register_consent(
     if let Some(agreements) = agreements
         && !agreements.is_empty()
     {
+        if agreements.len() > 2 {
+            tracing::warn!(
+                user_id = %user_id,
+                realm_id = %realm_id,
+                count = agreements.len(),
+                "Skipping oversized OTP register-consent payload"
+            );
+            return;
+        }
         for item in agreements {
             let Ok(agreement_type) = AgreementType::try_from(item.agreement_type.as_str()) else {
                 tracing::warn!(

@@ -104,6 +104,15 @@ pub async fn register(
             "Registration is not enabled for this realm".to_string(),
         ));
     }
+    // Reject internal placeholder domains (provider placeholders + LDAP DN-hash
+    // placeholder) so self-service registration cannot squat JIT directory identities.
+    if herald_core::domain::oauth::is_placeholder_email(&email)
+        || crate::ldap_login::is_ldap_placeholder_email(&email)
+    {
+        return Err(ApiError::bad_request(
+            "Email domain is not allowed for registration".to_string(),
+        ));
+    }
     if !is_registration_email_domain_allowed(&state, &realm_id, &email).await? {
         return Err(ApiError::bad_request(
             "Email domain is not allowed for registration".to_string(),

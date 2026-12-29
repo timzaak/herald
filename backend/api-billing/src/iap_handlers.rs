@@ -598,6 +598,17 @@ pub async fn submit_iap_receipt(
                 ));
             }
 
+            // Do not fulfill an already-expired subscription receipt with a fresh local period.
+            if matches!(
+                billing_type,
+                BillingType::Recurring | BillingType::NonRenewing
+            ) && txn.expires_date.is_some_and(|exp| exp <= Utc::now())
+            {
+                return Err(ApiError::unprocessable_entity(
+                    "verification_failed: subscription has already expired".to_string(),
+                ));
+            }
+
             // Verified productId must match the client's claim (no receipt for
             // product A against mapping B).
             if let Some(ref txn_product) = txn.product_id
@@ -646,12 +657,33 @@ pub async fn submit_iap_receipt(
                         }));
                     }
                     // At least one line item must carry the claimed product id.
-                    let product_matches = sub
+                    let matching_item = sub
                         .line_items
                         .iter()
-                        .any(|li| li.product_id.as_deref() == Some(&input.product_id));
-                    if !product_matches {
+                        .find(|li| li.product_id.as_deref() == Some(&input.product_id));
+                    let Some(matching_item) = matching_item else {
                         return Err(ApiError::conflict("type_mismatch".to_string()));
+                    };
+                    // Reject subscriptions that are no longer entitled (expired, on-hold,
+                    // paused, pending, etc.) while still allowing active, grace-period, and
+                    // auto-renew-canceled subscriptions whose paid period has not ended yet.
+                    let state_entitled = matches!(
+                        sub.subscription_state.as_deref(),
+                        Some(
+                            "SUBSCRIPTION_STATE_ACTIVE"
+                                | "SUBSCRIPTION_STATE_IN_GRACE_PERIOD"
+                                | "SUBSCRIPTION_STATE_CANCELED"
+                        )
+                    );
+                    if !state_entitled
+                        || matching_item
+                            .expiry_time
+                            .is_some_and(|exp| exp <= Utc::now())
+                    {
+                        return Err(ApiError::unprocessable_entity(
+                            "verification_failed: subscription is not active or has expired"
+                                .to_string(),
+                        ));
                     }
                 }
                 BillingType::OneTime => {
@@ -665,6 +697,13 @@ pub async fn submit_iap_receipt(
                         return Err(iap_error_to_api_error(IapError::OwnershipMismatch {
                             user_id,
                         }));
+                    }
+                    // Google Play purchaseState: 0 = Purchased, 1 = Canceled, 2 = Pending.
+                    if product.purchase_state.is_some_and(|state| state != 0) {
+                        return Err(ApiError::unprocessable_entity(
+                            "verification_failed: purchase is canceled or not completed"
+                                .to_string(),
+                        ));
                     }
                     // consumptionState 1 == already consumed; deferred to the dead-zone guard.
                     google_already_consumed = product.consumption_state == Some(1);
@@ -692,6 +731,25 @@ pub async fn submit_iap_receipt(
     {
         return Err(ApiError::unprocessable_entity(
             "verification_failed: transaction already refunded or revoked".to_string(),
+        ));
+    }
+
+    // Google twin of the Apple refund-race close: if the voidedpurchases reconciliation
+    // sweep already recorded a refund event for this purchaseToken, never fulfill it.
+    if input.provider == "google"
+        && state
+            .billing_repository
+            .find_payment_event_by_external_id(
+                &realm_id,
+                &format!("google:{external_txn_id}:subscription.refund"),
+                "google",
+            )
+            .await
+            .map_err(|e| core_error_to_api_error(e, "google refund-race lookup"))?
+            .is_some()
+    {
+        return Err(ApiError::unprocessable_entity(
+            "verification_failed: transaction already refunded or voided".to_string(),
         ));
     }
 
@@ -1766,6 +1824,27 @@ async fn process_apple_refund_or_revoke(
             ))
         })?;
     let attempt = match attempt {
+        Some(a)
+            if a.realm_id == realm_id
+                && matches!(
+                    a.status,
+                    PaymentAttemptStatus::Pending | PaymentAttemptStatus::RequiresAction
+                ) =>
+        {
+            // In-flight purchase has not committed grants yet; revoking now would no-op
+            // and tombstoning would let concurrent fulfillment stick. Leave pending for retry.
+            tracing::warn!(
+                realm_id = %realm_id,
+                attempt_id = %a.id,
+                original_transaction_id = %original_transaction_id,
+                notification_type = %notification_type_str,
+                "apple REFUND/REVOKE: attempt is still pending — leaving event pending for retry"
+            );
+            return Err(CoreError::InternalServerError(
+                "apple REFUND/REVOKE arrived while purchase attempt is still pending; event left pending for retry"
+                    .to_string(),
+            ));
+        }
         Some(a) if a.realm_id == realm_id => a,
         Some(a) => {
             // The provider-reference lookup is realm-free; a JWS verified for
@@ -2091,7 +2170,7 @@ async fn process_apple_renewal(
         return Ok(());
     }
 
-    let Some(mut subscription) = apple_subscription_for_lifecycle(
+    let Some(subscription) = apple_subscription_for_lifecycle(
         state,
         realm_id,
         original_transaction_id,
@@ -2138,25 +2217,40 @@ async fn process_apple_renewal(
         .await;
         return Ok(());
     }
-    subscription.status = SubscriptionStatus::Active;
-    subscription.current_period_start = Some(period_start);
-    subscription.current_period_end = Some(period_end);
-    subscription.cancel_at_period_end = false;
-    subscription.cancel_at = None;
-    subscription.synced_at = Some(Utc::now());
-    subscription.updated_at = Utc::now();
     let subscription_id = subscription.id;
-    if let Err(e) = state
+    let now = Utc::now();
+    match state
         .billing_repository
-        .update_subscription(subscription)
+        .advance_renewal_period_if_not_canceled(subscription_id, period_start, period_end, now)
         .await
     {
-        tracing::warn!(
-            realm_id = %realm_id,
-            subscription_id = %subscription_id,
-            error = %e,
-            "apple DID_RENEW: failed to advance subscription period (best-effort; grant continues)"
-        );
+        Ok(true) => {}
+        Ok(false) => {
+            tracing::warn!(
+                realm_id = %realm_id,
+                subscription_id = %subscription_id,
+                original_transaction_id = %original_transaction_id,
+                "apple DID_RENEW: subscription became canceled concurrently -- refusing reactivation"
+            );
+            record_idempotent_payment_event(
+                state,
+                realm_id,
+                &synthetic_event_id,
+                "apple",
+                format!("apple_{notification_type_str}"),
+                refused_renewal_payload("canceled_subscription"),
+            )
+            .await;
+            return Ok(());
+        }
+        Err(e) => {
+            tracing::warn!(
+                realm_id = %realm_id,
+                subscription_id = %subscription_id,
+                error = %e,
+                "apple DID_RENEW: failed to advance subscription period (best-effort; grant continues)"
+            );
+        }
     }
 
     // Disabled mapping (§4.1): projection landed, grants skipped; re-enabling resumes at next renewal.
@@ -3021,6 +3115,23 @@ async fn reprocess_google_one_time_revoke(
             ))
         })?;
     let attempt = match attempt {
+        Some(a)
+            if a.realm_id == realm_id
+                && matches!(
+                    a.status,
+                    PaymentAttemptStatus::Pending | PaymentAttemptStatus::RequiresAction
+                ) =>
+        {
+            tracing::warn!(
+                realm_id = %realm_id,
+                attempt_id = %a.id,
+                event_type = %event_type,
+                "google one-time revoke: attempt still pending — leaving event unprocessed for retry"
+            );
+            return Err(CoreError::InternalServerError(
+                "google one-time revoke: purchase attempt still pending; retry later".to_string(),
+            ));
+        }
         Some(a) if a.realm_id == realm_id => a,
         // The provider-reference lookup is realm-free; never revoke another realm's attempt.
         Some(a) => {
@@ -3034,10 +3145,12 @@ async fn reprocess_google_one_time_revoke(
             return Ok(());
         }
         None => {
+            // Untracked/pre-Herald voided purchase: mark processed so retry job does not starve.
+            // Late submit_iap_receipt is still blocked by find_payment_event_by_external_id.
             tracing::warn!(
                 realm_id = %realm_id,
                 event_type = %event_type,
-                "google one-time revoke: no payment_attempt found — nothing to revoke"
+                "google one-time revoke: no payment_attempt found — marking event processed (late submit still blocked by event row)"
             );
             return Ok(());
         }

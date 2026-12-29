@@ -325,6 +325,9 @@ impl ResendClient {
         from: String,
         base_url: Option<String>,
     ) -> anyhow::Result<Self> {
+        if let Some(trimmed) = base_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            crate::domain::common::entities::provider_url::validate_provider_base_url(trimmed)?;
+        }
         // Bounded send (audit run-2: unbounded-outbound-email-send-timeout): awaited inline in
         // request handlers. A builder failure must propagate, not fall back to unbounded Client::new().
         let http = reqwest::Client::builder()

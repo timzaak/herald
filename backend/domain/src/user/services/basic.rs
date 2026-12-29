@@ -232,8 +232,10 @@ where
             ));
         }
 
-        // Update user status to active
         self.user_repository.update_user_status(user.id, 1).await?;
+        self.user_repository
+            .set_email_verified(user.id, true)
+            .await?;
 
         // Consume verification code
         self.verification_repository
@@ -376,7 +378,7 @@ where
 
         let user = self
             .user_repository
-            .create_user(create_request, Some(password_hash))
+            .create_user_with_email_verified(create_request, Some(password_hash), false)
             .await?;
 
         // TODO: Send verification email

@@ -159,13 +159,22 @@ impl AliyunSmsClient {
         template_code: String,
         base_url: Option<String>,
     ) -> anyhow::Result<Self> {
+        let resolved_base_url = base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| ALIYUN_DEFAULT_BASE_URL.to_string());
+        crate::domain::common::entities::provider_url::validate_provider_base_url(
+            &resolved_base_url,
+        )?;
         let http = shared_sms_http_client()?;
         Ok(Self {
             access_key_id,
             access_key_secret,
             sign_name,
             template_code,
-            base_url: base_url.unwrap_or_else(|| ALIYUN_DEFAULT_BASE_URL.to_string()),
+            base_url: resolved_base_url,
             http,
         })
     }
@@ -259,13 +268,22 @@ impl TwilioSmsClient {
         content_sid: String,
         base_url: Option<String>,
     ) -> anyhow::Result<Self> {
+        let resolved_base_url = base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| TWILIO_DEFAULT_BASE_URL.to_string());
+        crate::domain::common::entities::provider_url::validate_provider_base_url(
+            &resolved_base_url,
+        )?;
         let http = shared_sms_http_client()?;
         Ok(Self {
             account_sid,
             auth_token,
             from,
             content_sid,
-            base_url: base_url.unwrap_or_else(|| TWILIO_DEFAULT_BASE_URL.to_string()),
+            base_url: resolved_base_url,
             http,
         })
     }

@@ -16,7 +16,7 @@ url = "redis://127.0.0.1:6379/1"
 backend = "memory"
 
 [server]
-bind_address = "0.0.0.0:8080"
+bind_address = "127.0.0.1:8080"
 log_level = "info"
 app_env = "demo"
 

@@ -16,8 +16,10 @@ use herald_core::domain::security_constants::OAUTH_UPSTREAM_LOGIN_IP_RATE_LIMIT;
 #[serde(rename_all = "camelCase")]
 pub struct OAuthLoginRequest {
     #[serde(alias = "client_id")]
+    #[validate(length(min = 1, max = 64))]
     pub client_id: Option<String>,
     #[serde(alias = "redirect_uri")]
+    #[validate(length(min = 1, max = 2048))]
     pub redirect_uri: Option<String>,
     #[serde(alias = "downstream_state")]
     #[validate(length(min = 1, max = 512))]

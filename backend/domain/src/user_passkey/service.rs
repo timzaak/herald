@@ -135,11 +135,12 @@ where
         relying_party: PasskeyRelyingParty,
     ) -> Result<(RegistrationChallenge, String), PasskeyError> {
         // Apply the realm's UV/attachment policy to the ceremony challenge.
+        // Fail closed if the policy read errors: downgrading to default would bypass UV=required.
         let policy = self
             .config_reader
             .get_policy(realm_id)
             .await
-            .unwrap_or_default();
+            .map_err(PasskeyError::Repo)?;
         let webauthn = Self::build_policy_webauthn(&relying_party, &policy);
 
         let exclude_credentials = exclude
@@ -213,6 +214,22 @@ where
             .finish_registration(&payload.state, &response)
             .map_err(|_| PasskeyError::VerificationFailed)?;
 
+        // Reject any credential_id already registered in this (realm, rp) so another user
+        // cannot register a shadow credential that collides on authentication lookup.
+        if self
+            .repo
+            .find_by_credential_id(
+                &payload.realm_id,
+                &payload.relying_party.id,
+                passkey.id.as_bytes(),
+            )
+            .await
+            .map_err(PasskeyError::Repo)?
+            .is_some()
+        {
+            return Err(PasskeyError::VerificationFailed);
+        }
+
         let now = Utc::now();
         let credential = UserPasskeyCredential {
             id: generate_uuid_v7(),
@@ -249,12 +266,12 @@ where
         relying_party: PasskeyRelyingParty,
     ) -> Result<(AuthenticationChallenge, String), PasskeyError> {
         // Discoverable / passwordless flow: no allow-credentials list,
-        // the browser picks the credential.
+        // the browser picks the credential. Fail closed if the policy read errors.
         let policy = self
             .config_reader
             .get_policy(realm_id)
             .await
-            .unwrap_or_default();
+            .map_err(PasskeyError::Repo)?;
         let webauthn = Self::build_policy_webauthn(&relying_party, &policy);
         let (challenge, auth_state) = webauthn.start_authentication(&[]);
 
@@ -304,7 +321,7 @@ where
             .config_reader
             .get_policy(&temp_session.realm_id)
             .await
-            .unwrap_or_default();
+            .map_err(PasskeyError::Repo)?;
         let webauthn = Self::build_policy_webauthn(&relying_party, &policy);
         let (challenge, auth_state) = webauthn.start_authentication_with_creds(&allow);
 

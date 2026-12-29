@@ -61,6 +61,7 @@ pub struct LoginRequestPayload {
     pub state: Option<String>, // OAuth state token (CSRF protection)
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
+    #[validate(length(max = 2))]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 

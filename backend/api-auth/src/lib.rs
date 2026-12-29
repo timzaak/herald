@@ -14,7 +14,7 @@ pub mod login;
 pub mod logout;
 mod mailflow;
 pub mod oauth_oidc;
-mod passkey_rp;
+pub mod passkey_rp;
 pub mod reauth;
 pub mod register;
 pub mod registration_status;

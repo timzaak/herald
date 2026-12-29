@@ -276,6 +276,14 @@ pub async fn record_consent(
     let realm_id = identity.realm_id();
     let user_id = parse_user_id(identity.user_id())?;
 
+    // Only two agreement types exist (`terms_of_service`, `privacy_policy`); cap the array
+    // so a single request cannot amplify into thousands of per-item DB round trips.
+    if payload.agreements.len() > 2 {
+        return Err(ApiError::bad_request(
+            "Too many agreements; at most 2 agreements may be recorded per request",
+        ));
+    }
+
     let mut items = Vec::with_capacity(payload.agreements.len());
     for item in payload.agreements {
         let agreement_type =

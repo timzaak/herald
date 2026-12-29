@@ -143,6 +143,51 @@ impl ClientApiKeyRepository {
         Ok(count)
     }
 
+    /// Updates only the caller-supplied metadata fields (`name`, `enabled`, `expires_at`)
+    /// without touching `api_key_hash`, so a concurrent rotate or disable cannot be reverted
+    /// by a stale full-row write.
+    pub async fn update_metadata(
+        &self,
+        id: &str,
+        name: Option<String>,
+        enabled: Option<bool>,
+        expires_at: Option<Option<chrono::DateTime<chrono::Utc>>>,
+    ) -> Result<ClientApiKey, ClientApiKeyRepositoryError> {
+        use sea_orm::sea_query::Expr;
+
+        let mut query =
+            client_api_key::Entity::update_many().filter(client_api_key::Column::Id.eq(id));
+
+        let mut has_changes = false;
+        if let Some(name) = name {
+            query = query.col_expr(client_api_key::Column::Name, Expr::value(name));
+            has_changes = true;
+        }
+        if let Some(enabled) = enabled {
+            query = query.col_expr(client_api_key::Column::Enabled, Expr::value(enabled));
+            has_changes = true;
+        }
+        if let Some(expires_at) = expires_at {
+            let value: Option<sea_orm::prelude::DateTimeWithTimeZone> = expires_at.map(Into::into);
+            query = query.col_expr(client_api_key::Column::ExpiresAt, Expr::value(value));
+            has_changes = true;
+        }
+
+        if !has_changes {
+            return self
+                .find_by_id(id)
+                .await?
+                .ok_or_else(|| ClientApiKeyRepositoryError::NotFound(id.to_string()));
+        }
+
+        let updated = query.exec_with_returning(self.db.as_ref()).await?;
+        let model = updated
+            .into_iter()
+            .next()
+            .ok_or_else(|| ClientApiKeyRepositoryError::NotFound(id.to_string()))?;
+        Ok(Self::model_to_entity(model))
+    }
+
     /// Updates name, enabled, expires_at, and api_key_hash (rotation).
     pub async fn update(
         &self,

@@ -57,7 +57,7 @@ import {
 } from '@/data/query-options'
 import { Link } from '@tanstack/react-router'
 import { useOAuthLogin } from '@/hooks/use-oauth-login'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { m } from '@/paraglide/messages'
 import { AgreementLinks } from '@/components/legal/AgreementLinks'
@@ -74,6 +74,22 @@ import {
 // callbacks passed to hooks; route it through a module-level helper.
 function navigateExternally(url: string): void {
   window.location.href = url
+}
+
+function parseSocialSecondFactors(raw: string | undefined): string[] {
+  if (!raw) return []
+  return raw
+    .split(',')
+    .map((factor) => factor.trim())
+    .filter((factor) => factor === 'totp' || factor === 'passkey')
+}
+
+function scrubSocial2FaParamsFromUrl(): void {
+  const url = new URL(window.location.href)
+  if (!url.searchParams.has('tempToken') && !url.searchParams.has('secondFactors')) return
+  url.searchParams.delete('tempToken')
+  url.searchParams.delete('secondFactors')
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`)
 }
 
 interface TotpStep {
@@ -138,14 +154,33 @@ export function LoginPage() {
   const search = loginSearchSchema.parse(useCurrentSearch()) as LoginSearchParams
   const { initiateOAuthLogin } = useOAuthLogin()
 
-  const [totpStep, setTotpStep] = useState<TotpStep | null>(null)
+  const initialSocialSecondFactors = parseSocialSecondFactors(search.secondFactors)
+  const initialSocialTempToken =
+    search.tempToken && initialSocialSecondFactors.length > 0 ? search.tempToken : null
+
+  const [totpStep, setTotpStep] = useState<TotpStep | null>(() =>
+    initialSocialTempToken && !initialSocialSecondFactors.includes('passkey')
+      ? { tempToken: initialSocialTempToken }
+      : null
+  )
   const [consentStep, setConsentStep] = useState<ConsentStep | null>(null)
   const [globalError, setGlobalError] = useState<string | null>(null)
   // Passkey second-factor step. The first-factor entry needs no dedicated
   // step — PasskeyLoginForm manages its own conditional UI lifecycle.
   const [passkeySecondFactor, setPasskeySecondFactor] = useState<PasskeySecondFactorStep | null>(
-    null
+    () =>
+      initialSocialTempToken && initialSocialSecondFactors.includes('passkey')
+        ? { tempToken: initialSocialTempToken, secondFactors: initialSocialSecondFactors }
+        : null
   )
+
+  useEffect(() => {
+    if (initialSocialTempToken) {
+      // Remove the single-use temp token from the address bar / browser history
+      // once state has captured it so cancelling 2FA or reloading won't replay it.
+      scrubSocial2FaParamsFromUrl()
+    }
+  }, [initialSocialTempToken])
   // Tracks whether the mounted PasskeyLoginForm can still serve an entry for
   // this browser. Defaults to true and is flipped to false only by the form's
   // onUnavailable callback (begin-options 404 or unsupported browser). Acts as
@@ -572,9 +607,22 @@ export function LoginPage() {
    */
   async function handleOneTapSuccess(tokenResponse: OneTapDirectResponse): Promise<void> {
     const gate = tokenResponse as OneTapDirectResponse & {
+      requiresTotp?: boolean
+      secondFactors?: string[]
+      tempToken?: string
       consentRequired?: boolean
       agreements?: LegalAgreementSummary[]
       restrictedSession?: { accessToken: string; refreshToken: string }
+    }
+    const secondFactors =
+      gate.secondFactors && gate.secondFactors.length > 0 ? gate.secondFactors : null
+    if (secondFactors && gate.tempToken) {
+      routeSecondFactor(gate.tempToken, secondFactors)
+      return
+    }
+    if (gate.requiresTotp && gate.tempToken) {
+      setTotpStep({ tempToken: gate.tempToken })
+      return
     }
     if (
       isConsentRequired(gate) &&

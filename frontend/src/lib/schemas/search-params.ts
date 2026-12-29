@@ -13,6 +13,13 @@ export const loginSearchSchema = z.object({
   oauthClientId: z.string().optional(),
   redirectUri: z.string().optional(),
   state: z.string().optional(),
+  /**
+   * Social-login second-factor handoff: when an OAuth provider callback matches
+   * an account with enrolled TOTP or Passkey 2FA, the backend 302s here instead
+   * of minting a downstream authorization code.
+   */
+  tempToken: z.string().optional(),
+  secondFactors: z.string().optional(),
 })
 
 /**
@@ -23,7 +30,11 @@ export const loginSearchSchema = z.object({
  * `oauthClientId`/`redirectUri`/`state` identify the pending third-party
  * flow.
  */
-export const consentSearchSchema = loginSearchSchema.omit({ redirect: true })
+export const consentSearchSchema = loginSearchSchema.omit({
+  redirect: true,
+  tempToken: true,
+  secondFactors: true,
+})
 
 export const usersSearchSchema = z.object({
   page: z.number().int().min(0).optional(),

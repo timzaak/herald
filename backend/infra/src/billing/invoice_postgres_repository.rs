@@ -404,10 +404,13 @@ impl InvoiceRepository for PostgresInvoiceRepository {
                 input.subscription_id,
             )
             .await?;
-            let covered: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM invoice
-                     WHERE realm_id = $1 AND source = 'external_sync'
-                       AND (payment_attempt_id = $2 OR subscription_id = $3))",
+            let (covered, duplicate_application): (bool, bool) = sqlx::query_as(
+                "SELECT
+                     COALESCE(bool_or(source = 'external_sync'), false),
+                     COALESCE(bool_or(source = 'user_application' AND status != 'void'), false)
+                 FROM invoice
+                 WHERE realm_id = $1
+                   AND (payment_attempt_id = $2 OR subscription_id = $3)",
             )
             .bind(&input.realm_id)
             .bind(input.payment_attempt_id)
@@ -418,6 +421,11 @@ impl InvoiceRepository for PostgresInvoiceRepository {
             if covered {
                 return Err(CoreError::Conflict(
                     "An externally-synced invoice already exists for this resource".to_string(),
+                ));
+            }
+            if input.source == InvoiceSource::UserApplication && duplicate_application {
+                return Err(CoreError::Conflict(
+                    "An active invoice application already exists for this resource".to_string(),
                 ));
             }
         }

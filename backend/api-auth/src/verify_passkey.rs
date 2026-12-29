@@ -87,6 +87,7 @@ pub struct PasskeyVerifyRequest {
     pub assertion: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
+    #[validate(length(max = 2))]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 
@@ -131,6 +132,7 @@ pub struct Passkey2faVerifyRequest {
     pub assertion: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(required = false)]
+    #[validate(length(max = 2))]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 
@@ -305,6 +307,7 @@ pub async fn handle_passkey_verify(
         user_id,
         login_state,
         None,
+        None,
         AuthMethod::Passkey,
         req.agreements.as_deref(),
         client_ip,
@@ -431,17 +434,13 @@ pub async fn handle_passkey_2fa_verify(
     delete_temp_session(&state, &req.temp_token).await?;
     clear_fail_count(&state, user_id).await?;
 
-    if let Some(ref link) = temp_session.pending_ldap_link {
-        crate::ldap_login::persist_pending_ldap_link(&state, &temp_session.realm_id, link, user_id)
-            .await?;
-    }
-
     let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
     finish_login(
         &state,
         user_id,
         temp_session.to_login_state(),
         Some((temp_session.client_app_id, temp_session.flow.as_str())),
+        temp_session.pending_ldap_link.as_ref(),
         effective_auth_method,
         req.agreements.as_deref(),
         client_ip,
@@ -495,6 +494,7 @@ async fn finish_login(
     user_id: Uuid,
     login_state: PasskeyLoginState,
     temp_binding: Option<(Uuid, &str)>,
+    pending_ldap_link: Option<&crate::ldap_login::PendingLdapLink>,
     effective_auth_method: AuthMethod,
     agreements: Option<&[AuthConsentAgreement]>,
     client_ip: String,
@@ -518,6 +518,10 @@ async fn finish_login(
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled"));
     }
+    if let Some(link) = pending_ldap_link {
+        crate::ldap_login::persist_pending_ldap_link(state, &login_state.realm_id, link, user_id)
+            .await?;
+    }
     if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(
         state,
         &user,
@@ -528,26 +532,41 @@ async fn finish_login(
     )
     .await
     {
-        let restricted_session = crate::consent_gate::mint_consent_restricted_session(
-            state,
-            &user,
-            &client_app,
-            user_agent.clone(),
-            Some(client_ip.clone()),
-            effective_auth_method,
-        )
-        .await?;
-        return Ok(Json(PasskeyVerifyResponse {
-            message: "consent required".to_string(),
-            user_id: user_id.to_string(),
-            token: String::new(),
-            expires_in_seconds: 0,
-            redirect_to: None,
-            consent_required: Some(true),
-            agreements: Some(summaries),
-            restricted_session: Some(restricted_session.into()),
-        })
-        .into_response());
+        if effective_auth_method == AuthMethod::Oauth {
+            // Social login entrances surface agreements before the provider redirect, so
+            // completing 2FA records deemed consent rather than stranding the user after
+            // the one-time temp_token has been consumed.
+            crate::consent_gate::record_oauth_callback_consent(
+                state,
+                &user,
+                &login_state.realm_id,
+                &summaries,
+                Some(client_ip.clone()),
+                user_agent.clone(),
+            )
+            .await;
+        } else {
+            let restricted_session = crate::consent_gate::mint_consent_restricted_session(
+                state,
+                &user,
+                &client_app,
+                user_agent.clone(),
+                Some(client_ip.clone()),
+                effective_auth_method,
+            )
+            .await?;
+            return Ok(Json(PasskeyVerifyResponse {
+                message: "consent required".to_string(),
+                user_id: user_id.to_string(),
+                token: String::new(),
+                expires_in_seconds: 0,
+                redirect_to: None,
+                consent_required: Some(true),
+                agreements: Some(summaries),
+                restricted_session: Some(restricted_session.into()),
+            })
+            .into_response());
+        }
     }
 
     let has_oauth = login_state.oauth_client_id.is_some()

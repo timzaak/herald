@@ -87,6 +87,12 @@ pub struct BrowserAccessTokenData {
     /// row; middleware resolves identity from here). `#[serde(default)]` so pre-CIMD tokens keep parsing.
     #[serde(default)]
     pub cimd_client_id: Option<String>,
+    /// Per-user revocation epoch at family creation; stale vs current epoch = revoked.
+    #[serde(default)]
+    pub user_epoch: u64,
+    /// Per-client revocation epoch at family creation; stale vs current epoch = revoked.
+    #[serde(default)]
+    pub client_epoch: u64,
     pub expires_at: DateTime<Utc>,
 }
 

@@ -290,7 +290,7 @@ async fn load_public_config(
         .await
         .map_err(|e| {
             tracing::error!(realm_id = %realm_id, error = %e, error_details = format!("{:?}", e), "Failed to list oauth providers");
-            ApiError::internal(format!("Failed to list oauth providers: {}", e))
+            ApiError::internal("Internal server error")
         })?;
 
     let oauth_providers: Vec<OAuthProviderInfo> = configs

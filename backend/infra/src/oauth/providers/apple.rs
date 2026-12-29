@@ -52,6 +52,8 @@ pub struct AppleIdTokenClaims {
     pub exp: u64,
     pub email: Option<String>,
     pub email_verified: Option<String>,
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

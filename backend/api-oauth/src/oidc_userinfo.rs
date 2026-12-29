@@ -116,6 +116,8 @@ pub async fn oidc_userinfo(
         (None, None)
     };
 
+    let email_verified = crate::oidc_id_token::resolve_email_verified(&state, user).await?;
+
     tracing::debug!(realm_id = %realm_id, user_id = %user.id, "OIDC userinfo served");
 
     // OIDC Core §5.3.2: userinfo responses carry PII and must never be stored by shared caches.
@@ -124,7 +126,7 @@ pub async fn oidc_userinfo(
         Json(OidcUserInfoResponse {
             sub: user.id.to_string(),
             email: user.email.clone(),
-            email_verified: crate::oidc_id_token::email_verified_from_status(&user.status),
+            email_verified,
             nickname,
             phone_number,
             phone_number_verified,

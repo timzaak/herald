@@ -96,6 +96,16 @@ impl UserRepository for PostgresUserRepository {
         request: CreateUserRequest,
         password_hash: Option<String>,
     ) -> Result<User, CoreError> {
+        self.create_user_with_email_verified(request, password_hash, true)
+            .await
+    }
+
+    async fn create_user_with_email_verified(
+        &self,
+        request: CreateUserRequest,
+        password_hash: Option<String>,
+        email_verified: bool,
+    ) -> Result<User, CoreError> {
         let now = chrono::Utc::now();
         let user_id = herald_domain::common::entities::generate_uuid_v7();
 
@@ -110,6 +120,7 @@ impl UserRepository for PostgresUserRepository {
             locale: sea_orm::Set(None),
             provider_ids: sea_orm::Set(request.provider_ids.unwrap_or_default()),
             status: sea_orm::Set(UserStatus::WaitVerified.into()),
+            email_verified: sea_orm::Set(email_verified),
             deleted_original_email_hash: sea_orm::Set(None),
             created_at: sea_orm::Set(now.into()),
             updated_at: sea_orm::Set(now.into()),
@@ -303,6 +314,34 @@ impl UserRepository for PostgresUserRepository {
             Ok(_) => Ok(()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    async fn is_email_verified(&self, user_id: Uuid) -> Result<bool, CoreError> {
+        use sea_orm::QuerySelect;
+        let result: Option<bool> = account::Entity::find_by_id(user_id)
+            .select_only()
+            .column(account::Column::EmailVerified)
+            .into_tuple()
+            .one(&*self.db)
+            .await?;
+        result.ok_or(CoreError::NotFound)
+    }
+
+    async fn set_email_verified(&self, user_id: Uuid, verified: bool) -> Result<(), CoreError> {
+        let update = account::ActiveModel {
+            email_verified: sea_orm::Set(verified),
+            updated_at: sea_orm::Set(chrono::Utc::now().into()),
+            ..Default::default()
+        };
+        let result = account::Entity::update_many()
+            .set(update)
+            .filter(account::Column::Id.eq(user_id))
+            .exec(&*self.db)
+            .await?;
+        if result.rows_affected == 0 {
+            return Err(CoreError::NotFound);
+        }
+        Ok(())
     }
 
     async fn find_deleted_user_by_email_hash(

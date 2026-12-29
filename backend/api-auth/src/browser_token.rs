@@ -86,10 +86,97 @@ pub async fn refresh(
     Json(request): Json<RefreshBrowserTokenRequest>,
 ) -> Result<ApiResult<BrowserTokenResponse>, ApiError> {
     let service = &state.browser_token_service;
+
+    // Enforce current client enabled state, phone_policy, and allow_phone_read BEFORE
+    // rotating the refresh token so transient DB outages never consume a valid refresh token
+    // and policy rejections never mint fresh tokens.
+    let refresh_ctx = service
+        .lookup_refresh_context(&request.refresh_token)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Failed to inspect refresh token before rotation");
+            ApiError::internal("Failed to refresh token")
+        })?;
+    if let Some(current) = refresh_ctx {
+        let family_ctx = service
+            .lookup_refresh_family(current.family_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Failed to inspect token family before rotation");
+                ApiError::internal("Failed to refresh token")
+            })?;
+        if let Some(family) = family_ctx
+            && family.cimd_client_id.is_none()
+        {
+            use herald_api_base::application::http::common::auth_utils::{
+                TokenClientAppLookup, lookup_token_client_app,
+            };
+            use herald_core::domain::authentication::CredentialScope;
+
+            let client_id =
+                match lookup_token_client_app(&state, family.client_app_id, &family.realm_id)
+                    .await?
+                {
+                    TokenClientAppLookup::Active { client_id, .. } => client_id,
+                    TokenClientAppLookup::Disabled | TokenClientAppLookup::Missing => {
+                        if let Err(error) = service.revoke_family(current.family_id).await {
+                            tracing::error!(
+                                %error,
+                                family_id = %current.family_id,
+                                "Failed to revoke disabled-client token family during refresh"
+                            );
+                            return Err(ApiError::internal("Failed to refresh token"));
+                        }
+                        return Err(ApiError::unauthorized("Client application is disabled"));
+                    }
+                };
+
+            let client_app = state
+                .service
+                .client_service()
+                .get_client_app_by_client_id(&family.realm_id, &client_id)
+                .await
+                .map_err(|error| {
+                    tracing::error!(
+                        %error,
+                        client_id = %client_id,
+                        "Failed to load client app on refresh"
+                    );
+                    ApiError::internal("Failed to refresh token")
+                })?;
+
+            let method_allowed =
+                herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+                    &state,
+                    &family.realm_id,
+                    client_app.phone_policy,
+                    family.auth_method,
+                )
+                .await?;
+            let phone_scope_revoked = family.allowed_scopes.contains(&CredentialScope::PhoneRead)
+                && !client_app.allow_phone_read;
+
+            if !client_app.enabled || !method_allowed || phone_scope_revoked {
+                if let Err(error) = service.revoke_family(current.family_id).await {
+                    tracing::error!(
+                        %error,
+                        family_id = %current.family_id,
+                        "Failed to revoke policy-invalidated token family during refresh"
+                    );
+                    return Err(ApiError::internal("Failed to refresh token"));
+                }
+                return Err(ApiError::unauthorized(
+                    "Session is no longer valid for this client policy",
+                ));
+            }
+        }
+    }
+
     let tokens = service
         .refresh(&request.refresh_token)
         .await
         .map_err(map_refresh_error)?;
+
     Ok(ApiResult::ok(tokens.into()))
 }
 
@@ -211,13 +298,28 @@ pub async fn switch_client(
     };
 
     let token_service = &state.browser_token_service;
+    // Preserve the source family's login-ceremony timestamp across client-switch so a
+    // stale stolen session cannot mint a "fresh" session to bypass placeholder-email bind.
+    // A switch that just consumed an SsoReauth ticket counts as a fresh ceremony.
+    let auth_ceremony_at = if reauth_required {
+        Some(chrono::Utc::now())
+    } else {
+        token_service
+            .family_auth_ceremony_at(context.family_id)
+            .await
+            .map_err(|error| {
+                tracing::error!(%error, "Failed to read source session ceremony timestamp");
+                ApiError::internal("Failed to switch client")
+            })?
+    };
     let tokens = token_service
-        .create_first_party_token_family_with_auth_method(
+        .create_first_party_token_family_with_ceremony_at(
             user,
             &target,
             user_agent_from_headers(&headers),
             Some(ip.clone()),
             next_auth_method,
+            auth_ceremony_at,
         )
         .await
         .map_err(|error| {

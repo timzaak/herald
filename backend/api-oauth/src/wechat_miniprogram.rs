@@ -1,6 +1,7 @@
 use axum::{
     Json,
     extract::{Path, State},
+    http::HeaderMap,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
@@ -151,6 +152,26 @@ pub async fn wechat_miniprogram_login(
         )
         .await;
         return Err(ApiError::unauthorized("Account is disabled"));
+    }
+
+    // Social login cannot bypass enrolled 2FA: Mini Program's legacy JWT endpoint has no 2FA
+    // challenge step, so reject accounts with TOTP or Passkey enabled rather than minting a token.
+    let second_factors =
+        crate::callback::probe_user_second_factors(&state, &user, &HeaderMap::new(), None).await?;
+    if !second_factors.is_empty() {
+        audit_oauth_login_failure(
+            &state,
+            &realm_id,
+            &user.id.to_string(),
+            "oauth.wechat_miniprogram",
+            "second_factor_required",
+            Some(ip),
+            None,
+        )
+        .await;
+        return Err(ApiError::forbidden(
+            "Two-factor authentication is required for this account",
+        ));
     }
 
     // The legal consent gate every sibling login entry already runs; contract mirrors the

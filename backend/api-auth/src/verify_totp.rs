@@ -84,6 +84,10 @@ impl Validate for VerifyTotpRequest {
             );
         }
 
+        if self.agreements.as_ref().is_some_and(|a| a.len() > 2) {
+            errors.add("agreements", validator::ValidationError::new("length"));
+        }
+
         if errors.is_empty() {
             Ok(())
         } else {
@@ -443,16 +447,21 @@ pub async fn handle_verify_totp(
         ApiError::internal("Redis operation error".to_string())
     })?;
 
-    let mut updated_config = totp_config.clone();
-    updated_config.update_last_used();
-    totp_repo.update_config(updated_config).await?;
+    totp_repo
+        .update_last_used(totp_config.id, chrono::Utc::now())
+        .await?;
+
+    let user = state.user_repository.get_user_by_id(user_id).await?;
+    if user.status.is_disabled() {
+        return Err(ApiError::unauthorized("Account is disabled".to_string()));
+    }
 
     if let Some(ref link) = temp_session.pending_ldap_link {
         crate::ldap_login::persist_pending_ldap_link(&state, &temp_session.realm_id, link, user_id)
             .await?;
     }
+    let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
 
-    let user = state.user_repository.get_user_by_id(user_id).await?;
     if let Some(summaries) = crate::consent_gate::evaluate_login_consent_gate(
         &state,
         &user,
@@ -463,31 +472,41 @@ pub async fn handle_verify_totp(
     )
     .await
     {
-        let restricted_session = crate::consent_gate::mint_consent_restricted_session(
-            &state,
-            &user,
-            &client_app,
-            user_agent.clone(),
-            Some(client_ip.clone()),
-            temp_session.auth_method.unwrap_or(AuthMethod::Password),
-        )
-        .await?;
-        let response = Json(VerifyTotpResponse {
-            message: "consent required".to_string(),
-            user_id: temp_session.user_id,
-            token: String::new(),
-            expires_in_seconds: 0,
-            redirect_to: None,
-            consent_required: Some(true),
-            agreements: Some(summaries),
-            restricted_session: Some(restricted_session.into()),
-        })
-        .into_response();
+        if effective_auth_method == AuthMethod::Oauth {
+            crate::consent_gate::record_oauth_callback_consent(
+                &state,
+                &user,
+                &temp_session.realm_id,
+                &summaries,
+                Some(client_ip.clone()),
+                user_agent.clone(),
+            )
+            .await;
+        } else {
+            let restricted_session = crate::consent_gate::mint_consent_restricted_session(
+                &state,
+                &user,
+                &client_app,
+                user_agent.clone(),
+                Some(client_ip.clone()),
+                effective_auth_method,
+            )
+            .await?;
+            let response = Json(VerifyTotpResponse {
+                message: "consent required".to_string(),
+                user_id: temp_session.user_id,
+                token: String::new(),
+                expires_in_seconds: 0,
+                redirect_to: None,
+                consent_required: Some(true),
+                agreements: Some(summaries),
+                restricted_session: Some(restricted_session.into()),
+            })
+            .into_response();
 
-        return Ok(response);
+            return Ok(response);
+        }
     }
-
-    let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
 
     let has_oauth = temp_session.oauth_client_id.is_some()
         && temp_session.redirect_uri.is_some()

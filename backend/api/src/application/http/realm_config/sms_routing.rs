@@ -429,13 +429,18 @@ pub async fn upsert_sms_routing_config(
             ));
         }
 
-        // Step 2: production SSRF guard on base_url
         let base_url = non_empty_trimmed(ch.base_url.as_deref());
-        if production && base_url.is_some() {
-            return Err(field_bad_request(
-                format!("channels.{idx}.baseUrl"),
-                "Provider base_url overrides are disabled in production",
-            ));
+        if let Some(ref raw_url) = base_url {
+            if production {
+                return Err(field_bad_request(
+                    format!("channels.{idx}.baseUrl"),
+                    "Provider base_url overrides are disabled in production",
+                ));
+            }
+            herald_core::domain::common::entities::provider_url::validate_provider_base_url(
+                raw_url,
+            )
+            .map_err(|e| field_bad_request(format!("channels.{idx}.baseUrl"), e.to_string()))?;
         }
 
         // Step 3: required fields & leave-empty-to-preserve secret

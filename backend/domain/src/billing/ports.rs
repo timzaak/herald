@@ -36,6 +36,18 @@ pub trait BillingRepository: Send + Sync {
         sub: Subscription,
     ) -> impl Future<Output = Result<Subscription, CoreError>> + Send;
 
+    /// Atomically advances a subscription's renewal period to `Active` only if its
+    /// current DB status is not `canceled`, preventing a racing `DID_RENEW` from
+    /// resurrecting a concurrently refunded/revoked subscription. Returns `true`
+    /// when a row was updated, `false` when the row is missing or already `canceled`.
+    fn advance_renewal_period_if_not_canceled(
+        &self,
+        subscription_id: Uuid,
+        period_start: chrono::DateTime<chrono::Utc>,
+        period_end: chrono::DateTime<chrono::Utc>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     fn create_payment_event(
         &self,
         event: PaymentEvent,

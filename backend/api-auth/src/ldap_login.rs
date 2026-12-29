@@ -52,6 +52,12 @@ use crate::mailflow;
 
 const LDAP_PLACEHOLDER_EMAIL_DOMAIN: &str = "ldap.placeholder";
 
+pub(crate) fn is_ldap_placeholder_email(email: &str) -> bool {
+    email
+        .rsplit_once('@')
+        .is_some_and(|(_, domain)| domain.eq_ignore_ascii_case(LDAP_PLACEHOLDER_EMAIL_DOMAIN))
+}
+
 #[derive(Debug, Deserialize, ToSchema, validator::Validate)]
 #[serde(rename_all = "camelCase")]
 pub struct LdapLoginRequest {
@@ -77,6 +83,7 @@ pub struct LdapLoginRequest {
     pub state: Option<String>,
     #[serde(default)]
     #[schema(required = false)]
+    #[validate(length(max = 2))]
     pub agreements: Option<Vec<AuthConsentAgreement>>,
 }
 
@@ -733,6 +740,30 @@ async fn resolve_by_email_or_provision(
             .await
         {
             Ok(user) => {
+                // Existing-account-side proof: refuse Level-2 directory-email match into an
+                // account whose email was never proved (self-service registration pre-squat).
+                let existing_verified = state
+                    .user_repository
+                    .is_email_verified(user.id)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(
+                            realm_id = %realm_id,
+                            error = %e,
+                            "LDAP login: failed to check existing account email verification status"
+                        );
+                        ApiError::internal("Internal server error".to_string())
+                    })?;
+                if !existing_verified {
+                    tracing::warn!(
+                        realm_id = %realm_id,
+                        "Blocked LDAP directory-email match: existing account email is not verified"
+                    );
+                    return Err(ApiError::forbidden(
+                        "Existing account email is not verified; cannot automatically link directory account"
+                            .to_string(),
+                    ));
+                }
                 return Ok(LdapUserResolution::Resolved(
                     Box::new(user),
                     LdapMatchLevel::DirectoryEmail,
@@ -1019,6 +1050,15 @@ async fn record_register_consent(
     if let Some(agreements) = agreements
         && !agreements.is_empty()
     {
+        if agreements.len() > 2 {
+            tracing::warn!(
+                user_id = %user_id,
+                realm_id = %realm_id,
+                count = agreements.len(),
+                "Skipping oversized LDAP register-consent payload"
+            );
+            return;
+        }
         for item in agreements {
             let Ok(agreement_type) = AgreementType::try_from(item.agreement_type.as_str()) else {
                 tracing::warn!(

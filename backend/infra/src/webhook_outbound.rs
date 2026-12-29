@@ -6,6 +6,7 @@ use sqlx::PgPool;
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::secret_sealing::{seal_secret, unseal_secret_or_passthrough};
 use herald_domain::webhook_outbound::{
     OutboundEventCategory, OutboundEventRepository, OutboundEventType, WebhookOutboundError,
     WebhookSubscription, WebhookSubscriptionRepository, WebhookSubscriptionStatus,
@@ -45,11 +46,12 @@ fn row_to_subscription(
 ) -> Result<WebhookSubscription, WebhookOutboundError> {
     let status_raw: String = row.try_get("status").map_err(db_err)?;
     let categories_raw: Vec<String> = row.try_get("event_categories").map_err(db_err)?;
+    let stored_secret: String = row.try_get("secret").map_err(db_err)?;
     Ok(WebhookSubscription {
         id: row.try_get("id").map_err(db_err)?,
         realm_id: row.try_get("realm_id").map_err(db_err)?,
         endpoint_url: row.try_get("endpoint_url").map_err(db_err)?,
-        secret: row.try_get("secret").map_err(db_err)?,
+        secret: unseal_secret_or_passthrough(&stored_secret),
         event_categories: parse_categories(categories_raw)?,
         status: parse_status(&status_raw)?,
         consecutive_failures: row.try_get("consecutive_failures").map_err(db_err)?,
@@ -107,6 +109,8 @@ impl WebhookSubscriptionRepository for PostgresWebhookSubscriptionRepository {
         &self,
         subscription: WebhookSubscription,
     ) -> Result<WebhookSubscription, WebhookOutboundError> {
+        let sealed_secret = seal_secret(&subscription.secret)
+            .map_err(|e| WebhookOutboundError::Database(format!("Failed to seal secret: {e}")))?;
         let result = sqlx::query(
             r#"
             INSERT INTO webhook_subscription
@@ -118,7 +122,7 @@ impl WebhookSubscriptionRepository for PostgresWebhookSubscriptionRepository {
         .bind(subscription.id)
         .bind(&subscription.realm_id)
         .bind(&subscription.endpoint_url)
-        .bind(&subscription.secret)
+        .bind(&sealed_secret)
         .bind(categories_to_strings(&subscription.event_categories))
         .bind(subscription.status.as_str())
         .bind(subscription.consecutive_failures)
@@ -238,6 +242,8 @@ impl WebhookSubscriptionRepository for PostgresWebhookSubscriptionRepository {
         realm_id: &str,
         new_secret: &str,
     ) -> Result<Option<WebhookSubscription>, WebhookOutboundError> {
+        let sealed_secret = seal_secret(new_secret)
+            .map_err(|e| WebhookOutboundError::Database(format!("Failed to seal secret: {e}")))?;
         let result = sqlx::query(
             r#"
             UPDATE webhook_subscription
@@ -247,7 +253,7 @@ impl WebhookSubscriptionRepository for PostgresWebhookSubscriptionRepository {
         )
         .bind(id)
         .bind(realm_id)
-        .bind(new_secret)
+        .bind(&sealed_secret)
         .execute(&*self.pool)
         .await
         .map_err(db_err)?;

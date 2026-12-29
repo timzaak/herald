@@ -182,13 +182,7 @@ pub async fn confirm(
     Path((realm_id, code)): Path<(String, String)>,
     Valid(Json(payload)): Valid<Json<ResetPasswordConfirmRequest>>,
 ) -> Result<Response, ApiError> {
-    // Client App resolved via the mailflow code before Turnstile (D-PROTECT-01).
-    let client =
-        mailflow::load_client(&state, &code, &realm_id, MailflowType::ResetPassword).await?;
-
-    verify_turnstile_for_client_app(&state, &client, payload.turnstile_token.as_deref(), &ip)
-        .await?;
-
+    // Rate-limit before code lookup so invalid-code probes are counted.
     rate_limit_hit(
         &state,
         format!("rl:reset_password:confirm:ip:{ip}"),
@@ -196,6 +190,13 @@ pub async fn confirm(
         RESET_PASSWORD_CONFIRM_IP_RATE_LIMIT.1,
     )
     .await?;
+
+    // Client App resolved via the mailflow code before Turnstile (D-PROTECT-01).
+    let client =
+        mailflow::load_client(&state, &code, &realm_id, MailflowType::ResetPassword).await?;
+
+    verify_turnstile_for_client_app(&state, &client, payload.turnstile_token.as_deref(), &ip)
+        .await?;
 
     let user_id = state
         .service

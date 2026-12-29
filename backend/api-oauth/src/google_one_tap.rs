@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use validator::Validate;
 
-use crate::callback::{issue_callback_token_response, issue_downstream_authorization};
+use crate::callback::{
+    DownstreamAuthOutcome, issue_callback_token_response, issue_downstream_authorization,
+    second_factor_json_response,
+};
 use crate::helper::{audit_oauth_login_failure, find_or_create_user, reject_failed_id_token};
 use herald_api_base::application::http::auth::util::{
     ClientIp, rate_limit_hit, user_agent_from_headers,
@@ -215,18 +218,26 @@ pub async fn google_one_tap(
 
     match payload.downstream_state {
         Some(ds) => {
-            let redirect_uri = issue_downstream_authorization(
+            match issue_downstream_authorization(
                 &state,
                 &realm_id,
                 user_id,
                 &ds,
                 &payload.client_id,
                 "oauth.google_one_tap",
+                &headers,
                 user_agent,
                 Some(ip),
             )
-            .await?;
-            Ok(Json(OneTapCodeResponse { redirect_uri }).into_response())
+            .await?
+            {
+                DownstreamAuthOutcome::Authorized { redirect_uri } => {
+                    Ok(Json(OneTapCodeResponse { redirect_uri }).into_response())
+                }
+                DownstreamAuthOutcome::SecondFactorRequired(challenge) => {
+                    Ok(second_factor_json_response(challenge))
+                }
+            }
         }
         None => {
             issue_callback_token_response(
@@ -235,6 +246,7 @@ pub async fn google_one_tap(
                 user_id,
                 &payload.client_id,
                 "oauth.google_one_tap",
+                &headers,
                 user_agent,
                 Some(ip),
             )

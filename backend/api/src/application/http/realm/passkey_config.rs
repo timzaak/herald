@@ -18,11 +18,11 @@ fn validate_user_verification(value: &str) -> Result<(), validator::ValidationEr
 use crate::application::http::server::api_entities::{ApiError, ApiResult};
 use crate::application::http::state::AppState;
 use herald_api_base::application::http::auth::util::{ClientIp, user_agent_from_headers};
+use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_core::domain::audit::{
     AuditAction, AuditCategory, AuditEventRepository, AuditResult, AuditTargetType, NewAuditEvent,
 };
 use herald_core::domain::authentication::Identity;
-use herald_core::domain::authorization::PermissionService;
 use herald_core::domain::realm::RealmService;
 use herald_core::domain::realm_config::{ConfigType, RealmConfigService, UpsertRealmConfigRequest};
 
@@ -85,36 +85,14 @@ pub async fn handle_update_realm_passkey_config(
     Valid(Json(req)): Valid<Json<UpdateRealmPasskeyConfigRequest>>,
 ) -> Result<ApiResult<UpdateRealmPasskeyConfigResponse>, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
-    let has_permission = state
-        .permission_checker
-        .check_permission(
-            &identity.realm_id(),
-            &identity.user_id(),
-            "settings",
-            "manage",
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to check permission: {}", e);
-            ApiError::internal("Failed to check permission")
-        })?;
-
-    if !has_permission {
-        tracing::warn!(
-            realm_id = %realm_id,
-            user_id = %identity.user_id(),
-            "Permission denied: settings.manage required for Passkey configuration"
-        );
-        return Err(ApiError::forbidden(
-            "Insufficient permissions to update Passkey configuration. Requires 'settings.manage' permission.",
-        ));
-    }
-
-    if !identity.has_access_to_realm(&realm_id) {
-        return Err(ApiError::forbidden(
-            "Access denied: cannot modify Passkey config in a different realm",
-        ));
-    }
+    let admin = AdminIdentity::require_in_realm(
+        identity.clone(),
+        &realm_id,
+        "realm Passkey configuration",
+    )?;
+    admin
+        .require_permission(&state, "settings", "manage")
+        .await?;
 
     let service = state.service.realm_config_service();
 
@@ -238,36 +216,12 @@ pub async fn handle_get_realm_passkey_config(
     Path(realm_id): Path<String>,
     Extension(identity): Extension<Identity>,
 ) -> Result<ApiResult<GetRealmPasskeyConfigResponse>, ApiError> {
-    let has_permission = state
-        .permission_checker
-        .check_permission(
-            &identity.realm_id(),
-            &identity.user_id(),
-            "settings",
-            "view",
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to check permission: {}", e);
-            ApiError::internal("Failed to check permission")
-        })?;
-
-    if !has_permission {
-        tracing::warn!(
-            realm_id = %realm_id,
-            user_id = %identity.user_id(),
-            "Permission denied: settings.view required for Passkey configuration"
-        );
-        return Err(ApiError::forbidden(
-            "Insufficient permissions to view Passkey configuration. Requires 'settings.view' permission.",
-        ));
-    }
-
-    if !identity.has_access_to_realm(&realm_id) {
-        return Err(ApiError::forbidden(
-            "Access denied: cannot view Passkey config from a different realm",
-        ));
-    }
+    let admin = AdminIdentity::require_in_realm(
+        identity.clone(),
+        &realm_id,
+        "realm Passkey configuration",
+    )?;
+    admin.require_permission(&state, "settings", "view").await?;
 
     let service = state.service.realm_config_service();
 

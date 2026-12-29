@@ -29,6 +29,14 @@ pub trait UserTotpRepository: Send + Sync {
         config: UserTotpConfig,
     ) -> impl Future<Output = Result<UserTotpConfig, CoreError>> + Send;
 
+    /// Column-scoped update of `last_used_at` and `updated_at` so concurrent TOTP
+    /// secret rotations cannot be reverted by a stale full-row write-back.
+    fn update_last_used(
+        &self,
+        config_id: Uuid,
+        last_used_at: chrono::DateTime<chrono::Utc>,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     fn delete_config(&self, user_id: Uuid) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     fn create_backup_codes(

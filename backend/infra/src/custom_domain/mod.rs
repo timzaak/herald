@@ -168,28 +168,40 @@ impl CustomDomainMappingRepository for PostgresCustomDomainMappingRepository {
                 CoreError::InternalServerError(e.to_string())
             })?;
 
-            // ON CONFLICT(hostname) covers re-publish after restore (enabled=false row
-            // of the same realm); status resets to pending (design §4.2.2).
-            let row: MappingDbRow = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            // ON CONFLICT(hostname) covers re-publish after restore (same realm, status resets
+            // to pending). The WHERE guard prevents silently overwriting another realm's
+            // concurrent first-publish (returns None -> Conflict, rolling back the tx).
+            let row: Option<MappingDbRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
                 "INSERT INTO custom_domain_mapping (id, realm_id, hostname, enabled, cname_verified, tls_ready, status_checked_at, created_at, updated_at)
                  VALUES (uuidv7(), $1, $2, true, false, false, NULL, now(), now())
                  ON CONFLICT (hostname) DO UPDATE SET
-                     realm_id = EXCLUDED.realm_id,
                      enabled = true,
                      cname_verified = false,
                      tls_ready = false,
                      status_checked_at = NULL,
                      updated_at = now()
+                 WHERE custom_domain_mapping.realm_id = EXCLUDED.realm_id
                  RETURNING {SELECT_COLS}"
             )))
             .bind(&realm_id)
             .bind(&hostname)
-            .fetch_one(&mut *tx)
+            .fetch_optional(&mut *tx)
             .await
             .map_err(|e| {
                 tracing::error!(realm_id = %realm_id, hostname = %hostname, "Failed to upsert custom domain mapping: {e}");
                 CoreError::InternalServerError(e.to_string())
             })?;
+
+            let Some(row) = row else {
+                tracing::warn!(
+                    realm_id = %realm_id,
+                    hostname = %hostname,
+                    "Custom domain hostname claimed concurrently by another realm"
+                );
+                return Err(CoreError::Conflict(format!(
+                    "custom domain hostname {hostname} already in use"
+                )));
+            };
 
             tx.commit().await.map_err(|e| {
                 tracing::error!(realm_id = %realm_id, hostname = %hostname, "Failed to commit upsert: {e}");

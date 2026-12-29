@@ -39,11 +39,11 @@ struct OAuthStateData {
 }
 
 #[derive(Debug, Deserialize)]
-struct DownstreamAuthorizationState {
-    client_id: String,
-    realm_id: String,
-    redirect_uri: String,
-    code_challenge: String,
+pub(crate) struct DownstreamAuthorizationState {
+    pub(crate) client_id: String,
+    pub(crate) realm_id: String,
+    pub(crate) redirect_uri: String,
+    pub(crate) code_challenge: String,
     // serde(default): pre-OIDC (or non-OIDC authorize) states carry no scope/nonce/resource keys.
     #[serde(default)]
     scope: Option<String>,
@@ -237,6 +237,30 @@ async fn realm_public_origin_for_oauth(
     }
 }
 
+/// Builds the browser login URL for completing a social-login second-factor challenge.
+/// Uses the realm's active custom domain (`/auth/login`) when configured, otherwise the
+/// primary origin (`/{realm_id}/auth/login`).
+pub(crate) async fn build_oauth_2fa_login_redirect(
+    state: &AppState,
+    realm_id: &str,
+    temp_token: &str,
+    second_factors: &[String],
+) -> Result<String, ApiError> {
+    let base_url = herald_api_base::application::http::common::public_helper::realm_public_url(
+        state,
+        realm_id,
+        "auth/login",
+    )
+    .await?;
+
+    let mut url = Url::parse(&base_url)
+        .map_err(|_| ApiError::internal("Invalid public base URL for 2FA redirect".to_string()))?;
+    url.query_pairs_mut()
+        .append_pair("tempToken", temp_token)
+        .append_pair("secondFactors", &second_factors.join(","));
+    Ok(url.into())
+}
+
 pub enum ProviderHandler {
     Google(GoogleOAuthProvider),
     GitHub(GitHubOAuthProvider),
@@ -323,9 +347,41 @@ pub async fn generate_oauth_auth_url(
             AuthError::NotFound("OAuth Provider not configured or disabled".to_string())
         })?;
 
+    if client_id.is_empty() || client_id.len() > 64 {
+        return Err(AuthError::BadRequest(
+            "Invalid client_id length".to_string(),
+        ));
+    }
+
     if let Some(ref downstream_state) = downstream_state {
         validate_downstream_state_reference(state, &realm_id, downstream_state).await?;
     }
+
+    // Validate the optional redirect_uri override BEFORE writing state to Redis so
+    // rejected requests never persist entries in the cache.
+    // The optional redirect_uri override must be EXACTLY the canonical callback URL: any other
+    // value is a caller-chosen target persisted in the one-time flow state and reused for both
+    // the provider authorize URL and the token exchange — an open-redirect / code-interception primitive.
+    let public_origin = realm_public_origin_for_oauth(state, &realm_id).await?;
+    let canonical_redirect = format!(
+        "{}/api/oauth/{}/{}/callback",
+        public_origin, realm_id, provider_type
+    );
+    let redirect_uri_value = match redirect_uri {
+        Some(ref uri) if *uri == canonical_redirect => uri.clone(),
+        Some(uri) => {
+            tracing::warn!(
+                realm_id = %realm_id,
+                provider = %provider_type,
+                redirect_uri = %uri,
+                "OAuth login redirect_uri override does not match the canonical callback; rejecting"
+            );
+            return Err(AuthError::BadRequest(
+                "redirect_uri must match the canonical OAuth callback URL".to_string(),
+            ));
+        }
+        None => canonical_redirect,
+    };
 
     let state_token = Uuid::now_v7().to_string();
 
@@ -333,7 +389,7 @@ pub async fn generate_oauth_auth_url(
         realm_id: realm_id.clone(),
         client_id,
         provider_type: provider_type.clone(),
-        redirect_uri: redirect_uri.clone(),
+        redirect_uri,
         downstream_state,
         created_at: chrono::Utc::now().timestamp(),
     };
@@ -350,30 +406,6 @@ pub async fn generate_oauth_auth_url(
         )
         .await
         .map_err(|e| AuthError::InternalServerError(format!("Failed to store state: {}", e)))?;
-
-    // The optional redirect_uri override must be EXACTLY the canonical callback URL: any other
-    // value is a caller-chosen target persisted in the one-time flow state and reused for both
-    // the provider authorize URL and the token exchange — an open-redirect / code-interception primitive.
-    let public_origin = realm_public_origin_for_oauth(state, &realm_id).await?;
-    let canonical_redirect = format!(
-        "{}/api/oauth/{}/{}/callback",
-        public_origin, realm_id, provider_type
-    );
-    let redirect_uri_value = match redirect_uri {
-        Some(uri) if uri == canonical_redirect => uri,
-        Some(uri) => {
-            tracing::warn!(
-                realm_id = %realm_id,
-                provider = %provider_type,
-                redirect_uri = %uri,
-                "OAuth login redirect_uri override does not match the canonical callback; rejecting"
-            );
-            return Err(AuthError::BadRequest(
-                "redirect_uri must match the canonical OAuth callback URL".to_string(),
-            ));
-        }
-        None => canonical_redirect,
-    };
 
     let oauth_config = OAuthConfig {
         client_id: config.client_id.clone(),
@@ -708,6 +740,32 @@ async fn find_or_create_user_by_email(
                         .to_string(),
                 ));
             }
+            // Existing-account-side proof: refuse automatic email-match linking into an account
+            // created via self-service registration whose email was never verified, preventing
+            // pre-squat account takeover where an attacker keeps a register-time password.
+            if !is_provider_owned_placeholder_email(user_info) {
+                let existing_verified = state
+                    .user_repository
+                    .is_email_verified(user.id)
+                    .await
+                    .map_err(|e| {
+                        tracing::error!(realm_id = %realm_id, error = %e, "Failed to check existing account email verification status");
+                        AuthError::InternalServerError(
+                            "Failed to verify account email status".to_string(),
+                        )
+                    })?;
+                if !existing_verified {
+                    tracing::warn!(
+                        realm_id = %realm_id,
+                        provider = %user_info.provider_type.as_str(),
+                        "Blocked OAuth email-match linking: existing account email is not verified"
+                    );
+                    return Err(AuthError::Forbidden(
+                        "Existing account email is not verified; verify your email or sign in with your existing method first"
+                            .to_string(),
+                    ));
+                }
+            }
             Ok(user.id)
         }
         Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
@@ -940,6 +998,27 @@ pub async fn handle_oauth_callback(
         client_id: state_data.client_id,
         downstream_state: state_data.downstream_state,
     })
+}
+
+/// Reads the pending downstream state WITHOUT consuming it; used when social login must
+/// pause for a second-factor challenge so `verify_totp` / `verify_passkey` can atomically
+/// consume `oauth:state:{downstream_state}` only after 2FA succeeds.
+pub(crate) async fn peek_downstream_state(
+    cache: &CacheBackend,
+    downstream_state: &str,
+) -> Result<Option<DownstreamAuthorizationState>, AuthError> {
+    let state_json: Option<String> = cache
+        .get(&format!("oauth:state:{downstream_state}"))
+        .await
+        .map_err(|e| {
+            AuthError::InternalServerError(format!("Failed to read downstream state: {e}"))
+        })?;
+    let Some(state_json) = state_json else {
+        return Ok(None);
+    };
+    let downstream: DownstreamAuthorizationState = serde_json::from_str(&state_json)
+        .map_err(|_| AuthError::BadRequest("Invalid downstream authorization state".to_string()))?;
+    Ok(Some(downstream))
 }
 
 /// Consumes the one-time downstream state (GETDEL); `Ok(None)` = missing/already used. The realm

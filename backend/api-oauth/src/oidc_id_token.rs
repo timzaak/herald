@@ -49,6 +49,26 @@ pub(crate) fn email_verified_from_status(status: &UserStatus) -> bool {
     matches!(status, UserStatus::Normal)
 }
 
+/// Resolves the OIDC `email_verified` claim from both account status and persisted
+/// `account.email_verified` proof so realms with `email_verification_required = false`
+/// do not emit `email_verified: true` for unverified self-registered accounts.
+pub(crate) async fn resolve_email_verified(
+    state: &AppState,
+    user: &User,
+) -> Result<bool, ApiError> {
+    if !email_verified_from_status(&user.status) {
+        return Ok(false);
+    }
+    match state.user_repository.is_email_verified(user.id).await {
+        Ok(verified) => Ok(verified),
+        Err(CoreError::NotFound) => Ok(false),
+        Err(error) => {
+            tracing::error!(%error, user_id = %user.id, "OIDC email_verified lookup failed");
+            Err(ApiError::internal("Internal server error"))
+        }
+    }
+}
+
 /// Shared by id_token and userinfo so the two identity surfaces cannot drift; a missing profile
 /// omits the claim rather than reporting an empty nickname.
 pub(crate) async fn profile_nickname(
@@ -89,6 +109,7 @@ pub(crate) fn issue_id_token(
     realm_id: &str,
     client_id: &str,
     user: &User,
+    email_verified: bool,
     nickname: Option<String>,
     nonce: Option<String>,
     phone_scope_granted: bool,
@@ -112,7 +133,7 @@ pub(crate) fn issue_id_token(
         exp: now.saturating_add(OIDC_ID_TOKEN_TTL_SECONDS),
         iat: now,
         email: user.email.clone(),
-        email_verified: email_verified_from_status(&user.status),
+        email_verified,
         nickname,
         nonce,
         phone_number,

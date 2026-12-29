@@ -57,9 +57,10 @@ pub struct PermissionCheckResponse {
   )
 )]
 #[tracing::instrument(
-    // Governance: `payload` carries the access token and permission rules
-    // bound to a user. All skipped; only the low-cardinality op type recorded.
-    skip(state, payload),
+    // Governance: `payload`, `identity`, and `credential_context` carry tokens,
+    // user PII (email/phone/password_hash), and permission rules. All skipped;
+    // only the low-cardinality op type is recorded.
+    skip(state, payload, identity, credential_context),
     fields(db.operation = "check_permission")
 )]
 pub async fn check_permission(

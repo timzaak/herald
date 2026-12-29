@@ -489,7 +489,16 @@ pub async fn consume_points_ext(
         return json_error(StatusCode::FORBIDDEN, ErrorCode::CrossRealmAccessForbidden);
     }
 
-    // Rate limiting, keyed on the validated realm.
+    // Validate userId as UUID before embedding it in Redis rate-limit keys so
+    // raw unbounded strings cannot be written to the shared cache.
+    let user_id = match request.user_id.parse::<Uuid>() {
+        Ok(uuid) => uuid,
+        Err(_) => {
+            tracing::warn!("Invalid user ID format");
+            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
+        }
+    };
+
     let (realm_result, user_result) = tokio::join!(
         rate_limit(
             &state,
@@ -498,10 +507,7 @@ pub async fn consume_points_ext(
         ),
         rate_limit(
             &state,
-            format!(
-                "{}{}:{}",
-                USER_RATE_LIMIT_PREFIX, api_key_realm_id, request.user_id
-            ),
+            format!("{}{}:{}", USER_RATE_LIMIT_PREFIX, api_key_realm_id, user_id),
             USER_RATE_LIMIT
         )
     );
@@ -518,7 +524,7 @@ pub async fn consume_points_ext(
     if let Err(e) = user_result {
         tracing::warn!(
             realm_id = %api_key_realm_id,
-            user_id = %request.user_id,
+            user_id = %user_id,
             error = %e,
             "User-level rate limit exceeded"
         );
@@ -548,14 +554,6 @@ pub async fn consume_points_ext(
     if request.amount <= 0 || request.amount > 1_000_000 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
     }
-
-    let user_id = match request.user_id.parse::<Uuid>() {
-        Ok(uuid) => uuid,
-        Err(_) => {
-            tracing::warn!("Invalid user ID format: {}", request.user_id);
-            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
-        }
-    };
 
     const DESCRIPTION_MAX_CHARS: usize = 500;
     if let Some(ref desc) = request.description
@@ -907,6 +905,13 @@ pub async fn grant_points_ext(
         );
         return json_error(StatusCode::FORBIDDEN, ErrorCode::CrossRealmAccessForbidden);
     }
+    let user_id = match request.user_id.parse::<Uuid>() {
+        Ok(uuid) => uuid,
+        Err(_) => {
+            tracing::warn!("Invalid user ID format");
+            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
+        }
+    };
     // key's own (already validated) realm.
     let (realm_result, user_result) = tokio::join!(
         rate_limit(
@@ -916,10 +921,7 @@ pub async fn grant_points_ext(
         ),
         rate_limit(
             &state,
-            format!(
-                "{}{}:{}",
-                USER_RATE_LIMIT_PREFIX, api_key_realm_id, request.user_id
-            ),
+            format!("{}{}:{}", USER_RATE_LIMIT_PREFIX, api_key_realm_id, user_id),
             USER_RATE_LIMIT
         )
     );
@@ -936,7 +938,7 @@ pub async fn grant_points_ext(
     if let Err(e) = user_result {
         tracing::warn!(
             realm_id = %api_key_realm_id,
-            user_id = %request.user_id,
+            user_id = %user_id,
             error = %e,
             "User-level rate limit exceeded"
         );
@@ -951,13 +953,6 @@ pub async fn grant_points_ext(
     if request.amount <= 0 || request.amount > 1_000_000 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidAmount);
     }
-    let user_id = match request.user_id.parse::<Uuid>() {
-        Ok(uuid) => uuid,
-        Err(_) => {
-            tracing::warn!("Invalid user ID format: {}", request.user_id);
-            return json_error(StatusCode::BAD_REQUEST, ErrorCode::InvalidUserIdFormat);
-        }
-    };
 
     // bucketId is REQUIRED (400 grant_bucket_required when missing or malformed).
     let bucket_id = match request.bucket_id.as_deref().map(str::trim) {
@@ -1338,18 +1333,12 @@ pub async fn get_transaction_ext(
         }
     };
 
-    match transaction.client_app_id {
-        Some(client_app_id) => {
-            if let Err(resp) = ensure_client_app_scope(&state, &identity, client_app_id).await {
-                return resp;
-            }
-        }
-        // Unattributed transactions are realm-level: app-bound keys cannot read them.
-        None => match is_admin_api_key(&state, &identity).await {
-            Ok(true) => {}
-            Ok(false) => return json_error(StatusCode::FORBIDDEN, ErrorCode::Forbidden),
-            Err(resp) => return resp,
-        },
+    // Fold out-of-scope Forbidden to 404 TransactionNotFound so the 403/404 split
+    // does not act as a cross-app existence oracle (mirrors client_app.rs).
+    match is_transaction_in_scope(&state, &identity, transaction.client_app_id).await {
+        Ok(true) => {}
+        Ok(false) => return json_error(StatusCode::NOT_FOUND, ErrorCode::TransactionNotFound),
+        Err(resp) => return resp,
     }
 
     let response = transaction_to_response(&transaction);
@@ -1421,8 +1410,20 @@ pub async fn get_transaction_by_external_ref_ext(
         None => None,
     };
 
+    // Push app-bound API key scope into the SQL query BEFORE LIMIT 2 so sibling-app or
+    // unattributed rows sharing `external_ref_id` can never crowd out this app's transactions.
+    let scope_client_app_id = match identity.as_third_party().and_then(|k| k.client_app_id) {
+        Some(bound_id) => match is_admin_api_key(&state, &identity).await {
+            Ok(true) => None,
+            Ok(false) => Some(bound_id),
+            Err(resp) => return resp,
+        },
+        None => None,
+    };
+
     let filters = TransactionFilters {
         user_id,
+        client_app_id: scope_client_app_id,
         external_ref_id,
         page: Some(1),
         page_size: Some(2),
@@ -1449,28 +1450,43 @@ pub async fn get_transaction_by_external_ref_ext(
         }
     };
 
-    if result.data.is_empty() {
+    // Filter to in-scope transactions BEFORE checking empty/ambiguous so out-of-scope
+    // sibling-app transactions never reveal existence via 403 or 400.
+    let mut in_scope = Vec::with_capacity(result.data.len());
+    for tx in result.data {
+        match is_transaction_in_scope(&state, &identity, tx.client_app_id).await {
+            Ok(true) => in_scope.push(tx),
+            Ok(false) => {}
+            Err(resp) => return resp,
+        }
+    }
+
+    if in_scope.is_empty() {
         return json_error(StatusCode::NOT_FOUND, ErrorCode::TransactionNotFound);
     }
-    if result.data.len() > 1 {
+    if in_scope.len() > 1 {
         return json_error(StatusCode::BAD_REQUEST, ErrorCode::ValidationError);
     }
 
-    let transaction = result.data.into_iter().next().expect("checked non-empty");
-    match transaction.client_app_id {
-        Some(client_app_id) => {
-            if let Err(resp) = ensure_client_app_scope(&state, &identity, client_app_id).await {
-                return resp;
-            }
-        }
-        // Unattributed (admin/SDK grant) transactions are realm-level records;
-        // restrict them to realm-admin (unbound) keys, same as get_transaction.
-        None => match is_admin_api_key(&state, &identity).await {
-            Ok(true) => {}
-            Ok(false) => return json_error(StatusCode::FORBIDDEN, ErrorCode::Forbidden),
-            Err(resp) => return resp,
-        },
-    }
+    let transaction = in_scope.into_iter().next().expect("checked non-empty");
 
     Json(transaction_to_response(&transaction)).into_response()
+}
+
+async fn is_transaction_in_scope(
+    state: &AppState,
+    identity: &Identity,
+    client_app_id: Option<Uuid>,
+) -> Result<bool, Response> {
+    match client_app_id {
+        Some(client_app_id) => {
+            match ensure_client_app_scope(state, identity, client_app_id).await {
+                Ok(()) => Ok(true),
+                Err(resp) if resp.status() == StatusCode::FORBIDDEN => Ok(false),
+                Err(resp) => Err(resp),
+            }
+        }
+        // Unattributed transactions are realm-level: app-bound keys cannot read them.
+        None => is_admin_api_key(state, identity).await,
+    }
 }

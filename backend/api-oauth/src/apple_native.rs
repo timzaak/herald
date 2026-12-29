@@ -9,10 +9,15 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use utoipa::ToSchema;
 use validator::Validate;
 
-use crate::callback::{issue_callback_token_response, issue_downstream_authorization};
+use crate::callback::{
+    DownstreamAuthOutcome, issue_callback_token_response, issue_downstream_authorization,
+    second_factor_json_response,
+};
 use crate::helper::{find_or_create_user, reject_failed_id_token};
 use herald_api_base::application::http::auth::util::{
     ClientIp, rate_limit_hit, user_agent_from_headers,
@@ -36,6 +41,10 @@ pub struct AppleNativeRequest {
     pub client_id: String,
     /// Presence selects the downstream-code branch; absence the direct-session branch.
     pub downstream_state: Option<String>,
+    /// Optional nonce bound into the Apple Sign In request (matched against `claims.nonce`,
+    /// accepting either the raw nonce or its lowercase hex SHA-256 per Apple Sign In convention).
+    #[serde(default)]
+    pub nonce: Option<String>,
 }
 
 // Mirrors `OAuthCallbackResponse` for the OpenAPI schema only — the direct-session branch reuses
@@ -156,6 +165,66 @@ pub async fn apple_native_login(
         }
     };
 
+    if let Some(expected_nonce) = payload
+        .nonce
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let hashed_expected = sha256_hex(expected_nonce.as_bytes());
+        let nonce_matches = claims
+            .nonce
+            .as_deref()
+            .is_some_and(|claim| claim == expected_nonce || claim == hashed_expected);
+        if !nonce_matches {
+            return Err(reject_failed_id_token(
+                &state,
+                &realm_id,
+                "apple",
+                "oauth.apple_native",
+                "Apple identity token",
+                herald_core::domain::common::entities::app_errors::CoreError::BadRequest(
+                    "Apple identity token nonce mismatch".to_string(),
+                ),
+                Some(ip.as_str()),
+                user_agent.as_deref(),
+            )
+            .await);
+        }
+    }
+
+    // One-time replay protection: mark the token digest consumed until `exp` so a captured
+    // Apple identityToken cannot be replayed to mint additional sessions.
+    {
+        let token_digest = sha256_hex(payload.identity_token.as_bytes());
+        let now_secs = chrono::Utc::now().timestamp().max(0) as u64;
+        let ttl_secs = claims.exp.saturating_sub(now_secs).max(1);
+        let replay_key = format!("oauth:apple-native:consumed:{realm_id}:{token_digest}");
+        let inserted = state
+            .cache
+            .set_if_absent(&replay_key, "1", ttl_secs)
+            .await
+            .map_err(|e| {
+                tracing::error!(realm_id = %realm_id, error = %e, "Failed to record Apple ID token consumption");
+                ApiError::internal("Failed to verify Apple identity token".to_string())
+            })?;
+        if !inserted {
+            return Err(reject_failed_id_token(
+                &state,
+                &realm_id,
+                "apple",
+                "oauth.apple_native",
+                "Apple identity token",
+                herald_core::domain::common::entities::app_errors::CoreError::BadRequest(
+                    "Apple identity token has already been used".to_string(),
+                ),
+                Some(ip.as_str()),
+                user_agent.as_deref(),
+            )
+            .await);
+        }
+    }
+
     // DEC-005: Apple's relay address is deliverable and stored as the real email. With no email
     // in the token and no matching provider record, synthesize `{sub}@apple.placeholder`
     // (NOT NULL account.email; WeChat pattern); returning users match by `open_id` first.
@@ -188,18 +257,26 @@ pub async fn apple_native_login(
 
     match payload.downstream_state {
         Some(ds) => {
-            let redirect_uri = issue_downstream_authorization(
+            match issue_downstream_authorization(
                 &state,
                 &realm_id,
                 user_id,
                 &ds,
                 &payload.client_id,
                 "oauth.apple_native",
+                &headers,
                 user_agent,
                 Some(ip),
             )
-            .await?;
-            Ok(Json(AppleNativeCodeResponse { redirect_uri }).into_response())
+            .await?
+            {
+                DownstreamAuthOutcome::Authorized { redirect_uri } => {
+                    Ok(Json(AppleNativeCodeResponse { redirect_uri }).into_response())
+                }
+                DownstreamAuthOutcome::SecondFactorRequired(challenge) => {
+                    Ok(second_factor_json_response(challenge))
+                }
+            }
         }
         None => {
             issue_callback_token_response(
@@ -208,10 +285,20 @@ pub async fn apple_native_login(
                 user_id,
                 &payload.client_id,
                 "oauth.apple_native",
+                &headers,
                 user_agent,
                 Some(ip),
             )
             .await
         }
     }
+}
+
+fn sha256_hex(input: &[u8]) -> String {
+    let digest = Sha256::digest(input);
+    let mut hex = String::with_capacity(digest.len().saturating_mul(2));
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
 }

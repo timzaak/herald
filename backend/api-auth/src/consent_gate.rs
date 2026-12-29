@@ -76,6 +76,15 @@ pub async fn evaluate_login_consent_gate(
         if let Some(accepted_agreements) = accepted_agreements
             && !accepted_agreements.is_empty()
         {
+            if accepted_agreements.len() > 2 {
+                tracing::warn!(
+                    user_id = %user.id,
+                    realm_id = %realm_id,
+                    count = accepted_agreements.len(),
+                    "Rejecting oversized login re-consent agreements array"
+                );
+                return Some(summaries);
+            }
             let mut record_items = Vec::with_capacity(accepted_agreements.len());
             for item in accepted_agreements {
                 let Ok(agreement_type) = AgreementType::try_from(item.agreement_type.as_str())

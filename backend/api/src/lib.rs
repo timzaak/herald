@@ -180,18 +180,43 @@ pub async fn build_app_state_with_migrations(
     info!("Database migrations completed");
 
     if herald_core::config::is_production(&config.server.app_env) {
-        let override_count: i64 = sqlx::query_scalar(
+        let mut override_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM realm_config
              WHERE enabled = true
                AND config_key = 'base_url'
                AND BTRIM(config_value) <> ''
-               AND config_type IN ('stripe', 'creem', 'apple', 'google', 'wechat')",
+               AND config_type IN ('stripe', 'creem', 'apple', 'google', 'wechat', 'sms', 'email')",
         )
         .fetch_one(pg_pool)
         .await?;
+
+        let sms_routing_values: Vec<String> = sqlx::query_scalar(
+            "SELECT config_value FROM realm_config
+             WHERE enabled = true
+               AND config_type = 'sms'
+               AND config_key = 'routing_v2'",
+        )
+        .fetch_all(pg_pool)
+        .await?;
+        for raw in sms_routing_values {
+            let has_base_url = serde_json::from_str::<serde_json::Value>(&raw)
+                .ok()
+                .and_then(|v| v.get("channels")?.as_array().cloned())
+                .is_some_and(|channels| {
+                    channels.iter().any(|ch| {
+                        ch.get("baseUrl")
+                            .and_then(|u| u.as_str())
+                            .is_some_and(|s| !s.trim().is_empty())
+                    })
+                });
+            if has_base_url {
+                override_count = override_count.saturating_add(1);
+            }
+        }
+
         if override_count > 0 {
             anyhow::bail!(
-                "Configuration error: production contains {override_count} enabled payment provider base_url override(s); remove or disable them before startup"
+                "Configuration error: production contains {override_count} enabled provider base_url override(s); remove or disable them before startup"
             );
         }
     }
@@ -469,6 +494,17 @@ pub async fn build_app_state_with_migrations(
         .map_err(|e| anyhow::anyhow!("Failed to initialize admin realm RBAC: {}", e))?;
 
     init_admin_user(pg_pool, &config.server.app_env).await?;
+
+    // Bind OTP/verification code digests to the deployment secret so read-only
+    // Redis/DB leaks cannot offline-enumerate 6-digit codes.
+    if let Some(secret) = config
+        .jwt
+        .as_ref()
+        .map(|j| j.secret.as_str())
+        .filter(|s| !s.trim().is_empty())
+    {
+        herald_core::domain::common::code_digest::init_code_digest_pepper(secret);
+    }
 
     ensure_platform_signup_default(pg_pool)
         .await

@@ -43,7 +43,7 @@ pub async fn update_api_key(
         .require_permission(&state, "api_keys", "manage")
         .await?;
 
-    let mut api_key = state
+    let api_key = state
         .api_key_repo
         .find_by_id(&api_key_id)
         .await
@@ -57,27 +57,24 @@ pub async fn update_api_key(
         return Err(ApiError::not_found("API key not found"));
     }
 
-    if let Some(name) = payload.name {
-        api_key.name = name;
-    }
-    if let Some(enabled) = payload.enabled {
-        api_key.enabled = enabled;
-    }
-    if let Some(expires_at) = payload.expires_at {
-        api_key.expires_at = match expires_at {
-            Some(s) => Some(
-                chrono::DateTime::parse_from_rfc3339(&s)
-                    .map_err(|e| ApiError::bad_request(format!("Invalid expiresAt format: {e}")))?
-                    .with_timezone(&chrono::Utc),
-            ),
-            None => None,
-        };
-    }
+    let expires_at = match payload.expires_at {
+        Some(Some(s)) => Some(Some(
+            chrono::DateTime::parse_from_rfc3339(&s)
+                .map_err(|e| ApiError::bad_request(format!("Invalid expiresAt format: {e}")))?
+                .with_timezone(&chrono::Utc),
+        )),
+        Some(None) => Some(None),
+        None => None,
+    };
 
-    let saved = state.api_key_repo.update(&api_key).await.map_err(|e| {
-        tracing::error!("Failed to update API key: {e}");
-        ApiError::internal("Failed to update API key")
-    })?;
+    let saved = state
+        .api_key_repo
+        .update_metadata(&api_key.id, payload.name, payload.enabled, expires_at)
+        .await
+        .map_err(|e| {
+            tracing::error!("Failed to update API key: {e}");
+            ApiError::internal("Failed to update API key")
+        })?;
 
     // Overwrite the cached entry with post-update truth instead of evicting: a
     // racing validation could repopulate the pre-update state for the full TTL;

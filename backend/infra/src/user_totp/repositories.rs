@@ -1,3 +1,4 @@
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, DatabaseConnection, EntityTrait, NotSet, PaginatorTrait,
     QueryFilter, Set,
@@ -104,6 +105,21 @@ impl UserTotpRepository for PostgresUserTotpRepository {
 
         let result = active_model.update(&*self.db).await?;
         Ok(Self::to_domain_config(result))
+    }
+
+    async fn update_last_used(
+        &self,
+        config_id: Uuid,
+        last_used_at: chrono::DateTime<chrono::Utc>,
+    ) -> Result<(), CoreError> {
+        let ts: chrono::DateTime<chrono::FixedOffset> = last_used_at.into();
+        user_totp_config::Entity::update_many()
+            .col_expr(user_totp_config::Column::LastUsedAt, Expr::value(Some(ts)))
+            .col_expr(user_totp_config::Column::UpdatedAt, Expr::value(ts))
+            .filter(user_totp_config::Column::Id.eq(config_id))
+            .exec(&*self.db)
+            .await?;
+        Ok(())
     }
 
     async fn delete_config(&self, user_id: Uuid) -> Result<(), CoreError> {

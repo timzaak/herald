@@ -5,8 +5,10 @@ use axum::{
 };
 use herald_api_base::application::http::auth::util::{
     ClientIp, hash_otp_code, is_email_configured, is_email_verification_required,
-    is_platform_signup_enabled, is_welcome_email_enabled, normalize_email, rate_limit_hit,
-    store_email_code_debug_echo, user_agent_from_headers, verify_turnstile_for_client_app,
+    is_platform_signup_enabled, is_registration_disposable_email_blocked,
+    is_registration_email_domain_allowed, is_welcome_email_enabled, normalize_email,
+    rate_limit_hit, store_email_code_debug_echo, user_agent_from_headers,
+    verify_turnstile_for_client_app,
 };
 use herald_api_base::application::http::common::public_helper::realm_public_url;
 pub use herald_api_base::application::http::server::api_entities::ErrorResponse;
@@ -161,6 +163,16 @@ pub async fn signup(
         tracing::info!("Self-service signup rejected: platform toggle disabled");
         return Err(ApiError::forbidden(
             "Self-service signup is disabled".to_string(),
+        ));
+    }
+
+    if herald_core::domain::oauth::is_placeholder_email(&email)
+        || crate::ldap_login::is_ldap_placeholder_email(&email)
+        || !is_registration_email_domain_allowed(&state, ADMIN_REALM_ID, &email).await?
+        || is_registration_disposable_email_blocked(&state, ADMIN_REALM_ID, &email).await?
+    {
+        return Err(ApiError::bad_request(
+            "Email domain is not allowed for registration".to_string(),
         ));
     }
 

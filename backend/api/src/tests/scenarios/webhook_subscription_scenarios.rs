@@ -383,7 +383,12 @@ async fn test_scenario_webhook_rotate_secret(ctx: &mut TestContext) {
         .fetch_one(&ctx._app_state.pool)
         .await
         .unwrap();
-    assert_eq!(stored, new_secret);
+    assert!(
+        stored.starts_with("enc1:"),
+        "webhook signing secret must be sealed at rest, got: {stored}"
+    );
+    let unsealed = herald_core::infrastructure::secret_sealing::unseal_secret(&stored).unwrap();
+    assert_eq!(unsealed, new_secret);
 }
 
 // US-WEP-001 (delete): 204, row and cascade gone, repeat 404.

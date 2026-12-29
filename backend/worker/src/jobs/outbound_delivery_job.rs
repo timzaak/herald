@@ -346,7 +346,9 @@ async fn load_context(
         )| LoadedContext {
             realm_id,
             endpoint_url,
-            secret,
+            secret: herald_core::infrastructure::secret_sealing::unseal_secret_or_passthrough(
+                &secret,
+            ),
             subscription_status,
             event_type,
             payload,

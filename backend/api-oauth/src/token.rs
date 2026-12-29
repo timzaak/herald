@@ -696,9 +696,10 @@ async fn token_authorization_code(
             return Err(ApiError::bad_request("authorization code user is invalid"));
         }
         let nonce = stored["nonce"].as_str().map(str::to_string);
-        // Four independent reads fetched concurrently — avoids serial DB
+        // Five independent reads fetched concurrently — avoids serial DB
         // round-trips on the login critical path.
-        let (nickname, active_key, origin, attribute_claims) = tokio::try_join!(
+        let (email_verified, nickname, active_key, origin, attribute_claims) = tokio::try_join!(
+            crate::oidc_id_token::resolve_email_verified(state, &user),
             crate::oidc_id_token::profile_nickname(state, &user),
             fetch_active_signing_key(state, realm_id),
             crate::oidc_discovery::build_realm_oauth_origin(state, realm_id),
@@ -708,6 +709,7 @@ async fn token_authorization_code(
             realm_id,
             &request_client_id,
             &user,
+            email_verified,
             nickname,
             nonce,
             phone_scope_granted,

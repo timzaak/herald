@@ -96,6 +96,10 @@ export interface UseEmailOtpVerifyMutationOptions {
   onError?: (error: unknown) => void
 }
 
+type EmailOtpVerifyOutcome =
+  | { kind: 'success' }
+  | { kind: 'second-factor'; tempToken: string; secondFactors: string[] }
+
 /** On success the SDK applies the token set itself; onSuccess carries no payload (no PKCE branch). */
 export function useEmailOtpVerifyMutation({
   realmId,
@@ -109,7 +113,7 @@ export function useEmailOtpVerifyMutation({
       code: string
       clientId: string
       agreements?: Array<{ agreementType: string; versionId: string }>
-    }): Promise<void> => {
+    }): Promise<EmailOtpVerifyOutcome> => {
       const herald = ensureHeraldClient(realmId)
       herald.tokens.bindClientId(payload.clientId)
       const result = await herald.loginWithEmailOtp.verify({
@@ -118,14 +122,22 @@ export function useEmailOtpVerifyMutation({
         ...(payload.agreements ? { agreements: payload.agreements } : {}),
       })
       if (result.kind === 'requires-second-factor' && result.tempToken) {
-        onSecondFactorRequired?.(result.tempToken, result.secondFactors)
-        return
+        return {
+          kind: 'second-factor',
+          tempToken: result.tempToken,
+          secondFactors: result.secondFactors,
+        }
       }
       if (result.kind !== 'success') {
         throw new Error(`Unexpected email-OTP verify result: ${result.kind}`)
       }
+      return { kind: 'success' }
     },
-    onSuccess: () => {
+    onSuccess: (outcome) => {
+      if (outcome.kind === 'second-factor') {
+        onSecondFactorRequired?.(outcome.tempToken, outcome.secondFactors)
+        return
+      }
       onSuccess?.()
     },
     onError: (error) => {
