@@ -1217,6 +1217,16 @@ async fn test_scenario_totp_login_success(ctx: &mut TestContext) {
     println!("[Step 1] ✓ 获取 temp_token: {}", temp_token);
 
     println!("[Step 2] 生成有效 TOTP code");
+    // Production only accepts current and next 30s steps (never previous step), so avoid
+    // generating a code right before a boundary where slow CI execution rolls into the next step.
+    let secs_in_step = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        % 30;
+    if secs_in_step >= 25 {
+        tokio::time::sleep(std::time::Duration::from_secs(30 - secs_in_step + 1)).await;
+    }
     let totp_code = generate_totp_code(secret);
     println!("[Step 2] ✓ TOTP code: {}", totp_code);
 
