@@ -185,7 +185,9 @@ export function OrdersPage() {
           className="rounded-lg border border-dashed py-14 text-center text-muted-foreground"
           data-testid="orders-empty"
         >
-          {m['orders.empty']()}
+          {provider || status || refunded || query.search
+            ? m['orders.empty']()
+            : m['orders.none_yet']()}
         </p>
       ) : (
         <div className="rounded-lg border" data-testid="orders-table">

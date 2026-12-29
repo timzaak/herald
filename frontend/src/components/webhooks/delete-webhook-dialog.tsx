@@ -6,6 +6,8 @@ interface DeleteWebhookDialogProps {
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
   endpointUrl: string
+  isPending?: boolean
+  preventCloseOnConfirm?: boolean
 }
 
 export function DeleteWebhookDialog({
@@ -13,6 +15,8 @@ export function DeleteWebhookDialog({
   onOpenChange,
   onConfirm,
   endpointUrl,
+  isPending,
+  preventCloseOnConfirm,
 }: DeleteWebhookDialogProps) {
   return (
     <ConfirmDialog
@@ -23,6 +27,8 @@ export function DeleteWebhookDialog({
       onConfirm={onConfirm}
       confirmLabel={m['webhooks.delete_button']()}
       cancelLabel={m['common.cancel']()}
+      isPending={isPending}
+      preventCloseOnConfirm={preventCloseOnConfirm}
       contentTestId="delete-webhook-confirm-dialog"
       cancelTestId="cancel-delete-webhook-button"
       confirmTestId="confirm-delete-webhook-button"

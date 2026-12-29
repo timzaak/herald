@@ -264,6 +264,20 @@ export function ExternalMcpResourcesTab({ realmId, canManage }: ExternalMcpResou
         // keeps the table so rows show inline unconfirmed/retry recovery.
         error={data === undefined ? error : undefined}
         emptyMessage={m['settings.external_mcp.empty_list']()}
+        emptyAction={
+          canManage ? (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setEditTarget(null)
+                setDialogOpen(true)
+              }}
+              data-testid="empty-create-external-mcp-resource-button"
+            >
+              {m['settings.external_mcp.create']()}
+            </Button>
+          ) : undefined
+        }
         data-testid="external-mcp-resources-list"
       />
 

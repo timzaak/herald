@@ -10,6 +10,8 @@ import { AgreementLinks } from '@/components/legal/AgreementLinks'
 import { Link } from '@tanstack/react-router'
 import { m } from '@/paraglide/messages'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import { getErrorMessage, resolveApiError } from '@/lib/error-utils'
 import { toAuthConsentAgreements } from '@/data/query-options'
 import {
@@ -417,11 +419,13 @@ export function EmailOtpLoginForm({
                 disabled={sendMutation.isPending}
                 data-testid="email-otp-email-input"
                 placeholder="you@example.com"
+                {...fieldErrorAriaProps('email-otp-email', field.state.meta.errors.length > 0)}
               />
               {field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-destructive mt-1">
-                  {getFieldErrorMessage(field.state.meta)}
-                </p>
+                <FieldError
+                  inputId="email-otp-email"
+                  message={getFieldErrorMessage(field.state.meta)}
+                />
               )}
             </div>
           )}

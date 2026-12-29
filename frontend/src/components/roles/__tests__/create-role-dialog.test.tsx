@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { toast } from 'sonner'
 import { CreateRoleDialog } from '../create-role-dialog'
 import type { ClientAppItem } from '@/lib/api-generated'
 
@@ -139,5 +140,52 @@ describe('CreateRoleDialog client namespace selection (permissions.md §7)', () 
 
     expect(screen.getByTestId('role-create-name-input')).toHaveValue('typed-role')
     expect(screen.getByTestId('role-create-description-input')).toHaveValue('typed description')
+  })
+})
+
+describe('CreateRoleDialog — 失败不得伪装成成功（UX-01）', () => {
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function renderDialogWithSpy() {
+    const onOpenChange = vi.fn()
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CreateRoleDialog open={true} onOpenChange={onOpenChange} realmId="realm-1" />
+      </QueryClientProvider>
+    )
+    return { onOpenChange }
+  }
+
+  it('GIVEN 后端以 409 拒绝创建 WHEN 提交 THEN 不出现成功提示、对话框不关闭', async () => {
+    // INTENT: SDK 失败时 resolve { error }；把响应原样交给成功回调会把“创建失败”报成“创建成功”。
+    mockListClientApps.mockRejectedValue(new Error('403 Forbidden'))
+    mockCreateRole.mockResolvedValue({
+      data: undefined,
+      error: { status: 409, code: 'duplicate_role', message: 'Role name already exists' },
+    })
+    const { onOpenChange } = renderDialogWithSpy()
+
+    await fillAndSubmit('dup-role')
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+
+  it('GIVEN 网络请求失败 WHEN 提交 THEN 不落入兜底成功文案、对话框不关闭', async () => {
+    mockListClientApps.mockRejectedValue(new Error('403 Forbidden'))
+    mockCreateRole.mockRejectedValue(new Error('Network request failed'))
+    const { onOpenChange } = renderDialogWithSpy()
+
+    await fillAndSubmit('offline-role')
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(toast.success).not.toHaveBeenCalled()
+    expect(onOpenChange).not.toHaveBeenCalledWith(false)
   })
 })

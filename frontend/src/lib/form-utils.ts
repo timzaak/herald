@@ -14,6 +14,25 @@ export function isFormError(error: unknown): error is FormFieldError {
   return false
 }
 
+/** True when the field should render its error (touched or submitted, with errors). */
+export function hasFieldError(
+  meta: { isTouched?: boolean; errors?: unknown[] },
+  isSubmitted = false
+): boolean {
+  return Boolean((meta.isTouched || isSubmitted) && meta.errors && meta.errors.length > 0)
+}
+
+/**
+ * Spread onto the input a shared FieldError (components/shared/form-fields)
+ * is describing, so aria-describedby points at the error node with role="alert".
+ */
+export function fieldErrorAriaProps(inputId: string, showError: boolean) {
+  return {
+    'aria-invalid': showError || undefined,
+    'aria-describedby': showError ? `${inputId}-error` : undefined,
+  }
+}
+
 export function getFieldErrorMessage(meta: { errors?: unknown[] }): string | undefined {
   if (!meta.errors || meta.errors.length === 0) {
     return undefined

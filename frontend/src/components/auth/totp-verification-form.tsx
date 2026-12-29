@@ -6,6 +6,8 @@ import { Label } from '@/components/ui/label'
 import { RefreshCw } from 'lucide-react'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import { withTimeout } from '@/lib/totp-utils'
 import { z } from 'zod'
 import type {
@@ -298,12 +300,18 @@ export function TotpVerificationForm({
                       data-testid="totp-verification-code-input"
                       placeholder={getPlaceholder()}
                       autoFocus
+                      {...fieldErrorAriaProps(
+                        'code',
+                        (field.state.meta.isTouched || currentForm.state.isSubmitted) &&
+                          field.state.meta.errors.length > 0
+                      )}
                     />
                     {(field.state.meta.isTouched || currentForm.state.isSubmitted) &&
                       field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive">
-                          {getFieldErrorMessage(field.state.meta)}
-                        </p>
+                        <FieldError
+                          inputId="code"
+                          message={getFieldErrorMessage(field.state.meta)}
+                        />
                       )}
                   </div>
                 )}

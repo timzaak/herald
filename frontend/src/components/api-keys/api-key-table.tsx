@@ -17,12 +17,15 @@ interface ApiKeyColumnConfig {
   onManageRoles?: (apiKey: ApiKeyListItem) => void
   canManageRoles?: boolean
   isLoading?: boolean
+  togglingKeyIds?: ReadonlySet<string>
 }
 
 interface ApiKeyTableProps extends ApiKeyColumnConfig {
   data?: ApiKeyListItem[]
   isLoading?: boolean
   error?: Error | null
+  onRetry?: () => void
+  emptyAction?: React.ReactNode
 }
 
 function createApiKeyColumns(config: ApiKeyColumnConfig): ColumnDef<ApiKeyListItem>[] {
@@ -35,6 +38,7 @@ function createApiKeyColumns(config: ApiKeyColumnConfig): ColumnDef<ApiKeyListIt
     onManageRoles,
     canManageRoles,
     isLoading,
+    togglingKeyIds,
   } = config
   return [
     {
@@ -98,21 +102,26 @@ function createApiKeyColumns(config: ApiKeyColumnConfig): ColumnDef<ApiKeyListIt
     {
       id: 'enabled',
       header: m['api_keys.table_status'](),
-      cell: ({ row }) => (
-        <div className="flex items-center gap-2">
-          <Switch
-            checked={row.original.enabled}
-            onCheckedChange={() => onToggleEnabled?.(row.original)}
-            data-testid="api-key-enabled-switch"
-          />
-          <Badge
-            variant={row.original.enabled ? 'default' : 'secondary'}
-            data-testid="api-key-status-badge"
-          >
-            {row.original.enabled ? m['common.enabled']() : m['common.disabled']()}
-          </Badge>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const thisRowToggling = togglingKeyIds?.has(row.original.id) ?? false
+        return (
+          <div className="flex items-center gap-2">
+            <Switch
+              checked={row.original.enabled}
+              onCheckedChange={() => onToggleEnabled?.(row.original)}
+              disabled={!canUpdate || thisRowToggling}
+              aria-label={row.original.name}
+              data-testid="api-key-enabled-switch"
+            />
+            <Badge
+              variant={row.original.enabled ? 'default' : 'secondary'}
+              data-testid="api-key-status-badge"
+            >
+              {row.original.enabled ? m['common.enabled']() : m['common.disabled']()}
+            </Badge>
+          </div>
+        )
+      },
     },
     {
       id: 'expiresAt',
@@ -177,6 +186,8 @@ export function ApiKeyTable({
   data,
   isLoading = false,
   error,
+  onRetry,
+  emptyAction,
   onEdit,
   onDelete,
   onToggleEnabled,
@@ -184,6 +195,7 @@ export function ApiKeyTable({
   canDelete = true,
   onManageRoles,
   canManageRoles,
+  togglingKeyIds,
 }: ApiKeyTableProps) {
   const columns = createApiKeyColumns({
     onEdit,
@@ -194,6 +206,7 @@ export function ApiKeyTable({
     onManageRoles,
     canManageRoles,
     isLoading,
+    togglingKeyIds,
   })
 
   return (
@@ -202,6 +215,8 @@ export function ApiKeyTable({
       data={data ?? []}
       isLoading={isLoading}
       error={error ?? undefined}
+      onRetry={onRetry}
+      emptyAction={emptyAction}
       loadingMessage={m['api_keys.loading']()}
       emptyMessage={m['api_keys.empty']()}
       data-testid="api-keys-table"

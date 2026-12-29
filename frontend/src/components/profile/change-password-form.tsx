@@ -17,7 +17,7 @@ export function ChangePasswordForm() {
       confirmPass: '',
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 
@@ -25,9 +25,11 @@ export function ChangePasswordForm() {
     mutationFn: async (data: ChangePasswordFormData) => {
       // High-risk op: single-use reauth ticket from the current password, then submit the change with it.
       const reauthToken = await obtainReauthToken('change_password', data.oldPass)
-      return changeUserPassword({
+      const result = await changeUserPassword({
         body: { ...data, reauthToken },
       })
+      if (result.error) throw result.error
+      return result.data
     },
     getSuccessMessage: () => m['profile.password_changed_success'](),
     invalidateQueries: [queryKeys.profile()],

@@ -22,10 +22,13 @@ export function DeleteRoleDialog({
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (_: void) =>
-      deleteRole({
+    mutationFn: async (_: void) => {
+      const result = await deleteRole({
         path: { roleId: role.id },
-      }),
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
     getSuccessMessage: () => m['roles.deleted_success']({ name: role.name }),
     invalidateQueries: [queryKeys.roles(realmId)],
     onSuccess: () => {
@@ -34,7 +37,7 @@ export function DeleteRoleDialog({
   })
 
   const handleDelete = () => {
-    mutate()
+    mutate().catch(() => {})
   }
 
   return (
@@ -45,6 +48,7 @@ export function DeleteRoleDialog({
       description={m['roles.delete_description']({ name: role.name })}
       onConfirm={handleDelete}
       isPending={isSubmitting}
+      preventCloseOnConfirm
       confirmTestId="role-delete-confirm-button"
     />
   )

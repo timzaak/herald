@@ -9,6 +9,7 @@ import { PROVIDER_DISPLAY_NAMES } from '@/lib/oauth-provider-constants'
 import { getErrorMessage } from '@/lib/error-utils'
 import { useOauthToggleMutation, useOauthDeleteMutation } from './oauth-mutations'
 import { DeleteProviderDialog } from './delete-provider-dialog'
+import { ConfirmDialog, RetryAlert } from '@/components/shared'
 import { m } from '@/paraglide/messages'
 
 interface ProviderListProps {
@@ -17,10 +18,17 @@ interface ProviderListProps {
 }
 
 export function ProviderList({ realmId, onEdit }: ProviderListProps) {
-  const { data: configs, isLoading, error } = useQuery(providerConfigsQueryOptions(realmId))
+  const {
+    data: configs,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery(providerConfigsQueryOptions(realmId))
 
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false)
   const [deleteConfig, setDeleteConfig] = useState<OAuthConfigResponse | undefined>(undefined)
+  // Disabling a provider immediately blocks sign-in for its users — confirm first (UX-07).
+  const [disableTarget, setDisableTarget] = useState<OAuthConfigResponse | undefined>(undefined)
 
   const handleDeleteClick = (config: OAuthConfigResponse) => {
     setDeleteConfig(config)
@@ -44,11 +52,11 @@ export function ProviderList({ realmId, onEdit }: ProviderListProps) {
   }
 
   if (error) {
-    const errorMessage = getErrorMessage(error)
     return (
-      <div className="text-center py-12 text-destructive">
-        {m['oauth.error_loading']({ message: errorMessage })}
-      </div>
+      <RetryAlert
+        message={m['oauth.error_loading']({ message: getErrorMessage(error) })}
+        onRetry={() => refetch()}
+      />
     )
   }
 
@@ -110,7 +118,13 @@ export function ProviderList({ realmId, onEdit }: ProviderListProps) {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => toggleMutation.mutate(config)}
+              onClick={() => {
+                if (config.enabled) {
+                  setDisableTarget(config)
+                  return
+                }
+                toggleMutation.mutate(config)
+              }}
               disabled={toggleMutation.isPending}
               data-testid={`provider-toggle-button-${config.providerType}`}
             >
@@ -149,6 +163,26 @@ export function ProviderList({ realmId, onEdit }: ProviderListProps) {
           </div>
         </div>
       ))}
+
+      {disableTarget && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setDisableTarget(undefined)
+          }}
+          title={m['oauth.disable_confirm_title']()}
+          description={m['oauth.disable_confirm_description']({
+            provider:
+              PROVIDER_DISPLAY_NAMES[
+                disableTarget.providerType as keyof typeof PROVIDER_DISPLAY_NAMES
+              ] || disableTarget.providerType,
+          })}
+          onConfirm={() => toggleMutation.mutate(disableTarget)}
+          confirmLabel={m['oauth.disable_button']()}
+          cancelLabel={m['common.cancel']()}
+          contentTestId="disable-provider-dialog"
+        />
+      )}
 
       {/* Delete Confirmation Dialog */}
       {deleteConfig && (

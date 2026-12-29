@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { useNavigate } from '@tanstack/react-router'
 import { auditListQueryOptions } from '@/data/query-options'
-import { PageHeader, ListPagination } from '@/components/shared'
+import { PageHeader, ListPagination, RetryAlert } from '@/components/shared'
 import { Card, CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import type { AuditSearchParams } from '@/lib/schemas/search-params'
@@ -24,7 +24,7 @@ export function AuditPage({ realmId, search }: AuditPageProps) {
   const realmContext = useResolvedRealmContext()
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null)
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, isError, refetch } = useQuery(
     auditListQueryOptions(realmId, {
       page: search.page,
       pageSize: search.pageSize,
@@ -87,6 +87,11 @@ export function AuditPage({ realmId, search }: AuditPageProps) {
               <Skeleton className="h-10 w-full" />
               <Skeleton className="h-10 w-full" />
             </div>
+          ) : isError ? (
+            <RetryAlert
+              message={getErrorMessage(error) || m['audit.failed_to_load']()}
+              onRetry={() => refetch()}
+            />
           ) : data ? (
             <AuditEventTable
               data={data.items}

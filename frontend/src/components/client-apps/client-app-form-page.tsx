@@ -28,9 +28,13 @@ import {
 } from '@/components/ui/select'
 import { RedirectUrisInput, type UriItem } from '@/components/client-apps/redirect-uris-input'
 import { ClientSecretResultDialog } from '@/components/shared/client-secret-result-dialog'
-import { getFieldErrorMessage } from '@/lib/form-utils'
+import { RegenerateSecretDialog } from '@/components/client-apps/regenerate-secret-dialog'
+import { useFormExitGuard } from '@/hooks/use-unsaved-changes-guard'
+import { UnsavedChangesGuardDialog } from '@/components/shared'
+import { getFieldErrorMessage, hasFieldError } from '@/lib/form-utils'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import { queryKeys } from '@/data/query-options'
-import { toast } from 'sonner'
 import { ArrowLeft, Info } from 'lucide-react'
 import type { ClientAppItem } from '@/lib/api-generated'
 import { m } from '@/paraglide/messages'
@@ -91,6 +95,11 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
   const clientAppsPath = realmPath({ ...realmContext, realmId }, '/manage/client-apps')
   const [activeTab, setActiveTab] = useState('basic')
   const [createdSecret, setCreatedSecret] = useState<string | null>(null)
+  // Edit-only: a submit with regenerateSecret on holds here until the
+  // RegenerateSecretDialog confirms — rotating the secret invalidates every
+  // integration's current credential and must not ride along a normal save.
+  const [pendingRegenerateSubmit, setPendingRegenerateSubmit] =
+    useState<UpdateClientAppFormData | null>(null)
 
   const handleCancel = () => {
     navigate({ to: clientAppsPath })
@@ -132,6 +141,12 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
         return response.data
       })
     },
+    getSuccessMessage: (data) =>
+      data?.clientSecret
+        ? ''
+        : isCreate
+          ? m['client_apps.created_success']()
+          : m['client_apps.updated_success'](),
     invalidateQueries: [
       queryKeys.clientAppsList(realmId),
       // Phone-policy changes must reach the login page gating and the
@@ -141,15 +156,14 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
       ...(isCreate ? [] : [queryKeys.clientApp(realmId, clientApp!.id)]),
     ],
     onSuccess: (data) => {
-      if (isCreate && data?.clientSecret) {
-        // One-time secret: keep the form open behind an acknowledgement modal
-        // instead of a self-dismissing toast, navigate after the dialog closes.
+      markSaved()
+      if (data?.clientSecret) {
+        // One-time secret (create, or edit with regenerateSecret): keep the
+        // form open behind an acknowledgement modal instead of a
+        // self-dismissing toast, navigate after the dialog closes.
         setCreatedSecret(data.clientSecret)
         return
       }
-      toast.success(
-        isCreate ? m['client_apps.created_success']() : m['client_apps.updated_success']()
-      )
       navigate({ to: clientAppsPath })
     },
   })
@@ -195,9 +209,15 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           defaultLocale: clientApp?.defaultLocale ?? '',
         } as UpdateClientAppFormData),
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      if (!isCreate && (value as UpdateClientAppFormData).regenerateSecret) {
+        setPendingRegenerateSubmit(value as UpdateClientAppFormData)
+        return
+      }
+      await mutate(value).catch(() => {})
     },
   })
+
+  const { blocker: unsavedChangesBlocker, markSaved } = useFormExitGuard(() => form.state.isDirty)
 
   const handleSubmitSurfacingHiddenErrors = () => {
     const result = (isCreate ? createClientAppSchema : updateClientAppSchema).safeParse(
@@ -230,6 +250,7 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           variant="ghost"
           size="sm"
           onClick={handleCancel}
+          aria-label={m['common.back']()}
           data-testid="client-app-form-back-button"
         >
           <ArrowLeft className="h-4 w-4" />
@@ -282,12 +303,17 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                         onChange={(e) => field.handleChange(e.target.value)}
                         placeholder={m['client_apps.form_client_id_placeholder']()}
                         data-testid="client-id-input"
+                        {...fieldErrorAriaProps(
+                          'client-id',
+                          hasFieldError(field.state.meta, form.state.isSubmitted)
+                        )}
                       />
                       {(field.state.meta.isTouched || form.state.isSubmitted) &&
                         field.state.meta.errors.length > 0 && (
-                          <p className="text-sm text-destructive">
-                            {getFieldErrorMessage(field.state.meta)}
-                          </p>
+                          <FieldError
+                            inputId="client-id"
+                            message={getFieldErrorMessage(field.state.meta)}
+                          />
                         )}
                     </div>
                   )}
@@ -314,12 +340,17 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                       value={field.state.value ?? ''}
                       onChange={(e) => field.handleChange(e.target.value)}
                       data-testid="client-app-name-input"
+                      {...fieldErrorAriaProps(
+                        'app-name',
+                        hasFieldError(field.state.meta, form.state.isSubmitted)
+                      )}
                     />
                     {(field.state.meta.isTouched || form.state.isSubmitted) &&
                       field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive">
-                          {getFieldErrorMessage(field.state.meta)}
-                        </p>
+                        <FieldError
+                          inputId="app-name"
+                          message={getFieldErrorMessage(field.state.meta)}
+                        />
                       )}
                   </div>
                 )}
@@ -360,13 +391,11 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                     />
                     {(field.state.meta.isTouched || form.state.isSubmitted) &&
                       field.state.meta.errors.length > 0 && (
-                        <p
-                          className="text-sm text-destructive"
-                          role="alert"
-                          data-testid="redirect-uris-error"
-                        >
-                          {getFieldErrorMessage(field.state.meta)}
-                        </p>
+                        <FieldError
+                          inputId="redirect-uris"
+                          message={getFieldErrorMessage(field.state.meta)}
+                          errorTestId="redirect-uris-error"
+                        />
                       )}
                   </div>
                 )}
@@ -405,6 +434,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                       max={7776000}
                       placeholder={m['client_apps.form_browser_refresh_ttl_placeholder']()}
                       data-testid="browser-refresh-ttl-input"
+                      {...fieldErrorAriaProps(
+                        'browser-refresh-ttl',
+                        hasFieldError(field.state.meta, form.state.isSubmitted)
+                      )}
                     />
                     <div className="flex flex-wrap gap-1">
                       {BROWSER_REFRESH_TTL_PRESETS.map((preset) => (
@@ -426,9 +459,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                     </p>
                     {(field.state.meta.isTouched || form.state.isSubmitted) &&
                       field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive">
-                          {getFieldErrorMessage(field.state.meta)}
-                        </p>
+                        <FieldError
+                          inputId="browser-refresh-ttl"
+                          message={getFieldErrorMessage(field.state.meta)}
+                        />
                       )}
                   </div>
                 )}
@@ -448,9 +482,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                     />
                     {(field.state.meta.isTouched || form.state.isSubmitted) &&
                       field.state.meta.errors.length > 0 && (
-                        <p className="text-sm text-destructive">
-                          {getFieldErrorMessage(field.state.meta)}
-                        </p>
+                        <FieldError
+                          inputId="allowed-origins"
+                          message={getFieldErrorMessage(field.state.meta)}
+                        />
                       )}
                   </div>
                 )}
@@ -513,15 +548,20 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                               onChange={(e) => field.handleChange(e.target.value)}
                               placeholder={m['client_apps.form_turnstile_site_key_placeholder']()}
                               data-testid="client-app-turnstile-site-key-input"
+                              {...fieldErrorAriaProps(
+                                'app-turnstile-site-key',
+                                hasFieldError(field.state.meta, form.state.isSubmitted)
+                              )}
                             />
                             <p className="text-xs text-muted-foreground">
                               {m['client_apps.form_turnstile_site_key_hint']()}
                             </p>
                             {(field.state.meta.isTouched || form.state.isSubmitted) &&
                               field.state.meta.errors.length > 0 && (
-                                <p className="text-sm text-destructive">
-                                  {getFieldErrorMessage(field.state.meta)}
-                                </p>
+                                <FieldError
+                                  inputId="app-turnstile-site-key"
+                                  message={getFieldErrorMessage(field.state.meta)}
+                                />
                               )}
                           </div>
                         )}
@@ -544,6 +584,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                                   : m['client_apps.form_turnstile_secret_key_placeholder']()
                               }
                               data-testid="client-app-turnstile-secret-key-input"
+                              {...fieldErrorAriaProps(
+                                'app-turnstile-secret-key',
+                                hasFieldError(field.state.meta, form.state.isSubmitted)
+                              )}
                             />
                             <p className="text-xs text-muted-foreground">
                               {isCreate
@@ -552,9 +596,10 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                             </p>
                             {(field.state.meta.isTouched || form.state.isSubmitted) &&
                               field.state.meta.errors.length > 0 && (
-                                <p className="text-sm text-destructive">
-                                  {getFieldErrorMessage(field.state.meta)}
-                                </p>
+                                <FieldError
+                                  inputId="app-turnstile-secret-key"
+                                  message={getFieldErrorMessage(field.state.meta)}
+                                />
                               )}
                           </div>
                         )}
@@ -696,15 +741,20 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
                         onChange={(e) => field.handleChange(e.target.value)}
                         placeholder={m['client_apps.form_default_locale_placeholder']()}
                         data-testid="client-app-default-locale-input"
+                        {...fieldErrorAriaProps(
+                          'client-app-default-locale',
+                          hasFieldError(field.state.meta, form.state.isSubmitted)
+                        )}
                       />
                       <p className="text-xs text-muted-foreground">
                         {m['client_apps.form_default_locale_hint']()}
                       </p>
                       {(field.state.meta.isTouched || form.state.isSubmitted) &&
                         field.state.meta.errors.length > 0 && (
-                          <p className="text-sm text-destructive">
-                            {getFieldErrorMessage(field.state.meta)}
-                          </p>
+                          <FieldError
+                            inputId="client-app-default-locale"
+                            message={getFieldErrorMessage(field.state.meta)}
+                          />
                         )}
                     </div>
                   )}
@@ -768,6 +818,23 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           copyTestId="client-app-secret-copy"
         />
       )}
+
+      {pendingRegenerateSubmit && (
+        <RegenerateSecretDialog
+          open
+          clientAppName={pendingRegenerateSubmit.name}
+          onOpenChange={(open) => {
+            if (!open) setPendingRegenerateSubmit(null)
+          }}
+          onConfirm={() => {
+            const value = pendingRegenerateSubmit
+            setPendingRegenerateSubmit(null)
+            if (value) void mutate(value).catch(() => {})
+          }}
+        />
+      )}
+
+      <UnsavedChangesGuardDialog blocker={unsavedChangesBlocker} />
     </div>
   )
 }

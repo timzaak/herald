@@ -6,6 +6,8 @@ interface RotateWebhookSecretDialogProps {
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
   endpointUrl: string
+  isPending?: boolean
+  preventCloseOnConfirm?: boolean
 }
 
 export function RotateWebhookSecretDialog({
@@ -13,6 +15,8 @@ export function RotateWebhookSecretDialog({
   onOpenChange,
   onConfirm,
   endpointUrl,
+  isPending,
+  preventCloseOnConfirm,
 }: RotateWebhookSecretDialogProps) {
   return (
     <ConfirmDialog
@@ -23,6 +27,8 @@ export function RotateWebhookSecretDialog({
       onConfirm={onConfirm}
       confirmLabel={m['webhooks.rotate_button']()}
       cancelLabel={m['common.cancel']()}
+      isPending={isPending}
+      preventCloseOnConfirm={preventCloseOnConfirm}
       confirmClassName="bg-warning text-white hover:bg-warning/90"
       contentTestId="rotate-webhook-secret-dialog"
       cancelTestId="cancel-rotate-webhook-secret-button"

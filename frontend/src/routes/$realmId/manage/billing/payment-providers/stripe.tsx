@@ -1,12 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
-import { SpinnerFallback } from '@/components/shared'
-import { listPaymentProviders } from '@/lib/api-generated'
-import { listRealmConfigs } from '@/lib/api-generated/sdk.gen'
+import { RetryAlert, SpinnerFallback } from '@/components/shared'
+import { usePaymentProviderQueries } from '@/components/billing/use-payment-provider-queries'
 import { parseStripeConfig } from '@/lib/stripe-config-utils'
 import type { StripeConfigForm } from '@/lib/schemas/stripe-config'
 import { useResolvedRealmId } from '@/lib/realm-routing'
+import { m } from '@/paraglide/messages'
 
 const StripeConfigFormPage = lazy(() =>
   import('@/components/billing/StripeConfigForm').then((m) => ({ default: m.StripeConfigFormPage }))
@@ -18,39 +17,29 @@ export const Route = createFileRoute('/$realmId/manage/billing/payment-providers
 
 export function StripeConfigRoute() {
   const realmId = useResolvedRealmId()
-
-  const { data: providers, isLoading } = useQuery({
-    queryKey: ['payment-providers', realmId],
-    queryFn: async () => {
-      const result = await listPaymentProviders({})
-      return result.data?.providers ?? []
-    },
+  const { mode, isLoading, isError, configData, isConfigError, retry } = usePaymentProviderQueries({
+    realmId,
+    platform: 'stripe',
+    configQueryKey: ['stripe-config', realmId],
+    parseConfig: parseStripeConfig,
   })
 
-  const stripeProvider = providers?.find((p) => p.platform === 'stripe')
-  const mode = stripeProvider ? 'edit' : 'create'
-
-  const { data: configData } = useQuery({
-    queryKey: ['stripe-config', realmId],
-    queryFn: async () => {
-      if (!stripeProvider) return null
-      const result = await listRealmConfigs({})
-      return parseStripeConfig(result.data ?? [])
-    },
-    enabled: !!stripeProvider,
-  })
-
-  const initialValues: Partial<StripeConfigForm> | undefined = configData
-    ? {
-        publishableKey: configData.publishableKey,
-        secretKey: '',
-        webhookSecret: '',
-        asyncPointsStrategy: configData.asyncPointsStrategy,
-      }
-    : undefined
+  const initialValues: Partial<StripeConfigForm> | undefined =
+    mode === 'edit' && configData
+      ? {
+          publishableKey: configData.publishableKey,
+          secretKey: '',
+          webhookSecret: '',
+          asyncPointsStrategy: configData.asyncPointsStrategy,
+        }
+      : undefined
 
   if (isLoading) {
     return <SpinnerFallback />
+  }
+
+  if (isError || isConfigError) {
+    return <RetryAlert message={m['billing.providers_load_failed']()} onRetry={retry} />
   }
 
   return (

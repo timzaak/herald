@@ -18,6 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { RetryAlert } from '@/components/shared'
 import { queryKeys, realmQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 
@@ -28,18 +29,25 @@ interface RealmDetailDialogProps {
 }
 
 export function RealmDetailDialog({ open, onOpenChange, realmId }: RealmDetailDialogProps) {
-  const { data: realm, isLoading } = useQuery({
+  const {
+    data: realm,
+    isLoading,
+    isError,
+    refetch,
+  } = useQuery({
     ...realmQueryOptions(realmId ?? ''),
     enabled: open && !!realmId,
   })
 
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (data: UpdateRealmFormData) => {
+    mutationFn: async (data: UpdateRealmFormData) => {
       if (!realmId) throw new Error('Realm ID is required')
-      return updateRealm({
+      const result = await updateRealm({
         path: { realmId },
         body: data,
       })
+      if (result.error) throw result.error
+      return result.data
     },
     getSuccessMessage: () => m['realms.realm_updated_success'](),
     invalidateQueries: [queryKeys.realmsList(), queryKeys.realm(realmId)],
@@ -55,7 +63,7 @@ export function RealmDetailDialog({ open, onOpenChange, realmId }: RealmDetailDi
       description: realm?.description ?? '',
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 
@@ -80,6 +88,12 @@ export function RealmDetailDialog({ open, onOpenChange, realmId }: RealmDetailDi
         {isLoading ? (
           <div className="py-4" data-testid="realm-detail-loading">
             {m['common.loading']()}
+          </div>
+        ) : isError ? (
+          // Detail load failed: never render the edit form on empty defaults —
+          // a save would overwrite the real record with blank values.
+          <div className="py-4" data-testid="realm-detail-error">
+            <RetryAlert message={m['realms.failed_to_load']()} onRetry={() => refetch()} />
           </div>
         ) : realm ? (
           <div className="space-y-4">

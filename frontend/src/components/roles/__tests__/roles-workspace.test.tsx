@@ -100,6 +100,7 @@ function renderWorkspace(overrides?: {
   return render(
     <QueryClientProvider client={queryClient}>
       <RolesWorkspace
+        onRetry={vi.fn()}
         roles={mockRoles}
         isLoading={false}
         error={null}

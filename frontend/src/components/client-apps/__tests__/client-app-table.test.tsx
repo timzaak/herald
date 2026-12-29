@@ -41,6 +41,7 @@ describe('ClientAppTable', () => {
   it('GIVEN client app has no icon WHEN rendering THEN should display N/A placeholder', async () => {
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[1]]}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -54,6 +55,7 @@ describe('ClientAppTable', () => {
   it('GIVEN client app WHEN rendering THEN should display refresh TTL', async () => {
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[0]]}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -67,6 +69,7 @@ describe('ClientAppTable', () => {
   it('GIVEN client app is enabled WHEN rendering THEN should display enabled badge', async () => {
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[0]]}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -81,6 +84,7 @@ describe('ClientAppTable', () => {
   it('GIVEN client app is disabled WHEN rendering THEN should display disabled badge', async () => {
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[1]]}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -96,6 +100,7 @@ describe('ClientAppTable', () => {
     const onToggleEnabled = vi.fn()
     render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[0]]}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -115,6 +120,7 @@ describe('ClientAppTable', () => {
     const onEdit = vi.fn()
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[0]]}
         onEdit={onEdit}
         onDelete={vi.fn()}
@@ -132,6 +138,7 @@ describe('ClientAppTable', () => {
     const onDelete = vi.fn()
     const screen = render(
       <ClientAppTable
+        onRetry={vi.fn()}
         data={[mockClientApps[0]]}
         onEdit={vi.fn()}
         onDelete={onDelete}
@@ -151,6 +158,7 @@ describe('ClientAppTable', () => {
       <ClientAppTable
         data={[]}
         error={error}
+        onRetry={vi.fn()}
         onEdit={vi.fn()}
         onDelete={vi.fn()}
         onToggleEnabled={vi.fn()}
@@ -163,7 +171,13 @@ describe('ClientAppTable', () => {
 
   it('GIVEN no data WHEN rendering THEN should display empty message', async () => {
     const screen = render(
-      <ClientAppTable data={[]} onEdit={vi.fn()} onDelete={vi.fn()} onToggleEnabled={vi.fn()} />
+      <ClientAppTable
+        data={[]}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onToggleEnabled={vi.fn()}
+        onRetry={vi.fn()}
+      />
     )
 
     expect(screen.getByText(/No client apps found/)).toBeInTheDocument()

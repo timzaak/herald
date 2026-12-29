@@ -44,6 +44,8 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setLocale(locale, { reload: false })
+    // WCAG 3.1.1: keep <html lang> in sync so screen readers switch language rules.
+    document.documentElement.lang = locale
   }, [locale])
 
   const switchLocale = useCallback(

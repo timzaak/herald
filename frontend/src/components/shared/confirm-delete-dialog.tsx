@@ -16,6 +16,7 @@ interface ConfirmDialogProps {
   description: React.ReactNode
   onConfirm: () => void
   confirmLabel?: string
+  pendingLabel?: string
   cancelLabel?: string
   isPending?: boolean
   confirmDisabled?: boolean
@@ -23,6 +24,12 @@ interface ConfirmDialogProps {
   contentTestId?: string
   cancelTestId?: string
   confirmTestId?: string
+  /**
+   * Keep the dialog open through the mutation: the confirm button stops closing
+   * it (radix Dialog.Close default) and the caller closes on success via its
+   * own onSuccess/onOpenChange. Failure then leaves the dialog retryable.
+   */
+  preventCloseOnConfirm?: boolean
 }
 
 export function ConfirmDialog({
@@ -32,6 +39,7 @@ export function ConfirmDialog({
   description,
   onConfirm,
   confirmLabel = 'Delete',
+  pendingLabel,
   cancelLabel = 'Cancel',
   isPending = false,
   confirmDisabled = false,
@@ -39,6 +47,7 @@ export function ConfirmDialog({
   contentTestId,
   cancelTestId,
   confirmTestId,
+  preventCloseOnConfirm = false,
 }: ConfirmDialogProps) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
@@ -55,7 +64,10 @@ export function ConfirmDialog({
             {cancelLabel}
           </AlertDialogCancel>
           <AlertDialogAction
-            onClick={onConfirm}
+            onClick={(event) => {
+              if (preventCloseOnConfirm) event.preventDefault()
+              onConfirm()
+            }}
             disabled={confirmDisabled || isPending}
             className={
               confirmClassName ??
@@ -63,7 +75,7 @@ export function ConfirmDialog({
             }
             {...(confirmTestId && { 'data-testid': confirmTestId })}
           >
-            {isPending ? `${confirmLabel}...` : confirmLabel}
+            {isPending ? (pendingLabel ?? `${confirmLabel}...`) : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

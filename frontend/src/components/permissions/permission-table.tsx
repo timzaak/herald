@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { BuiltinBadge } from '@/components/shared/builtin-badge'
+import { RetryAlert } from '@/components/shared'
 import { Edit, Search, Trash2 } from 'lucide-react'
 import type { PermissionResponse } from '@/lib/api-generated'
 import { EditPermissionDialog } from './edit-permission-dialog'
@@ -53,8 +54,8 @@ function PermissionChip({ permission, canManage, onEdit, onDelete }: PermissionC
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className="h-5 w-5 text-muted-foreground hover:text-foreground"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-foreground"
             onClick={() => onEdit(permission)}
             disabled={!canManage}
             aria-label={m['permissions.edit_permission']({ name: permission.name })}
@@ -65,8 +66,8 @@ function PermissionChip({ permission, canManage, onEdit, onDelete }: PermissionC
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className="h-5 w-5 text-muted-foreground hover:text-destructive"
+            size="icon-xs"
+            className="text-muted-foreground hover:text-destructive"
             onClick={() => onDelete(permission)}
             disabled={!canManage}
             aria-label={m['permissions.delete_permission']({ name: permission.name })}
@@ -99,6 +100,8 @@ interface PermissionTableProps {
   permissions: PermissionResponse[]
   isLoading: boolean
   error: unknown
+  onRetry: () => void
+  onCreatePermission?: () => void
   /** permissions.manage gate: view-only access renders the list but disables every write action. */
   canManage: boolean
 }
@@ -107,6 +110,8 @@ export function PermissionTable({
   permissions,
   isLoading,
   error,
+  onRetry,
+  onCreatePermission,
   canManage,
 }: PermissionTableProps) {
   const editDialog = useDialogManager<PermissionResponse>()
@@ -140,9 +145,32 @@ export function PermissionTable({
   if (isLoading) {
     body = renderStateRow(m['permissions.loading'](), 'text-muted-foreground')
   } else if (error) {
-    body = renderStateRow(m['permissions.error'](), 'text-destructive')
+    body = (
+      <TableRow>
+        <TableCell colSpan={2} className="py-8 text-center">
+          <RetryAlert message={m['permissions.error']()} onRetry={onRetry} variant="outline" />
+        </TableCell>
+      </TableRow>
+    )
   } else if (permissions.length === 0) {
-    body = renderStateRow(m['permissions.empty'](), 'text-muted-foreground')
+    body = (
+      <TableRow>
+        <TableCell colSpan={2} className="py-8 text-center text-muted-foreground">
+          <p>{m['permissions.empty']()}</p>
+          {onCreatePermission && (
+            <Button
+              className="mt-3"
+              variant="outline"
+              size="sm"
+              onClick={onCreatePermission}
+              data-testid="permissions-empty-create-button"
+            >
+              {m['permissions.add_button_short']()}
+            </Button>
+          )}
+        </TableCell>
+      </TableRow>
+    )
   } else {
     const visible = permissions.filter(
       (permission) =>

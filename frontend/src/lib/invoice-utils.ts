@@ -6,6 +6,25 @@ export const INVOICE_PAGE_SIZE = 20
 
 export const PDF_DOWNLOADABLE_STATUSES = new Set(['issued', 'paid', 'overdue'])
 
+type InvoicePdfFetcher = (options: {
+  path: { invoiceId: string }
+  responseType: 'blob'
+}) => Promise<{ data?: unknown; error?: unknown }>
+
+/**
+ * Shared SDK→Blob adapter for invoice PDF download (UX-15). Passes the
+ * axios-native `responseType` through (the generated SDK Options type does
+ * not expose it yet), unwraps the { data, error } envelope, returns the blob.
+ */
+export async function fetchInvoicePdfBlob(
+  fetcher: InvoicePdfFetcher,
+  invoiceId: string
+): Promise<Blob> {
+  const { data, error } = await fetcher({ path: { invoiceId }, responseType: 'blob' })
+  if (error) throw error
+  return data as Blob
+}
+
 const INVOICE_STATUS_LABELS: Record<InvoiceStatus, string> = {
   draft: m['billing.invoice_status_draft'](),
   issued: m['billing.invoice_status_issued'](),
@@ -129,18 +148,6 @@ export function extractProviderPrice(
   }
 
   return null
-}
-
-export function downloadInvoicePdf(url: string, filename: string) {
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  try {
-    link.click()
-  } finally {
-    document.body.removeChild(link)
-  }
 }
 
 export type InvoiceAction = 'view' | 'edit' | 'issue' | 'void' | 'markPaid' | 'downloadPdf'

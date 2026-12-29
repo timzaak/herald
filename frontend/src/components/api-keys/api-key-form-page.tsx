@@ -30,6 +30,8 @@ import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
+import { useFormExitGuard } from '@/hooks/use-unsaved-changes-guard'
+import { UnsavedChangesGuardDialog } from '@/components/shared'
 
 type MutationResult = CreateApiKeyResponse | ApiKeyListItem
 
@@ -85,6 +87,7 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
     getSuccessMessage: () =>
       isCreate ? m['api_keys.created_success']() : m['api_keys.updated_success'](),
     onSuccess: async (data) => {
+      markSaved()
       if (isCreate) {
         // Role binding failure must stay visible: carried to the reveal page (the key is revealed exactly once).
         let roleBindingError: string | undefined
@@ -124,9 +127,11 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
     onSubmit: async ({ value }) => {
       const schema = isCreate ? createApiKeySchema : updateApiKeySchema
       const parsed = schema.parse(value)
-      await mutate(parsed)
+      await mutate(parsed).catch(() => {})
     },
   })
+
+  const { blocker: unsavedChangesBlocker, markSaved } = useFormExitGuard(() => form.state.isDirty)
 
   return (
     <div className="space-y-6" data-testid="api-key-form-page">
@@ -282,6 +287,8 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
           </div>
         </form>
       </AppForm>
+
+      <UnsavedChangesGuardDialog blocker={unsavedChangesBlocker} />
     </div>
   )
 }

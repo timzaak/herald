@@ -23,6 +23,8 @@ import { Card, CardContent } from '@/components/ui/card'
 import { m } from '@/paraglide/messages'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
+import { useFormExitGuard } from '@/hooks/use-unsaved-changes-guard'
+import { UnsavedChangesGuardDialog } from '@/components/shared'
 import { WebhookStatusBadge } from '@/components/webhooks/webhook-status-badge'
 import { WebhookPausedReasonPopover } from '@/components/webhooks/webhook-paused-reason-popover'
 
@@ -71,6 +73,7 @@ export function WebhookSubscriptionFormPage({
     getSuccessMessage: () =>
       isCreate ? m['webhooks.created_success']() : m['webhooks.updated_success'](),
     onSuccess: async (data) => {
+      markSaved()
       if (isCreate) {
         // Plaintext secret exists only in this response; carry via router state, never URL/cache/store.
         void navigate({
@@ -100,6 +103,8 @@ export function WebhookSubscriptionFormPage({
       }
     },
   })
+
+  const { blocker: unsavedChangesBlocker, markSaved } = useFormExitGuard(() => form.state.isDirty)
 
   return (
     <div className="space-y-6" data-testid="webhook-form-page">
@@ -232,6 +237,8 @@ export function WebhookSubscriptionFormPage({
           </div>
         </form>
       </AppForm>
+
+      <UnsavedChangesGuardDialog blocker={unsavedChangesBlocker} />
     </div>
   )
 }

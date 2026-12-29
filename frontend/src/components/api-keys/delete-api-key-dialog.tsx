@@ -6,6 +6,8 @@ interface DeleteApiKeyDialogProps {
   onOpenChange: (open: boolean) => void
   onConfirm: () => void
   apiKeyName: string
+  isPending?: boolean
+  preventCloseOnConfirm?: boolean
 }
 
 export function DeleteApiKeyDialog({
@@ -13,6 +15,8 @@ export function DeleteApiKeyDialog({
   onOpenChange,
   onConfirm,
   apiKeyName,
+  isPending,
+  preventCloseOnConfirm,
 }: DeleteApiKeyDialogProps) {
   return (
     <ConfirmDialog
@@ -21,6 +25,8 @@ export function DeleteApiKeyDialog({
       title={m['api_keys.delete_title']()}
       description={m['api_keys.delete_description']({ name: apiKeyName })}
       onConfirm={onConfirm}
+      isPending={isPending}
+      preventCloseOnConfirm={preventCloseOnConfirm}
       contentTestId="delete-confirmation-dialog"
       cancelTestId="cancel-delete-button"
       confirmTestId="confirm-delete-button"

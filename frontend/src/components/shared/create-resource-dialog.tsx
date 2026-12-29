@@ -48,7 +48,7 @@ export function CreateResourceDialog<TData, TResponse = unknown>({
     schema: config.schema,
     defaultValues: config.defaultValues,
     onSubmit: async ({ value }) => {
-      await mutate(value as TData)
+      await mutate(value as TData).catch(() => {})
     },
   })
 

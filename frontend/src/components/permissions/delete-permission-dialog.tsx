@@ -22,11 +22,14 @@ export function DeletePermissionDialog({
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (permissionId: string) =>
-      deletePermission({
+    mutationFn: async (permissionId: string) => {
+      const result = await deletePermission({
         path: { permissionDefinitionId: permissionId },
-      }),
-    getSuccessMessage: () => `Permission "${permission.name}" deleted successfully`,
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
+    getSuccessMessage: () => m['permissions.deleted_success']({ name: permission.name }),
     invalidateQueries: [queryKeys.permissions(realmId)],
     onSuccess: () => {
       onOpenChange(false)
@@ -34,7 +37,7 @@ export function DeletePermissionDialog({
   })
 
   const handleDelete = () => {
-    mutate(permission.id)
+    mutate(permission.id).catch(() => {})
   }
 
   return (
@@ -45,6 +48,7 @@ export function DeletePermissionDialog({
       description={m['permissions.delete_description']({ name: permission.name })}
       onConfirm={handleDelete}
       isPending={isSubmitting}
+      preventCloseOnConfirm
       confirmTestId="permission-delete-confirm-button"
     />
   )

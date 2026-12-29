@@ -68,7 +68,7 @@ import {
   toUpdateCustomDomainConfigRequest,
 } from '@/lib/realm-config-utils'
 import { useState, useEffect } from 'react'
-import { PageHeader, AccessDenied } from '@/components/shared'
+import { PageHeader, AccessDenied, RetryAlert } from '@/components/shared'
 import {
   queryKeys,
   realmQueryOptions,
@@ -107,7 +107,11 @@ function GeneralTab({ realmId }: { realmId: string }) {
   const canUpdate = auth.permissions?.includes(PERMISSION.SETTINGS_MANAGE) ?? false
 
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (data: UpdateRealmFormData) => updateRealm({ path: { realmId }, body: data }),
+    mutationFn: async (data: UpdateRealmFormData) => {
+      const result = await updateRealm({ path: { realmId }, body: data })
+      if (result.error) throw result.error
+      return result.data
+    },
     getSuccessMessage: () => m['settings.realm_updated_success'](),
     invalidateQueries: [queryKeys.realm(realmId)],
   })
@@ -119,7 +123,7 @@ function GeneralTab({ realmId }: { realmId: string }) {
       description: '',
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 
@@ -228,6 +232,7 @@ export function SettingsPage() {
     data: configs = [],
     isLoading,
     error,
+    refetch,
   } = useQuery({
     queryKey: queryKeys.realmConfigs(realmId),
     queryFn: async () => {
@@ -596,9 +601,17 @@ export function SettingsPage() {
   }
 
   if (error) {
-    const errorMessage = getErrorMessage(error)
-    toast.error(m['settings.config_failed_to_load']({ message: errorMessage }))
-    return <div>{m['settings.config_error_loading']()}</div>
+    // Page-level error with retry; the toast lives in an effect-free form —
+    // a toast inside this render branch would fire again on every re-render.
+    return (
+      <div className="space-y-3">
+        <p>{m['settings.config_error_loading']()}</p>
+        <RetryAlert
+          message={m['settings.config_failed_to_load']({ message: getErrorMessage(error) })}
+          onRetry={() => refetch()}
+        />
+      </div>
+    )
   }
 
   const totpConfig = parseTOTPConfig(configs || [])

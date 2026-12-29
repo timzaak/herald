@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -16,6 +16,7 @@ import { toDateInputValue } from '@/lib/date-utils'
 import { FILTER_ALL_VALUE } from '@/lib/constants'
 import { m } from '@/paraglide/messages'
 import { AUDIT_ACTION_LABELS } from '@/lib/audit-utils'
+import { ActorUserFilter } from './actor-user-filter'
 
 export const CATEGORY_ACTIONS: Record<string, string[]> = {
   user_management: ['user.create', 'user.update', 'user.delete'],
@@ -75,14 +76,6 @@ interface AuditFilterBarProps {
 }
 
 export function AuditFilterBar({ filters, onFilterChange, onClearFilters }: AuditFilterBarProps) {
-  const [actorInput, setActorInput] = useState(filters.actorId ?? '')
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- sync input when external filter resets
-    setActorInput(filters.actorId ?? '')
-  }, [filters.actorId])
-
   const handleCategoryChange = useCallback(
     (value: string) => {
       const category = value === FILTER_ALL_VALUE ? undefined : value
@@ -102,27 +95,6 @@ export function AuditFilterBar({ filters, onFilterChange, onClearFilters }: Audi
     },
     [onFilterChange]
   )
-
-  const handleActorChange = useCallback(
-    (value: string) => {
-      setActorInput(value)
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current)
-      }
-      debounceRef.current = setTimeout(() => {
-        onFilterChange({ actorId: value || undefined })
-      }, 300)
-    },
-    [onFilterChange]
-  )
-
-  useEffect(() => {
-    return () => {
-      if (debounceRef.current) {
-        clearTimeout(debounceRef.current)
-      }
-    }
-  }, [])
 
   const handleStartDateChange = useCallback(
     (value: string) => {
@@ -179,18 +151,10 @@ export function AuditFilterBar({ filters, onFilterChange, onClearFilters }: Audi
         </Select>
       </div>
 
-      <div className="space-y-1">
-        <Label htmlFor="audit-actor-input">{m['audit.filter_actor_label']()}</Label>
-        <Input
-          id="audit-actor-input"
-          type="text"
-          value={actorInput}
-          onChange={(e) => handleActorChange(e.target.value)}
-          placeholder={m['audit.filter_actor_placeholder']()}
-          className="w-[200px]"
-          data-testid="audit-actor-input"
-        />
-      </div>
+      <ActorUserFilter
+        value={filters.actorId}
+        onChange={(actorId) => onFilterChange({ actorId })}
+      />
 
       <div className="space-y-1">
         <Label htmlFor="audit-start-date">{m['audit.filter_start_date_label']()}</Label>

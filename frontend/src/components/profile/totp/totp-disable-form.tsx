@@ -32,6 +32,7 @@ export function TotpDisableForm({ onSuccess, onCancel, isForceTotpEnabled }: Tot
       // Single-use reauth ticket from the user's password, then disable TOTP with it.
       const reauth_token = await obtainReauthToken('remove_authenticator', data.password)
       const response = await withTimeout(handleDisableTotp({ body: { ...data, reauth_token } }))
+      if (response.error) throw response.error
       return response.data as DisableTotpResponse
     },
     getSuccessMessage: () => m['profile.totp_disabled_success'](),
@@ -44,7 +45,7 @@ export function TotpDisableForm({ onSuccess, onCancel, isForceTotpEnabled }: Tot
     schema: disableTotpSchema,
     defaultValues: { password: '' },
     onSubmit: async ({ value }) => {
-      void mutate(value)
+      void mutate(value).catch(() => {})
     },
   })
 

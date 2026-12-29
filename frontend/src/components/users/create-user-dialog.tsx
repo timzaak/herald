@@ -55,15 +55,15 @@ export function CreateUserDialog({
   const userRoleId = userRole?.id
 
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (data: CreateUserFormData) =>
-      createUser2({
+    mutationFn: async (data: CreateUserFormData) => {
+      const result = await createUser2({
         body: data,
-      }),
-    getSuccessMessage: (response) => {
-      const user = response.data
-      return user
-        ? m['users.user_created']({ email: user.email })
-        : m['users.user_created_fallback']()
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
+    getSuccessMessage: (data) => {
+      return m['users.user_created']({ email: data?.email ?? '' })
     },
     invalidateQueries: [queryKeys.usersList(realmId)],
     onSuccess: () => {
@@ -81,7 +81,7 @@ export function CreateUserDialog({
       roleIds: [],
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 

@@ -31,7 +31,7 @@ export function RealmsPage() {
   const { hasPermission } = usePermission()
   const canCreateRealm = hasPermission(PERMISSION.REALM_MANAGE)
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, refetch } = useQuery(
     realmsQueryOptions({
       page: search.page,
       pageSize: search.pageSize,
@@ -89,6 +89,7 @@ export function RealmsPage() {
               data={data.items}
               isLoading={isLoading}
               error={error ?? undefined}
+              onRetry={refetch}
               onViewDetail={handleViewDetail}
             />
           )}

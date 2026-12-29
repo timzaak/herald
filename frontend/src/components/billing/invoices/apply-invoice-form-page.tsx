@@ -84,6 +84,7 @@ export function ApplyInvoiceFormPage({
           variant="ghost"
           size="icon"
           onClick={handleCancel}
+          aria-label={m['common.back']()}
           data-testid="apply-invoice-back-button"
         >
           <ArrowLeft className="h-4 w-4" />

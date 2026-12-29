@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import { BuiltinBadge } from '@/components/shared/builtin-badge'
+import { RetryAlert } from '@/components/shared'
 import { Alert } from '@/components/ui/alert'
 import { MCP_CLIENT_ID } from '@/lib/constants'
 import { m } from '@/paraglide/messages'
@@ -21,13 +22,14 @@ interface ClientAppTableProps {
   data?: ClientAppItem[]
   isLoading?: boolean
   error?: unknown
+  onRetry: () => void
   onEdit?: (clientApp: ClientAppItem) => void
   onDelete?: (clientApp: ClientAppItem) => void
   onToggleEnabled?: (clientApp: ClientAppItem) => void
   onRetryStatus?: (clientApp: ClientAppItem) => void
   canUpdate?: boolean
   canDelete?: boolean
-  togglingAppId?: string | null
+  togglingAppIds?: ReadonlySet<string>
   statusErrorAppIds?: string[]
 }
 
@@ -38,7 +40,7 @@ interface ColumnFactoryOptions {
   onRetryStatus?: (clientApp: ClientAppItem) => void
   canUpdate?: boolean
   canDelete?: boolean
-  togglingAppId?: string | null
+  togglingAppIds?: ReadonlySet<string>
   statusErrorAppIds?: string[]
 }
 
@@ -49,7 +51,7 @@ function createClientAppColumns({
   onRetryStatus,
   canUpdate = true,
   canDelete = true,
-  togglingAppId = null,
+  togglingAppIds,
   statusErrorAppIds = [],
 }: ColumnFactoryOptions): ColumnDef<ClientAppItem>[] {
   return [
@@ -120,8 +122,8 @@ function createClientAppColumns({
       header: m['client_apps.table_status'](),
       cell: ({ row }) => {
         const statusUnconfirmed = statusErrorAppIds.includes(row.original.id)
-        // Serialize per-row toggles: one in-flight toggle must not block an urgent disable elsewhere.
-        const thisRowToggling = togglingAppId === row.original.id
+        // Per-row pending: one in-flight toggle must not block an urgent disable
+        const thisRowToggling = togglingAppIds?.has(row.original.id) ?? false
         return (
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
@@ -215,15 +217,16 @@ function createClientAppColumns({
 
 export function ClientAppTable({
   data,
-  isLoading = false,
+  isLoading,
   error,
+  onRetry,
   onEdit,
   onDelete,
   onToggleEnabled,
   onRetryStatus,
   canUpdate = true,
   canDelete = true,
-  togglingAppId = null,
+  togglingAppIds,
   statusErrorAppIds = [],
 }: ClientAppTableProps) {
   const columns = createClientAppColumns({
@@ -233,7 +236,7 @@ export function ClientAppTable({
     onRetryStatus,
     canUpdate,
     canDelete,
-    togglingAppId,
+    togglingAppIds,
     statusErrorAppIds,
   })
 
@@ -256,9 +259,10 @@ export function ClientAppTable({
   if (error && (!data || data.length === 0)) {
     return (
       <div className="rounded-md border p-8">
-        <div className="flex items-center justify-center text-destructive">
-          {m['client_apps.error_loading']({ message: getErrorMessage(error) })}
-        </div>
+        <RetryAlert
+          message={m['client_apps.error_loading']({ message: getErrorMessage(error) })}
+          onRetry={onRetry}
+        />
       </div>
     )
   }

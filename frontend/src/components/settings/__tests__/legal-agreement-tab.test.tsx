@@ -352,6 +352,8 @@ describe('LegalAgreementTab', () => {
     )
     await user.type(screen.getByTestId('legal-content-en-input-terms_of_service'), 'Updated terms')
     await user.click(screen.getByTestId('legal-publish-button-terms_of_service'))
+    // UX-07: publishing now confirms first — the button only opens the dialog.
+    await user.click(await screen.findByTestId('legal-publish-confirm-terms_of_service'))
 
     await waitFor(() => {
       expect(saveDraftBody).toEqual({
@@ -740,6 +742,7 @@ describe('LegalAgreementTab', () => {
 
     await waitForPrefill()
     await user.click(screen.getByTestId('legal-publish-button-terms_of_service'))
+    await user.click(await screen.findByTestId('legal-publish-confirm-terms_of_service'))
     await waitFor(() => {
       expect(publishCalls).toBe(1)
     })

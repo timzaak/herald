@@ -16,9 +16,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { PasswordInput } from '@/components/ui/password-input'
 import { Label } from '@/components/ui/label'
-import { getFieldErrorMessage } from '@/lib/form-utils'
+import { getFieldErrorMessage, hasFieldError } from '@/lib/form-utils'
 import { getErrorMessage } from '@/lib/error-utils'
 import { TextField } from '@/components/shared/form-fields/text-field'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import {
   queryKeys,
   turnstileStatusQueryOptions,
@@ -87,7 +89,7 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
         onSuccess(redirectPath, data.realmId)
       } catch (error) {
         // Hydration failed after realm creation; completeSignup already tore down the partial session.
-        toast.error((error as Error)?.message ?? m['auth.signup.error_loading']())
+        toast.error(getErrorMessage(error) || m['auth.signup.error_loading']())
       }
     },
   })
@@ -197,6 +199,10 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
                     disabled={isSubmitting}
                     data-testid="signup-email-code-input"
                     className="flex-1"
+                    {...fieldErrorAriaProps(
+                      'signup-email-code',
+                      hasFieldError(field.state.meta, form.state.isSubmitted)
+                    )}
                   />
                   <Button
                     type="button"
@@ -214,9 +220,10 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
                 </div>
                 {(field.state.meta.isTouched || form.state.isSubmitted) &&
                   field.state.meta.errors.length > 0 && (
-                    <p className="text-sm text-destructive">
-                      {getFieldErrorMessage(field.state.meta)}
-                    </p>
+                    <FieldError
+                      inputId="signup-email-code"
+                      message={getFieldErrorMessage(field.state.meta)}
+                    />
                   )}
               </div>
             )}
@@ -233,12 +240,17 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
                 onChange={(e) => field.handleChange(e.target.value)}
                 disabled={isSubmitting}
                 data-testid="signup-password-input"
+                {...fieldErrorAriaProps(
+                  'signup-password',
+                  hasFieldError(field.state.meta, form.state.isSubmitted)
+                )}
               />
               {(field.state.meta.isTouched || form.state.isSubmitted) &&
                 field.state.meta.errors.length > 0 && (
-                  <p className="text-sm text-destructive">
-                    {getFieldErrorMessage(field.state.meta)}
-                  </p>
+                  <FieldError
+                    inputId="signup-password"
+                    message={getFieldErrorMessage(field.state.meta)}
+                  />
                 )}
               <PasswordStrengthMeter
                 password={field.state.value ?? ''}
@@ -262,9 +274,10 @@ export function SignupForm({ onSuccess }: SignupFormProps) {
                 />
                 {(field.state.meta.isTouched || form.state.isSubmitted) &&
                   field.state.meta.errors.length > 0 && (
-                    <p className="text-sm text-destructive">
-                      {getFieldErrorMessage(field.state.meta)}
-                    </p>
+                    <FieldError
+                      inputId="signup-turnstile"
+                      message={getFieldErrorMessage(field.state.meta)}
+                    />
                   )}
               </div>
             )}

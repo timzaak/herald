@@ -1,12 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
-import { SpinnerFallback } from '@/components/shared'
-import { listPaymentProviders } from '@/lib/api-generated'
-import { listRealmConfigs } from '@/lib/api-generated/sdk.gen'
+import { RetryAlert, SpinnerFallback } from '@/components/shared'
+import { usePaymentProviderQueries } from '@/components/billing/use-payment-provider-queries'
 import { parseAppleConfig } from '@/lib/apple-config-utils'
 import type { AppleIapConfigForm } from '@/lib/schemas/apple-config'
 import { useResolvedRealmId } from '@/lib/realm-routing'
+import { m } from '@/paraglide/messages'
 
 const AppleIapConfigFormPage = lazy(() =>
   import('@/components/billing/AppleIapConfigForm').then((m) => ({
@@ -20,41 +19,31 @@ export const Route = createFileRoute('/$realmId/manage/billing/payment-providers
 
 export function AppleConfigRoute() {
   const realmId = useResolvedRealmId()
-
-  const { data: providers, isLoading } = useQuery({
-    queryKey: ['payment-providers', realmId],
-    queryFn: async () => {
-      const result = await listPaymentProviders({})
-      return result.data?.providers ?? []
-    },
+  const { mode, isLoading, isError, configData, isConfigError, retry } = usePaymentProviderQueries({
+    realmId,
+    platform: 'apple',
+    configQueryKey: ['apple-config', realmId],
+    parseConfig: parseAppleConfig,
   })
 
-  const appleProvider = providers?.find((p) => p.platform === 'apple')
-  const mode = appleProvider ? 'edit' : 'create'
-
-  const { data: configData } = useQuery({
-    queryKey: ['apple-config', realmId],
-    queryFn: async () => {
-      if (!appleProvider) return null
-      const result = await listRealmConfigs({})
-      return parseAppleConfig(result.data ?? [])
-    },
-    enabled: !!appleProvider,
-  })
-
-  const initialValues: Partial<AppleIapConfigForm> | undefined = configData
-    ? {
-        bundleId: configData.bundleId,
-        issuerId: configData.issuerId,
-        keyId: configData.keyId,
-        // Sensitive: leave blank on edit so it can be retained.
-        privateKeyP8: '',
-        environment: configData.environment,
-      }
-    : undefined
+  const initialValues: Partial<AppleIapConfigForm> | undefined =
+    mode === 'edit' && configData
+      ? {
+          bundleId: configData.bundleId,
+          issuerId: configData.issuerId,
+          keyId: configData.keyId,
+          // Sensitive: leave blank on edit so it can be retained.
+          privateKeyP8: '',
+          environment: configData.environment,
+        }
+      : undefined
 
   if (isLoading) {
     return <SpinnerFallback />
+  }
+
+  if (isError || isConfigError) {
+    return <RetryAlert message={m['billing.providers_load_failed']()} onRetry={retry} />
   }
 
   return (

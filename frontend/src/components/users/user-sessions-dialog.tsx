@@ -71,6 +71,11 @@ export function UserSessionsDialog({ open, onOpenChange, realmId, user }: UserSe
 
   const sessions = data ?? []
   const hasSessions = sessions.length > 0
+  // UX-08: the confirm must name the session — app plus a short device digest.
+  const pendingSession =
+    pendingFamilyId !== null
+      ? sessions.find((session) => session.familyId === pendingFamilyId)
+      : undefined
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -173,7 +178,14 @@ export function UserSessionsDialog({ open, onOpenChange, realmId, user }: UserSe
           if (!v) setPendingFamilyId(null)
         }}
         title={m['users.sessions.revoke_title']()}
-        description={m['users.sessions.revoke_description']()}
+        description={
+          pendingSession
+            ? m['users.sessions.revoke_description']({
+                app: pendingSession.clientAppName ?? pendingSession.clientAppId,
+                device: (pendingSession.userAgent ?? pendingSession.clientIp ?? '-').slice(0, 60),
+              })
+            : m['users.sessions.revoke_description']({ app: '-', device: '-' })
+        }
         confirmLabel={m['users.sessions.revoke_confirm']()}
         onConfirm={handleConfirmRevoke}
         isPending={revokeOneMutation.isPending}
@@ -187,7 +199,7 @@ export function UserSessionsDialog({ open, onOpenChange, realmId, user }: UserSe
         open={showRevokeAllConfirm}
         onOpenChange={setShowRevokeAllConfirm}
         title={m['users.sessions.revoke_all_title']()}
-        description={m['users.sessions.revoke_all_description']()}
+        description={m['users.sessions.revoke_all_description']({ count: sessions.length })}
         confirmLabel={m['users.sessions.revoke_all_confirm']()}
         onConfirm={handleConfirmRevokeAll}
         isPending={revokeAllMutation.isPending}

@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { m } from '@/paraglide/messages'
 
 export interface SpinnerProps {
   className?: string
@@ -20,9 +21,9 @@ export function Spinner({ className, size = 'md' }: SpinnerProps) {
         className
       )}
       role="status"
-      aria-label="Loading"
+      aria-label={m['common.loading']()}
     >
-      <span className="sr-only">Loading...</span>
+      <span className="sr-only">{m['common.loading']()}</span>
     </div>
   )
 }

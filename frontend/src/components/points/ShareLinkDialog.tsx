@@ -30,7 +30,12 @@ export function ShareLinkDialog({ open, onClose, guideUrl }: ShareLinkDialogProp
           </div>
           <div className="flex gap-2">
             <Input value={guideUrl} readOnly className="flex-1" />
-            <Button onClick={handleCopy} variant="outline" size="icon">
+            <Button
+              onClick={handleCopy}
+              variant="outline"
+              size="icon"
+              aria-label={m['common.copy']()}
+            >
               {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
             </Button>
           </div>

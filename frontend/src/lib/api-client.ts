@@ -64,7 +64,15 @@ async function replayRequest(options: Record<string, unknown>): Promise<Response
   const status = result.response.status
   const headers = new Headers(result.response.headers)
   const payload = result.data !== undefined ? result.data : result.error
-  const body = payload !== undefined && payload !== null ? JSON.stringify(payload) : null
+  // Binary payloads (e.g. PDF blobs) must pass through untouched:
+  // JSON.stringify would reduce them to "{}" behind the original
+  // content-type, silently corrupting the download.
+  const body =
+    payload instanceof Blob
+      ? payload
+      : payload !== undefined && payload !== null
+        ? JSON.stringify(payload)
+        : null
   return new Response(body, { status, headers })
 }
 

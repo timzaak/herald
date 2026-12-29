@@ -19,7 +19,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Skeleton } from '@/components/ui/skeleton'
-import { PageHeader, ListPagination } from '@/components/shared'
+import { PageHeader, ListPagination, RetryAlert } from '@/components/shared'
 import { subscriptionsQueryOptions } from '@/data/query-options'
 import { useUrlSyncedInput } from '@/hooks/use-url-synced-input'
 import { formatProviderName } from '@/components/billing/format-provider-name'
@@ -105,7 +105,7 @@ export function AdminSubscriptionListPage({
     pageSize: search.pageSize ?? PAGE_SIZE,
   }
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     ...subscriptionsQueryOptions(realmId, filters),
     select: (rawData) => rawData as SubscriptionListResponse | undefined,
   })
@@ -177,6 +177,8 @@ export function AdminSubscriptionListPage({
 
       {isLoading ? (
         <LoadingSkeleton />
+      ) : isError ? (
+        <RetryAlert message={m['billing.subscriptions_load_failed']()} onRetry={() => refetch()} />
       ) : subscriptions.length === 0 ? (
         <Card className="border-dashed" data-testid="admin-subscription-list-empty-state">
           <CardContent className="flex flex-col items-center justify-center py-12">

@@ -4,6 +4,7 @@ import { ClientAppSelector } from '@/components/shared/client-app-selector'
 import { createRoleSchema, type CreateRoleFormData } from '@/lib/schemas/common'
 import { createRole } from '@/lib/api-generated'
 import { useRealmId } from '@/stores/auth-store'
+import type { RoleResponse } from '@/lib/api-generated'
 import { queryKeys } from '@/data/query-options'
 import { useClientApps } from '@/data/use-client-names'
 import { ADMIN_WEB_CONSOLE_CLIENT_ID } from '@/lib/constants/auth-constants'
@@ -45,21 +46,21 @@ export function CreateRoleDialog({
       : clientApps.find((app) => app.clientId === ADMIN_WEB_CONSOLE_CLIENT_ID)
   const clientId = selectedApp?.clientId ?? ADMIN_WEB_CONSOLE_CLIENT_ID
 
-  const config: ResourceFormConfig<CreateRoleFormData> = {
+  const config: ResourceFormConfig<CreateRoleFormData, RoleResponse> = {
     schema: createRoleSchema,
     defaultValues: DEFAULT_VALUES,
-    mutationFn: (data: CreateRoleFormData) =>
-      createRole({
+    mutationFn: async (data: CreateRoleFormData) => {
+      const result = await createRole({
         body: {
           ...data,
           clientId,
         },
-      }),
-    getSuccessMessage: (response) => {
-      const role = (response as { data?: { name?: string } }).data
-      return role
-        ? m['roles.added_success']({ name: role.name ?? '' })
-        : m['roles.added_success_fallback']()
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
+    getSuccessMessage: (data) => {
+      return m['roles.added_success']({ name: data.name })
     },
     queryKeysToInvalidate: [queryKeys.roles(realmId)],
     nameFieldLabel: m['roles.name_label'](),

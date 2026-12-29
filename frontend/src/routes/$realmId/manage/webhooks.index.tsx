@@ -7,7 +7,7 @@ import { DeleteWebhookDialog } from '@/components/webhooks/delete-webhook-dialog
 import { RotateWebhookSecretDialog } from '@/components/webhooks/rotate-webhook-secret-dialog'
 import { WebhookSubscriptionTable } from '@/components/webhooks/webhook-subscription-table'
 import { getWebhookStatusLabel } from '@/lib/constants/webhook'
-import { ListPagination, AccessDenied, PageHeader } from '@/components/shared'
+import { ListPagination, AccessDenied, PageHeader, ConfirmDialog } from '@/components/shared'
 import { Plus, CircleAlert } from 'lucide-react'
 import { useDialogManager } from '@/hooks/use-dialog-state'
 import {
@@ -24,6 +24,7 @@ import { usePermission } from '@/hooks/use-permission'
 import { PERMISSION } from '@/lib/constants/auth-constants'
 import type { WebhooksSearchParams } from '@/lib/schemas/search-params'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { m } from '@/paraglide/messages'
 import { realmPath, useCurrentSearch, useResolvedRealmContext } from '@/lib/realm-routing'
@@ -52,11 +53,13 @@ export function WebhooksPage() {
 
   const deleteDialog = useDialogManager<WebhookSubscriptionItem>()
   const rotateDialog = useDialogManager<WebhookSubscriptionItem>()
+  // Disabling stops event delivery for as long as it lasts — confirm first (UX-07).
+  const disableDialog = useDialogManager<WebhookSubscriptionItem>()
   // Per-row pending ids: a single value would let one row's completion
   // re-enable another row's still-in-flight status button.
   const [statusPendingIds, setStatusPendingIds] = useState<ReadonlySet<string>>(() => new Set())
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, refetch } = useQuery(
     webhooksQueryOptions(realmId, {
       page: search.page,
       pageSize: search.pageSize,
@@ -73,7 +76,7 @@ export function WebhooksPage() {
     enabled: hasPaused,
   })
 
-  const { mutate: deleteMutate } = useFormMutation({
+  const { mutate: deleteMutate, isSubmitting: isDeleting } = useFormMutation({
     // The single-subscription key is dynamic (deleted id); return it so
     // onSuccess can drop the cached edit page for a deleted subscription.
     mutationFn: (subscription: WebhookSubscriptionItem) =>
@@ -87,6 +90,7 @@ export function WebhooksPage() {
     invalidateQueries: [queryKeys.webhooksList(realmId)],
     onSuccess: (data) => {
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhook(realmId, data.id) })
+      deleteDialog.close()
     },
   })
 
@@ -112,7 +116,7 @@ export function WebhooksPage() {
     },
   })
 
-  const { mutate: rotateMutate } = useFormMutation({
+  const { mutate: rotateMutate, isSubmitting: isRotating } = useFormMutation({
     mutationFn: (subscription: WebhookSubscriptionItem) =>
       rotateWebhookSecret({
         path: { subscriptionId: subscription.id },
@@ -126,6 +130,7 @@ export function WebhooksPage() {
       // The single-subscription key is dynamic; refresh it here so a cached
       // edit page reflects the rotated secretHint.
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhook(realmId, data.id) })
+      rotateDialog.close()
       void navigate({
         to: realmPath(realmContext, '/manage/webhooks/reveal'),
         state: { secretData: data } as unknown as Parameters<typeof navigate>[0]['state'],
@@ -137,6 +142,14 @@ export function WebhooksPage() {
     subscription: WebhookSubscriptionItem,
     status: 'active' | 'disabled'
   ) => {
+    if (status === 'disabled') {
+      disableDialog.open(subscription)
+      return
+    }
+    void runSetStatus(subscription, status)
+  }
+
+  const runSetStatus = (subscription: WebhookSubscriptionItem, status: 'active' | 'disabled') => {
     setStatusPendingIds((prev) => new Set(prev).add(subscription.id))
     setStatusMutate({ subscription, status })
       .catch(() => {})
@@ -192,6 +205,18 @@ export function WebhooksPage() {
             data={items}
             isLoading={isLoading}
             error={error}
+            onRetry={refetch}
+            emptyAction={
+              canManage ? (
+                <Button
+                  onClick={() => navigate({ to: realmPath(realmContext, '/manage/webhooks/new') })}
+                  data-testid="empty-create-webhook-button"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {m['webhooks.add_button']()}
+                </Button>
+              ) : undefined
+            }
             onEdit={(subscription) =>
               navigate({
                 to: realmPath(realmContext, `/manage/webhooks/${subscription.id}/edit`),
@@ -216,17 +241,38 @@ export function WebhooksPage() {
         />
       )}
 
+      {disableDialog.selectedItem && (
+        <ConfirmDialog
+          open={disableDialog.isOpen}
+          onOpenChange={disableDialog.onOpenChange}
+          title={m['webhooks.disable_confirm_title']()}
+          description={m['webhooks.disable_confirm_description']({
+            url: disableDialog.selectedItem.endpointUrl,
+          })}
+          onConfirm={() => {
+            if (disableDialog.selectedItem) {
+              void runSetStatus(disableDialog.selectedItem, 'disabled')
+            }
+          }}
+          confirmLabel={m['webhooks.disable_button']()}
+          cancelLabel={m['common.cancel']()}
+          contentTestId="disable-webhook-dialog"
+          confirmTestId="confirm-disable-webhook-button"
+        />
+      )}
+
       {deleteDialog.selectedItem && (
         <DeleteWebhookDialog
           open={deleteDialog.isOpen}
           onOpenChange={deleteDialog.onOpenChange}
           onConfirm={() => {
             if (deleteDialog.selectedItem) {
-              deleteMutate(deleteDialog.selectedItem)
-              deleteDialog.close()
+              deleteMutate(deleteDialog.selectedItem).catch(() => {})
             }
           }}
           endpointUrl={deleteDialog.selectedItem.endpointUrl}
+          isPending={isDeleting}
+          preventCloseOnConfirm
         />
       )}
 
@@ -236,11 +282,12 @@ export function WebhooksPage() {
           onOpenChange={rotateDialog.onOpenChange}
           onConfirm={() => {
             if (rotateDialog.selectedItem) {
-              rotateMutate(rotateDialog.selectedItem)
-              rotateDialog.close()
+              rotateMutate(rotateDialog.selectedItem).catch(() => {})
             }
           }}
           endpointUrl={rotateDialog.selectedItem.endpointUrl}
+          isPending={isRotating}
+          preventCloseOnConfirm
         />
       )}
     </div>

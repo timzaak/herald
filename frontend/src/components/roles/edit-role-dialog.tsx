@@ -21,20 +21,22 @@ export function EditRoleDialog({
 }: EditRoleDialogProps) {
   const storeRealmId = useRealmId()
   const realmId = realmIdProp ?? storeRealmId
-  const config: ResourceFormConfig<UpdateRoleFormData> = {
+  const config: ResourceFormConfig<UpdateRoleFormData, RoleResponse> = {
     schema: updateRoleSchema,
     defaultValues: {
       name: role.name,
       description: role.description ?? '',
     },
-    mutationFn: (data: UpdateRoleFormData) =>
-      updateRole({
+    mutationFn: async (data: UpdateRoleFormData) => {
+      const result = await updateRole({
         path: { roleId: role.id },
         body: data,
-      }),
-    getSuccessMessage: (response) => {
-      const r = (response as { data?: { name?: string } }).data
-      return m['roles.updated_success']({ name: r?.name ?? '' })
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
+    getSuccessMessage: (data) => {
+      return m['roles.updated_success']({ name: data.name })
     },
     queryKeysToInvalidate: [queryKeys.roles(realmId)],
     nameFieldLabel: m['roles.name_label'](),

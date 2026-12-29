@@ -5,6 +5,7 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
+import type { ReactNode } from 'react'
 import {
   Table,
   TableBody,
@@ -15,6 +16,8 @@ import {
 } from '@/components/ui/table'
 import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
+import { RetryAlert } from './retry-alert'
+import { handleButtonKeyActivation } from './key-activation'
 
 // Mobile column pruning: flagged columns render only from md upward (hidden, not shrunk).
 // Declared once for the whole app; consumers rely on it without importing.
@@ -33,6 +36,10 @@ export interface DataTableProps<TData, TValue> {
   loadingMessage?: string
   errorMessage?: string
   emptyMessage?: string
+  /** Refetches the backing query from the error state instead of a dead-end message. */
+  onRetry?: () => void
+  /** Rendered under the empty message (e.g. a create button) instead of a bare "no data". */
+  emptyAction?: ReactNode
   onRowClick?: (row: TData) => void
   'data-testid'?: string
 }
@@ -47,6 +54,8 @@ export function DataTable<TData, TValue>({
   loadingMessage,
   errorMessage,
   emptyMessage,
+  onRetry,
+  emptyAction,
   onRowClick,
   'data-testid': dataTestId,
 }: DataTableProps<TData, TValue>) {
@@ -70,6 +79,16 @@ export function DataTable<TData, TValue>({
   }
 
   if (error) {
+    if (onRetry) {
+      return (
+        <div {...testIdProps}>
+          <RetryAlert
+            message={errorMessage ?? m['error.error_prefix']({ message: getErrorMessage(error) })}
+            onRetry={onRetry}
+          />
+        </div>
+      )
+    }
     return (
       <div className="py-8 text-center text-destructive" {...testIdProps}>
         {errorMessage ?? m['error.error_prefix']({ message: getErrorMessage(error) })}
@@ -79,8 +98,9 @@ export function DataTable<TData, TValue>({
 
   if (data.length === 0) {
     return (
-      <div className="py-8 text-center text-muted-foreground" {...testIdProps}>
-        {resolvedEmptyMessage}
+      <div className="space-y-3 py-8 text-center text-muted-foreground" {...testIdProps}>
+        <p>{resolvedEmptyMessage}</p>
+        {emptyAction}
       </div>
     )
   }
@@ -115,6 +135,14 @@ export function DataTable<TData, TValue>({
               data-state={row.getIsSelected() && 'selected'}
               className={onRowClick ? 'cursor-pointer' : undefined}
               onClick={() => onRowClick?.(row.original)}
+              tabIndex={onRowClick ? 0 : undefined}
+              onKeyDown={
+                onRowClick
+                  ? handleButtonKeyActivation(() => onRowClick?.(row.original), {
+                      ignoreNestedInteractive: true,
+                    })
+                  : undefined
+              }
             >
               {row.getVisibleCells().map((cell) => (
                 <TableCell

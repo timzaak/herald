@@ -10,6 +10,8 @@ import { AgreementLinks } from '@/components/legal/AgreementLinks'
 import { m } from '@/paraglide/messages'
 import { ldapLoginSchema } from '@/lib/schemas/common'
 import { getFieldErrorMessage } from '@/lib/error-utils'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import type { TurnstileStatusResponse } from '@/lib/api-generated'
 
 export interface LdapLoginFormValues {
@@ -77,11 +79,13 @@ export function LdapLoginForm({
                 onChange={(e) => field.handleChange(e.target.value)}
                 disabled={isPending}
                 data-testid="ldap-username-input"
+                {...fieldErrorAriaProps('ldap-username', field.state.meta.errors.length > 0)}
               />
               {field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-destructive mt-1">
-                  {getFieldErrorMessage(field.state.meta.errors[0])}
-                </p>
+                <FieldError
+                  inputId="ldap-username"
+                  message={getFieldErrorMessage(field.state.meta.errors[0])}
+                />
               )}
             </div>
           )}
@@ -99,11 +103,13 @@ export function LdapLoginForm({
                 onChange={(e) => field.handleChange(e.target.value)}
                 disabled={isPending}
                 data-testid="ldap-password-input"
+                {...fieldErrorAriaProps('ldap-password', field.state.meta.errors.length > 0)}
               />
               {field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-destructive mt-1">
-                  {getFieldErrorMessage(field.state.meta.errors[0])}
-                </p>
+                <FieldError
+                  inputId="ldap-password"
+                  message={getFieldErrorMessage(field.state.meta.errors[0])}
+                />
               )}
             </div>
           )}

@@ -426,7 +426,11 @@ function DetailPanel({
     if (!parsed.success) {
       // Local toast; the backend re-validates authoritatively on submit.
       const firstError = parsed.error.issues[0]
-      toast.error(firstError ? String(firstError.message) : 'Validation failed')
+      toast.error(
+        firstError
+          ? m['billing.entitlement_validation_failed']({ field: firstError.path.join('.') })
+          : m['billing.validation_failed']()
+      )
       return
     }
     batchMutation.mutate(request, {

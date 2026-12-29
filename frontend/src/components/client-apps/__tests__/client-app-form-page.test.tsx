@@ -23,6 +23,9 @@ vi.mock('@tanstack/react-router', async () => {
   return {
     ...actual,
     useNavigate: () => vi.fn(),
+    // The form page wires the unsaved-changes guard (useBlocker needs router
+    // context this test does not mount); hand back an idle blocker.
+    useBlocker: () => ({ status: 'idle', proceed: undefined, reset: undefined }),
   }
 })
 

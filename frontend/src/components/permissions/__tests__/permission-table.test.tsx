@@ -69,7 +69,13 @@ describe('PermissionTable', () => {
 
   it('GIVEN permission table is rendered WHEN user clicks edit button THEN should open edit dialog', async () => {
     render(
-      <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      <PermissionTable
+        permissions={mockPermissions}
+        isLoading={false}
+        error={null}
+        canManage
+        onRetry={vi.fn()}
+      />
     )
 
     const editButton = document.querySelector(
@@ -84,6 +90,7 @@ describe('PermissionTable', () => {
   it('GIVEN custom permission is displayed WHEN user clicks delete button THEN should open delete dialog', async () => {
     render(
       <PermissionTable
+        onRetry={vi.fn()}
         permissions={mockPermissions.filter((p) => !p.isBuiltin)}
         isLoading={false}
         error={null}
@@ -102,7 +109,13 @@ describe('PermissionTable', () => {
 
   it('GIVEN permission is builtin WHEN rendering THEN should not show delete button', async () => {
     render(
-      <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      <PermissionTable
+        permissions={mockPermissions}
+        isLoading={false}
+        error={null}
+        canManage
+        onRetry={vi.fn()}
+      />
     )
 
     const deleteButton = document.querySelector('[data-testid="permission-delete-button-2"]')
@@ -111,7 +124,13 @@ describe('PermissionTable', () => {
 
   it('GIVEN builtin permission WHEN rendering THEN should not show edit button', async () => {
     const screen = render(
-      <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      <PermissionTable
+        permissions={mockPermissions}
+        isLoading={false}
+        error={null}
+        canManage
+        onRetry={vi.fn()}
+      />
     )
 
     expect(screen.queryByTestId('permission-edit-button-2')).toBeNull()
@@ -120,6 +139,7 @@ describe('PermissionTable', () => {
   it('GIVEN custom permission WHEN rendering THEN should enable edit button', async () => {
     const screen = render(
       <PermissionTable
+        onRetry={vi.fn()}
         permissions={mockPermissions.filter((p) => !p.isBuiltin)}
         isLoading={false}
         error={null}
@@ -136,6 +156,7 @@ describe('PermissionTable', () => {
       // INTENT (permissions.md §6): view-only admins see the list but every write affordance is inert.
       const screen = render(
         <PermissionTable
+          onRetry={vi.fn()}
           permissions={mockPermissions.filter((p) => !p.isBuiltin)}
           isLoading={false}
           error={null}
@@ -150,6 +171,7 @@ describe('PermissionTable', () => {
     it('GIVEN manage access WHEN rendering THEN edit and delete buttons are enabled', () => {
       const screen = render(
         <PermissionTable
+          onRetry={vi.fn()}
           permissions={mockPermissions.filter((p) => !p.isBuiltin)}
           isLoading={false}
           error={null}
@@ -165,6 +187,7 @@ describe('PermissionTable', () => {
   it('GIVEN error is provided WHEN rendering THEN should show error state', async () => {
     const screen = render(
       <PermissionTable
+        onRetry={vi.fn()}
         permissions={[]}
         isLoading={false}
         error={new Error('Failed to load')}
@@ -179,18 +202,30 @@ describe('PermissionTable', () => {
 
   it('GIVEN permissions array is empty WHEN rendering THEN should show empty state', async () => {
     const screen = render(
-      <PermissionTable permissions={[]} isLoading={false} error={null} canManage />
+      <PermissionTable
+        permissions={[]}
+        isLoading={false}
+        error={null}
+        canManage
+        onRetry={vi.fn()}
+      />
     )
 
     expect(
-      screen.getByText('No permissions found. Create your first permission to get started.')
+      screen.getByText('No permissions found. Add your first permission to get started.')
     ).toBeInTheDocument()
   })
 
   it('GIVEN table renders WHEN inspecting columns THEN no Actions column header exists', () => {
     // INTENT: no dedicated Actions column (collides semantically with permission `action`).
     render(
-      <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+      <PermissionTable
+        permissions={mockPermissions}
+        isLoading={false}
+        error={null}
+        canManage
+        onRetry={vi.fn()}
+      />
     )
 
     const headers = Array.from(document.querySelectorAll('thead th')).map((th) => th.textContent)
@@ -201,7 +236,13 @@ describe('PermissionTable', () => {
     it('GIVEN permissions across resources WHEN rendering THEN each resource collapses into one compact row with its action chips', () => {
       // INTENT: one compact row per resource keeps a 24+ permission catalog scannable.
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       const usersRow = screen.getByTestId('permission-resource-row-users')
@@ -215,7 +256,13 @@ describe('PermissionTable', () => {
 
     it('GIVEN same resource WHEN rendering THEN action chips are sorted alphabetically within the row', () => {
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       const usersRow = screen.getByTestId('permission-resource-row-users')
@@ -229,7 +276,13 @@ describe('PermissionTable', () => {
   describe('scope filter', () => {
     it('GIVEN custom and builtin permissions WHEN filtering by Custom or Built-in THEN only matching permissions remain', async () => {
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       await userEvent.click(screen.getByTestId('permissions-filter-builtin'))
@@ -247,7 +300,13 @@ describe('PermissionTable', () => {
   describe('search', () => {
     it('GIVEN a search query WHEN typing THEN non-matching resource rows and chips are hidden', async () => {
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       await userEvent.type(screen.getByTestId('permissions-search-input'), 'roles')
@@ -260,7 +319,13 @@ describe('PermissionTable', () => {
 
     it('GIVEN search matches description WHEN searching THEN the matching chip stays visible', async () => {
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       await userEvent.type(screen.getByTestId('permissions-search-input'), 'manage users')
@@ -271,7 +336,13 @@ describe('PermissionTable', () => {
 
     it('GIVEN search matches nothing WHEN searching THEN shows the no-match state', async () => {
       render(
-        <PermissionTable permissions={mockPermissions} isLoading={false} error={null} canManage />
+        <PermissionTable
+          permissions={mockPermissions}
+          isLoading={false}
+          error={null}
+          canManage
+          onRetry={vi.fn()}
+        />
       )
 
       await userEvent.type(screen.getByTestId('permissions-search-input'), 'nonexistent')

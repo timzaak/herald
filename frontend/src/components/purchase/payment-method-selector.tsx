@@ -3,6 +3,7 @@ import { type PaymentProviderInfo } from '@/lib/api-generated'
 import { Card, CardContent } from '@/components/ui/card'
 import { Check } from 'lucide-react'
 import { formatProviderName } from '@/components/billing/format-provider-name'
+import { handleButtonKeyActivation } from '@/components/shared'
 
 interface PaymentMethodSelectorProps {
   availableProviders: PaymentProviderInfo[]
@@ -40,6 +41,14 @@ export function PaymentMethodSelector({
                 ? 'border-primary ring-2 ring-primary'
                 : 'border-muted-foreground/25 hover:border-muted-foreground/50'
             } ${!isAvailable || disabled ? 'opacity-50 pointer-events-none' : ''}`}
+            role="button"
+            aria-pressed={isSelected}
+            aria-disabled={!isAvailable || disabled}
+            tabIndex={!isAvailable || disabled ? -1 : 0}
+            onKeyDown={handleButtonKeyActivation(() => onSelect(provider.platform), {
+              enabled: isAvailable && !disabled,
+              ignoreNestedInteractive: true,
+            })}
             onClick={() => isAvailable && !disabled && onSelect(provider.platform)}
             data-testid={`payment-method-button-${provider.platform}`}
             data-selected={isSelected ? true : undefined}

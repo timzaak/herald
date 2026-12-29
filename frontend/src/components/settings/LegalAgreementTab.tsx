@@ -51,6 +51,14 @@ import { formatDate } from '@/lib/date-utils'
 import { AlertCircle } from 'lucide-react'
 import type { AdminAgreementView, AgreementType } from '@/lib/api-generated'
 
+// Module-level: must keep a stable identity across re-renders.
+const EMPTY_PUBLISH_VALUES = {
+  versionLabel: '',
+  contentEn: '',
+  mode: 'full_text' as const,
+  externalUrl: '',
+}
+
 const publishSchema = z
   .object({
     versionLabel: z.string().max(100, {
@@ -176,6 +184,9 @@ function AgreementCard({
 }) {
   const [revertOpen, setRevertOpen] = useState(false)
   const [discardOpen, setDiscardOpen] = useState(false)
+  // Publishing mints an immutable version and requires every tenant user to
+  // re-consent — confirm first, same treatment as revert/discard.
+  const [publishOpen, setPublishOpen] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
   const [activeVersion, setActiveVersion] = useState<{
     versionId: string
@@ -266,14 +277,12 @@ function AgreementCard({
     },
   })
 
+  // Reference must be stable: a fresh inline literal resets a PRISTINE form
+  // on every re-render — opening the publish confirm dialog wiped the seeded
+  // template before it could be published.
   const form = useAppForm({
     schema: publishSchema,
-    defaultValues: {
-      versionLabel: '',
-      contentEn: '',
-      mode: 'full_text' as const,
-      externalUrl: '',
-    },
+    defaultValues: EMPTY_PUBLISH_VALUES,
     onSubmit: async () => {
       // No direct submit: Publish/Save Draft call handleSubmit() then route to the right mutation.
     },
@@ -286,12 +295,18 @@ function AgreementCard({
     if (isFormDirty) return
     const seed = draft ?? (shouldPrefillDefault ? defaultVersion : undefined)
     if (seed) {
-      form.reset({
-        versionLabel: seed.version_label ?? '',
-        contentEn: contentEnOf(seed.content),
-        mode: seed.mode ?? view.current_version.mode ?? 'full_text',
-        externalUrl: seed.external_url ?? '',
-      })
+      // keepDefaultValues: reset() otherwise replaces options.defaultValues with the
+      // seed, and the next render's update() then resets the pristine form back to
+      // EMPTY_PUBLISH_VALUES — wiping the seed before Publish can read it.
+      form.reset(
+        {
+          versionLabel: seed.version_label ?? '',
+          contentEn: contentEnOf(seed.content),
+          mode: seed.mode ?? view.current_version.mode ?? 'full_text',
+          externalUrl: seed.external_url ?? '',
+        },
+        { keepDefaultValues: true }
+      )
     }
     // form is stable across renders; the seed derives from draft/defaultVersion.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,6 +318,7 @@ function AgreementCard({
     const { contentEn, versionLabel, mode, externalUrl } = form.state.values
     await saveDraft.mutate({ contentEn, versionLabel, mode, externalUrl })
     await publish.mutate(versionLabel.trim() || null)
+    setPublishOpen(false)
   }
 
   async function handleSaveDraft() {
@@ -445,7 +461,7 @@ function AgreementCard({
                 />
                 <Button
                   type="button"
-                  onClick={() => void handlePublish()}
+                  onClick={() => setPublishOpen(true)}
                   disabled={saveDraft.isSubmitting || publish.isSubmitting}
                   data-testid={`legal-publish-button-${agreementType}`}
                 >
@@ -553,6 +569,23 @@ function AgreementCard({
             )}
           </DialogContent>
         </Dialog>
+
+        <ConfirmDialog
+          open={publishOpen}
+          onOpenChange={setPublishOpen}
+          title={m['settings.legal.publish_confirm_dialog_title']()}
+          description={m['settings.legal.publish_confirm_dialog_description']({ type: title })}
+          onConfirm={() => {
+            void handlePublish().catch(() => {})
+          }}
+          confirmLabel={m['settings.legal.publish_from_draft_button']()}
+          pendingLabel={m['settings.legal.publishing_button']()}
+          cancelLabel={m['common.cancel']()}
+          isPending={publish.isSubmitting}
+          preventCloseOnConfirm
+          confirmClassName=""
+          confirmTestId={`legal-publish-confirm-${agreementType}`}
+        />
 
         <AlertDialog open={revertOpen} onOpenChange={setRevertOpen}>
           <AlertDialogContent>

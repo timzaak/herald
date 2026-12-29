@@ -44,6 +44,8 @@ interface WebhookSubscriptionTableProps extends WebhookColumnConfig {
   data?: WebhookSubscriptionItem[]
   isLoading?: boolean
   error?: Error | null
+  onRetry?: () => void
+  emptyAction?: React.ReactNode
 }
 
 function createWebhookColumns(config: WebhookColumnConfig): ColumnDef<WebhookSubscriptionItem>[] {
@@ -174,6 +176,8 @@ export function WebhookSubscriptionTable({
   data,
   isLoading = false,
   error,
+  onRetry,
+  emptyAction,
   onEdit,
   onSetStatus,
   onRotateSecret,
@@ -196,6 +200,8 @@ export function WebhookSubscriptionTable({
       data={data ?? []}
       isLoading={isLoading}
       error={error ?? undefined}
+      onRetry={onRetry}
+      emptyAction={emptyAction}
       loadingMessage={m['webhooks.loading']()}
       emptyMessage={m['webhooks.empty']()}
       data-testid="webhooks-table"

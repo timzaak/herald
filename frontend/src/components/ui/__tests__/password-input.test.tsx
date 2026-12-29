@@ -46,9 +46,9 @@ describe('PasswordInput', () => {
     expect((screen.getByTestId('pw') as HTMLInputElement).value).toBe('hunter2')
   })
 
-  // Enforced product decision: Tab must skip the eye toggle so password → next
-  // field stays one keystroke; fails if the toggle re-enters the tab sequence.
-  it('GIVEN focus in the password field WHEN pressing Tab THEN focus skips the eye toggle and lands on the next control', async () => {
+  // Keyboard users must reach the visibility toggle: pointer-only access
+  // would leave them unable to verify the typed password (WCAG 2.1.1).
+  it('GIVEN focus in the password field WHEN pressing Tab THEN the eye toggle is reachable before the next control (WCAG 2.1.1, DESIGN.md AA)', async () => {
     const user = userEvent.setup()
     render(
       <form>
@@ -59,6 +59,9 @@ describe('PasswordInput', () => {
 
     await user.tab()
     expect(screen.getByTestId('pw')).toHaveFocus()
+
+    await user.tab()
+    expect(screen.getByTestId('pw-visibility-toggle')).toHaveFocus()
 
     await user.tab()
     expect(screen.getByText('after')).toHaveFocus()

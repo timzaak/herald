@@ -19,11 +19,13 @@ import { ArrowUpDown } from 'lucide-react'
 import { formatDate } from '@/lib/date-utils'
 import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
+import { RetryAlert } from '@/components/shared'
 
 interface RealmTableProps {
   data?: RealmResponse[]
   isLoading?: boolean
   error?: unknown
+  onRetry: () => void
   onViewDetail?: (realm: RealmResponse) => void
 }
 
@@ -133,7 +135,7 @@ function createRealmColumns(
   ]
 }
 
-export function RealmTable({ data, isLoading, error, onViewDetail }: RealmTableProps) {
+export function RealmTable({ data, isLoading, error, onRetry, onViewDetail }: RealmTableProps) {
   const columns = createRealmColumns(onViewDetail)
 
   const table = useReactTable({
@@ -149,14 +151,18 @@ export function RealmTable({ data, isLoading, error, onViewDetail }: RealmTableP
 
   if (error) {
     return (
-      <div
-        data-testid="realm-table-error"
-        className="text-destructive p-4 border border-destructive/20 rounded-md bg-destructive/10"
-      >
-        <div className="font-semibold">{m['realms.failed_to_load']()}</div>
-        <div className="text-sm mt-1">
-          {getErrorMessage(error) || m['realms.failed_to_load_detail']()}
-        </div>
+      <div data-testid="realm-table-error">
+        <RetryAlert
+          message={
+            <>
+              <span className="font-semibold">{m['realms.failed_to_load']()}</span>
+              <span className="block text-sm mt-1">
+                {getErrorMessage(error) || m['realms.failed_to_load_detail']()}
+              </span>
+            </>
+          }
+          onRetry={onRetry}
+        />
       </div>
     )
   }

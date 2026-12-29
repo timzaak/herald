@@ -13,19 +13,27 @@ import { formatDate } from '@/lib/date-utils'
 import { myInvoiceListQueryOptions } from '@/data/invoice-query-options'
 import {
   formatInvoiceAmount,
-  downloadInvoicePdf,
   getProviderLabel,
   isExternalInvoice,
   shouldRenderRefundDimension,
   INVOICE_PAGE_SIZE,
   PDF_DOWNLOADABLE_STATUSES,
+  fetchInvoicePdfBlob,
 } from '@/lib/invoice-utils'
+import { downloadMyInvoicePdf } from '@/lib/api-generated'
+import { useInvoicePdfDownload } from '@/hooks/use-invoice-pdf-download'
 import { m } from '@/paraglide/messages'
 
 function createInvoiceColumns(
   page: number,
   pageSize: number,
-  onViewInvoice?: (invoice: InvoiceResponse) => void
+  onViewInvoice?: (invoice: InvoiceResponse) => void,
+  downloadPdf?: (
+    invoiceId: string,
+    filename: string,
+    fetchPdf: (id: string) => Promise<unknown>
+  ) => Promise<void>,
+  downloadingInvoiceIds?: ReadonlySet<string>
 ): ColumnDef<InvoiceResponse>[] {
   return [
     {
@@ -166,15 +174,16 @@ function createInvoiceColumns(
           )
         } else {
           const canDownload = PDF_DOWNLOADABLE_STATUSES.has(invoice.status)
-          if (canDownload) {
+          if (canDownload && downloadPdf) {
+            const isDownloading = downloadingInvoiceIds?.has(invoice.id) ?? false
             actionContent = (
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={isDownloading}
                 onClick={() =>
-                  downloadInvoicePdf(
-                    `/api/user/bill/invoices/${invoice.id}/pdf`,
-                    `${invoice.invoiceNumber}.pdf`
+                  void downloadPdf(invoice.id, `${invoice.invoiceNumber}.pdf`, (id) =>
+                    fetchInvoicePdfBlob(downloadMyInvoicePdf, id)
                   )
                 }
                 data-testid={`invoice-download-pdf-${invoice.id}`}
@@ -207,6 +216,7 @@ export function InvoiceUserPage({
   onViewInvoice?: (invoice: InvoiceResponse) => void
 }) {
   const [page, setPage] = useState(0)
+  const { downloadingInvoiceIds, downloadPdf } = useInvoicePdfDownload()
 
   const { data, isLoading, error } = useQuery(
     myInvoiceListQueryOptions(realmId, {
@@ -219,8 +229,15 @@ export function InvoiceUserPage({
   const total = data?.total ?? 0
 
   const columns = useMemo(
-    () => createInvoiceColumns(page, INVOICE_PAGE_SIZE, onViewInvoice),
-    [page, onViewInvoice]
+    () =>
+      createInvoiceColumns(
+        page,
+        INVOICE_PAGE_SIZE,
+        onViewInvoice,
+        downloadPdf,
+        downloadingInvoiceIds
+      ),
+    [page, onViewInvoice, downloadPdf, downloadingInvoiceIds]
   )
 
   return (
@@ -236,7 +253,7 @@ export function InvoiceUserPage({
             isLoading={isLoading}
             error={error instanceof Error ? error : error ? new Error(String(error)) : undefined}
             loadingMessage={m['billing.invoice_loading']()}
-            emptyMessage={m['billing.invoice_empty']()}
+            emptyMessage={m['billing.invoice_empty_user_hint']()}
             data-testid="invoice-user-table"
           />
         </div>

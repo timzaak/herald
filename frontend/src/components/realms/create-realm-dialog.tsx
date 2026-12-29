@@ -26,12 +26,15 @@ interface CreateRealmDialogProps {
 
 export function CreateRealmDialog({ open, onOpenChange }: CreateRealmDialogProps) {
   const { isSubmitting, mutate } = useFormMutation({
-    mutationFn: (data: CreateRealmFormData) =>
-      createRealm2({
+    mutationFn: async (data: CreateRealmFormData) => {
+      const result = await createRealm2({
         body: data,
-      }),
-    getSuccessMessage: (response) => {
-      const name = response.data?.name ?? 'Realm'
+      })
+      if (result.error) throw result.error
+      return result.data
+    },
+    getSuccessMessage: (data) => {
+      const name = data?.name ?? ''
       return m['realms.realm_created_success']({ name })
     },
     invalidateQueries: [queryKeys.realmsList()],
@@ -51,7 +54,7 @@ export function CreateRealmDialog({ open, onOpenChange }: CreateRealmDialogProps
       },
     },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 

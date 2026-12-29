@@ -9,6 +9,7 @@ import {
 import { formatDate } from '@/lib/date-utils'
 import { m } from '@/paraglide/messages'
 import { InvoiceApplyRowButton } from '@/components/billing/invoices/invoice-apply-row-button'
+import { handleButtonKeyActivation } from '@/components/shared'
 
 interface SubscriptionSelectorProps {
   subscriptions: Array<{
@@ -51,6 +52,12 @@ export function SubscriptionSelector({
             className={`cursor-pointer transition-all hover:shadow-md ${
               isSelected ? 'border-primary ring-2 ring-primary ring-offset-2' : 'border-border'
             }`}
+            role="button"
+            aria-pressed={isSelected}
+            tabIndex={0}
+            onKeyDown={handleButtonKeyActivation(() => onSelect(subscriptionId), {
+              ignoreNestedInteractive: true,
+            })}
             onClick={() => onSelect(subscriptionId)}
             data-testid={`subscription-card-${clientApp.id}`}
           >

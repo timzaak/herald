@@ -319,9 +319,10 @@ export function Sidebar() {
             <SidebarMenuLabel label={label} className="truncate" />
           </Link>
         ) : (
-          <div
+          <button
+            type="button"
             onClick={() => hasChildren && toggleMenu(item.name)}
-            className={`group flex items-center gap-3 rounded-lg py-2.5 text-sm font-medium text-sidebar-foreground/60 cursor-pointer transition-all duration-150 hover:bg-sidebar-accent hover:text-sidebar-foreground/90 px-4`}
+            className={`group flex w-full items-center gap-3 rounded-lg py-2.5 text-left text-sm font-medium text-sidebar-foreground/60 cursor-pointer transition-all duration-150 hover:bg-sidebar-accent hover:text-sidebar-foreground/90 px-4`}
             data-testid={`sidebar-menu-${item.name.toLowerCase().replace(/\s+/g, '-')}`}
             aria-expanded={hasChildren ? isOpen : undefined}
           >
@@ -332,7 +333,7 @@ export function Sidebar() {
                 className={`size-4 shrink-0 text-sidebar-foreground/40 transition-transform duration-200 ${isOpen ? 'rotate-0' : '-rotate-90'}`}
               />
             )}
-          </div>
+          </button>
         )}
 
         {hasChildren && isOpen && (

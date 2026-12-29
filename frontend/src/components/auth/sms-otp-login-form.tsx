@@ -11,6 +11,8 @@ import { OtpCodeInput } from '@/components/shared'
 import { useCountdown } from '@/hooks/use-countdown'
 import { m } from '@/paraglide/messages'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { FieldError } from '@/components/shared/form-fields/field-error'
+import { fieldErrorAriaProps } from '@/lib/form-utils'
 import { resolveSmsOtpError } from '@/lib/auth-utils'
 import { getErrorMessage } from '@/lib/error-utils'
 import { toAuthConsentAgreements } from '@/data/query-options'
@@ -386,11 +388,13 @@ export function SmsOtpLoginForm({
                 disabled={sendMutation.isPending}
                 data-testid="phone-otp-phone-input"
                 placeholder="+86 138 0013 8000"
+                {...fieldErrorAriaProps('phone-otp-phone', field.state.meta.errors.length > 0)}
               />
               {field.state.meta.errors.length > 0 && (
-                <p className="text-sm text-destructive mt-1">
-                  {getFieldErrorMessage(field.state.meta)}
-                </p>
+                <FieldError
+                  inputId="phone-otp-phone"
+                  message={getFieldErrorMessage(field.state.meta)}
+                />
               )}
             </div>
           )}

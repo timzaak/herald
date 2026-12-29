@@ -3,6 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon, MixerHorizontalIcon } from '@radix-u
 
 import { cn } from '@/lib/utils'
 import { buttonVariants } from '@/components/ui/button'
+import { m } from '@/paraglide/messages'
 import type { VariantProps } from 'class-variance-authority'
 
 const Pagination = ({ className, ...props }: React.ComponentProps<'nav'>) => (
@@ -93,7 +94,7 @@ const PaginationEllipsis = ({ className, ...props }: React.ComponentProps<'span'
     {...props}
   >
     <MixerHorizontalIcon className="h-4 w-4" />
-    <span className="sr-only">More pages</span>
+    <span className="sr-only">{m['common.more_pages']()}</span>
   </span>
 )
 PaginationEllipsis.displayName = 'PaginationEllipsis'

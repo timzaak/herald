@@ -52,12 +52,14 @@ import {
   INVOICE_PAGE_SIZE,
   getInvoiceSourceLabel,
   formatInvoiceAmount,
-  downloadInvoicePdf,
   getAvailableActions,
   getProviderLabel,
   isExternalInvoice,
   getViewInProviderUrl,
+  fetchInvoicePdfBlob,
 } from '@/lib/invoice-utils'
+import { downloadInvoicePdf } from '@/lib/api-generated'
+import { useInvoicePdfDownload } from '@/hooks/use-invoice-pdf-download'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 
@@ -91,9 +93,11 @@ function createInvoiceColumns(
     onIssue?: (invoice: InvoiceResponse) => void
     onVoid?: (invoice: InvoiceResponse) => void
     onMarkPaid?: (invoice: InvoiceResponse) => void
+    onDownloadPdf?: (invoice: InvoiceResponse) => void
   },
   page: number,
-  pageSize: number
+  pageSize: number,
+  downloadingInvoiceIds?: ReadonlySet<string>
 ): ColumnDef<InvoiceResponse>[] {
   return [
     {
@@ -254,16 +258,12 @@ function createInvoiceColumns(
                   {m['billing.invoice_mark_paid']()}
                 </DropdownMenuItem>
               )}
-              {availableActions.includes('downloadPdf') && (
+              {availableActions.includes('downloadPdf') && handlers.onDownloadPdf && (
                 <>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() =>
-                      downloadInvoicePdf(
-                        `/api/bill/invoices/${invoice.id}/pdf`,
-                        `${invoice.invoiceNumber}.pdf`
-                      )
-                    }
+                    onClick={() => handlers.onDownloadPdf?.(invoice)}
+                    disabled={downloadingInvoiceIds?.has(invoice.id) ?? false}
                     data-testid={`invoice-download-pdf-${invoice.id}`}
                   >
                     <Download className="mr-2 h-4 w-4" />
@@ -499,9 +499,27 @@ export function InvoiceAdminPage({
     [onViewInvoice, onEditInvoice, onIssueInvoice, onVoidInvoice, onMarkPaidInvoice]
   )
 
+  const { downloadingInvoiceIds, downloadPdf } = useInvoicePdfDownload()
+
+  const handleDownloadPdf = useCallback(
+    (invoice: InvoiceResponse) => {
+      void downloadPdf(invoice.id, `${invoice.invoiceNumber}.pdf`, (id) =>
+        fetchInvoicePdfBlob(downloadInvoicePdf, id)
+      )
+    },
+    [downloadPdf]
+  )
+
   const columns = useMemo(
-    () => createInvoiceColumns(realmId, actionHandlers, page, INVOICE_PAGE_SIZE),
-    [realmId, actionHandlers, page]
+    () =>
+      createInvoiceColumns(
+        realmId,
+        { ...actionHandlers, onDownloadPdf: handleDownloadPdf },
+        page,
+        INVOICE_PAGE_SIZE,
+        downloadingInvoiceIds
+      ),
+    [realmId, actionHandlers, handleDownloadPdf, page, downloadingInvoiceIds]
   )
 
   return (
@@ -578,7 +596,22 @@ export function InvoiceAdminPage({
             isLoading={isLoading}
             error={error instanceof Error ? error : error ? new Error(String(error)) : undefined}
             loadingMessage={m['billing.invoice_loading']()}
-            emptyMessage={m['billing.invoice_empty']()}
+            emptyMessage={
+              Object.values(filters).some((value) => value !== undefined && value !== '')
+                ? m['billing.invoice_empty_filtered']()
+                : m['billing.invoice_empty']()
+            }
+            emptyAction={
+              // Only offer creation on the unfiltered empty state: a
+              // filter-generated empty list cannot be filled by creating.
+              Object.values(filters).some(
+                (value) => value !== undefined && value !== ''
+              ) ? undefined : onCreateInvoice ? (
+                <Button onClick={onCreateInvoice} data-testid="empty-create-invoice-button">
+                  {m['billing.invoice_create_button']()}
+                </Button>
+              ) : undefined
+            }
             data-testid="invoice-table"
           />
         </CardContent>

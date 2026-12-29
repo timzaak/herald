@@ -1,12 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
-import { SpinnerFallback } from '@/components/shared'
-import { listPaymentProviders } from '@/lib/api-generated'
-import { listRealmConfigs } from '@/lib/api-generated/sdk.gen'
+import { RetryAlert, SpinnerFallback } from '@/components/shared'
+import { usePaymentProviderQueries } from '@/components/billing/use-payment-provider-queries'
 import { parseGoogleConfig } from '@/lib/google-config-utils'
 import type { GooglePlayConfigForm } from '@/lib/schemas/google-config'
 import { useResolvedRealmId } from '@/lib/realm-routing'
+import { m } from '@/paraglide/messages'
 
 const GooglePlayConfigFormPage = lazy(() =>
   import('@/components/billing/GooglePlayConfigForm').then((m) => ({
@@ -20,38 +19,27 @@ export const Route = createFileRoute('/$realmId/manage/billing/payment-providers
 
 export function GoogleConfigRoute() {
   const realmId = useResolvedRealmId()
-
-  const { data: providers, isLoading } = useQuery({
-    queryKey: ['payment-providers', realmId],
-    queryFn: async () => {
-      const result = await listPaymentProviders({})
-      return result.data?.providers ?? []
-    },
+  const { mode, isLoading, isError, configData, isConfigError, retry } = usePaymentProviderQueries({
+    realmId,
+    platform: 'google',
+    configQueryKey: ['google-config', realmId],
+    parseConfig: parseGoogleConfig,
   })
 
-  const googleProvider = providers?.find((p) => p.platform === 'google')
-  const mode = googleProvider ? 'edit' : 'create'
-
-  const { data: configData } = useQuery({
-    queryKey: ['google-config', realmId],
-    queryFn: async () => {
-      if (!googleProvider) return null
-      const result = await listRealmConfigs({})
-      return parseGoogleConfig(result.data ?? [])
-    },
-    enabled: !!googleProvider,
-  })
-
-  const initialValues: Partial<GooglePlayConfigForm> | undefined = configData
-    ? {
-        packageName: configData.packageName,
-        // Sensitive: leave blank on edit so it can be retained.
-        serviceAccountJson: '',
-      }
-    : undefined
+  const initialValues: Partial<GooglePlayConfigForm> | undefined =
+    mode === 'edit' && configData
+      ? {
+          packageName: configData.packageName,
+          serviceAccountJson: '',
+        }
+      : undefined
 
   if (isLoading) {
     return <SpinnerFallback />
+  }
+
+  if (isError || isConfigError) {
+    return <RetryAlert message={m['billing.providers_load_failed']()} onRetry={retry} />
   }
 
   return (

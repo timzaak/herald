@@ -5,10 +5,11 @@ import { clientAppsQueryOptions, queryKeys } from '@/data/query-options'
 import { clientAppsSearchSchema } from '@/lib/schemas/search-params'
 import { DeleteClientAppDialog } from '@/components/client-apps/delete-client-app-dialog'
 import { ClientAppTable } from '@/components/client-apps/client-app-table'
-import { ListPagination } from '@/components/shared'
+import { ListPagination, ConfirmDialog } from '@/components/shared'
 import { Plus } from 'lucide-react'
 import { useDialogManager } from '@/hooks/use-dialog-state'
 import { deleteClientApp, updateClientApp } from '@/lib/api-generated'
+import { MCP_CLIENT_ID } from '@/lib/constants'
 import { useFormMutation } from '@/hooks/use-form-mutation'
 import { usePermission } from '@/hooks/use-permission'
 import { PERMISSION } from '@/lib/constants/auth-constants'
@@ -42,13 +43,14 @@ export function ClientAppsPage() {
   const canDelete = hasPermission(PERMISSION.CLIENTS_MANAGE)
 
   const deleteDialog = useDialogManager<ClientAppItem>()
+  const mcpDialog = useDialogManager<ClientAppItem>()
 
   const queryClient = useQueryClient()
   // Rows whose server-side enabled state could not be re-confirmed after a
   // failed toggle. A set, not a single slot: a second failure must not
   // silently release the first app's lock.
   const [statusErrorAppIds, setStatusErrorAppIds] = useState<string[]>([])
-  const [togglingAppId, setTogglingAppId] = useState<string | null>(null)
+  const [togglingAppIds, setTogglingAppIds] = useState<ReadonlySet<string>>(new Set())
 
   const { data, isLoading, error, refetch } = useQuery(
     clientAppsQueryOptions(realmId, {
@@ -64,7 +66,7 @@ export function ClientAppsPage() {
     setStatusErrorAppIds((previous) => (previous.length === 0 ? previous : []))
   }, [data])
 
-  const { mutate: deleteMutate } = useFormMutation({
+  const { mutate: deleteMutate, isSubmitting: isDeleting } = useFormMutation({
     mutationFn: (app: ClientAppItem) =>
       deleteClientApp({
         path: { clientAppId: app.id },
@@ -74,6 +76,9 @@ export function ClientAppsPage() {
       }),
     getSuccessMessage: () => m['client_apps.deleted_success'](),
     invalidateQueries: [queryKeys.clientAppsList(realmId)],
+    onSuccess: () => {
+      deleteDialog.close()
+    },
   })
 
   const { mutate: toggleMutate } = useFormMutation({
@@ -116,14 +121,28 @@ export function ClientAppsPage() {
     }
   }
 
-  const handleToggleEnabled = async (app: ClientAppItem) => {
-    setTogglingAppId(app.id)
+  const handleToggleEnabled = (app: ClientAppItem) => {
+    // UX-07: disabling the built-in MCP client permanently revokes existing
+    // authorizations (re-enabling does not restore them) — confirm first.
+    if (app.enabled && app.clientId === MCP_CLIENT_ID) {
+      mcpDialog.open(app)
+      return
+    }
+    void runToggle(app)
+  }
+
+  const runToggle = async (app: ClientAppItem) => {
+    setTogglingAppIds((previous) => new Set(previous).add(app.id))
     try {
       await toggleMutate(app)
     } catch {
       await refetchRealStatus(app)
     } finally {
-      setTogglingAppId(null)
+      setTogglingAppIds((previous) => {
+        const next = new Set(previous)
+        next.delete(app.id)
+        return next
+      })
     }
   }
 
@@ -157,6 +176,7 @@ export function ClientAppsPage() {
             data={data?.items ?? []}
             isLoading={isLoading}
             error={error}
+            onRetry={refetch}
             onEdit={(app) =>
               navigate({
                 to: realmPath(realmContext, `/manage/client-apps/${app.id}/edit`),
@@ -167,7 +187,7 @@ export function ClientAppsPage() {
             onRetryStatus={refetchRealStatus}
             canUpdate={canUpdate}
             canDelete={canDelete}
-            togglingAppId={togglingAppId}
+            togglingAppIds={togglingAppIds}
             statusErrorAppIds={statusErrorAppIds}
           />
         </CardContent>
@@ -189,11 +209,34 @@ export function ClientAppsPage() {
           onOpenChange={deleteDialog.onOpenChange}
           onConfirm={() => {
             if (deleteDialog.selectedItem) {
-              deleteMutate(deleteDialog.selectedItem)
-              deleteDialog.close()
+              deleteMutate(deleteDialog.selectedItem).catch(() => {})
             }
           }}
           clientAppName={deleteDialog.selectedItem.name}
+          isPending={isDeleting}
+          preventCloseOnConfirm
+        />
+      )}
+
+      {mcpDialog.selectedItem && (
+        <ConfirmDialog
+          open={mcpDialog.isOpen}
+          onOpenChange={mcpDialog.onOpenChange}
+          title={m['client_apps.mcp_disable_confirm_title']()}
+          description={m['client_apps.mcp_disable_confirm_description']({
+            name: mcpDialog.selectedItem.name,
+          })}
+          onConfirm={() => {
+            if (mcpDialog.selectedItem) {
+              const app = mcpDialog.selectedItem
+              mcpDialog.close()
+              void runToggle(app)
+            }
+          }}
+          confirmLabel={m['client_apps.status_disabled_label']()}
+          cancelLabel={m['common.cancel']()}
+          contentTestId="disable-mcp-client-dialog"
+          confirmTestId="confirm-disable-mcp-client-button"
         />
       )}
     </div>

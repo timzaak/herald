@@ -25,7 +25,7 @@ export function NicknameEditForm({ initialNickname }: NicknameEditFormProps) {
     schema: nicknameSchema,
     defaultValues: { nickname: initialNickname },
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 

@@ -91,7 +91,7 @@ export function CreditBucketEditor({ realmId, bucket, formKey, onSaved }: Credit
     onSubmit: async ({ value }) => {
       try {
         await createMutation.mutateAsync(value)
-        toast.success(m['credit_buckets.create_success']())
+        toast.success(m['credit_buckets.create_success']({ name: value.name }))
         onSaved()
       } catch (error) {
         handleSubmissionError(error)

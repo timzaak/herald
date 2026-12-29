@@ -55,9 +55,7 @@ export function CreatePermissionDialog({
       return response.data
     },
     getSuccessMessage: (permission) =>
-      permission
-        ? m['permissions.added_success']({ name: permission.name })
-        : m['permissions.added_success_fallback'](),
+      m['permissions.added_success']({ name: permission?.name ?? '' }),
     invalidateQueries: [queryKeys.permissions(realmId)],
     onSuccess: (permission) => {
       if (permission) {
@@ -71,7 +69,7 @@ export function CreatePermissionDialog({
     schema: createPermissionSchema,
     defaultValues: DEFAULT_VALUES,
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 

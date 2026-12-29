@@ -46,6 +46,7 @@ export function TotpRegenerateForm({ onSuccess, onCancel }: TotpRegenerateFormPr
       // Single-use reauth ticket from the user's password, then regenerate the TOTP secret with it.
       const reauth_token = await obtainReauthToken('bind_authenticator', data.password)
       const response = await withTimeout(handleRegenerateTotp({ body: { ...data, reauth_token } }))
+      if (response.error) throw response.error
       return response.data as RegenerateTotpResponse
     },
     getSuccessMessage: () => m['profile.totp_regenerated_success'](),
@@ -64,13 +65,14 @@ export function TotpRegenerateForm({ onSuccess, onCancel }: TotpRegenerateFormPr
     schema: regenerateTotpStep1Schema,
     defaultValues: { password: '' },
     onSubmit: async ({ value }) => {
-      void regenerateMutation.mutate(value)
+      void regenerateMutation.mutate(value).catch(() => {})
     },
   })
 
   const verifyMutation = useFormMutation({
     mutationFn: async (data: { code: string; tempToken: string }) => {
       const response = await withTimeout(handleVerifyTotpSetup({ body: data }))
+      if (response.error) throw response.error
       return response.data as VerifyTotpSetupResponse
     },
     getSuccessMessage: () => m['profile.totp_verified_success'](),
@@ -84,10 +86,12 @@ export function TotpRegenerateForm({ onSuccess, onCancel }: TotpRegenerateFormPr
     defaultValues: { code: '' },
     onSubmit: async ({ value }) => {
       if (!regeneratedData) return
-      void verifyMutation.mutate({
-        code: value.code,
-        tempToken: regeneratedData.tempToken,
-      })
+      void verifyMutation
+        .mutate({
+          code: value.code,
+          tempToken: regeneratedData.tempToken,
+        })
+        .catch(() => {})
     },
   })
 

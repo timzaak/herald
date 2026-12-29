@@ -13,6 +13,7 @@ import {
   userFeatureAvailabilityQueryOptions,
 } from '@/data/query-options'
 import { DEFAULT_PAGE_SIZE } from '@/lib/constants'
+import { RetryAlert } from '@/components/shared'
 import type { TransactionFilters as TransactionFiltersType } from '@/lib/schemas/points-forms'
 import { m } from '@/paraglide/messages'
 
@@ -37,7 +38,12 @@ export function UserPointsPage({
   // bucketId is URL-synced and merged in below, so shared links reflect immediately.
   const [transactionFilters, setTransactionFilters] = useState<TransactionFiltersType>({})
 
-  const { data: walletsData, isLoading: walletsLoading } = useQuery(userPointsWalletsQueryOptions)
+  const {
+    data: walletsData,
+    isLoading: walletsLoading,
+    isError: walletsError,
+    refetch: refetchWallets,
+  } = useQuery(userPointsWalletsQueryOptions)
 
   const { data: features } = useQuery(userFeatureAvailabilityQueryOptions)
   // Purchase entry is independent of wallet existence (cold start): fulfillment of the
@@ -64,7 +70,12 @@ export function UserPointsPage({
   }
 
   const requestedPageSize = Math.min(loadedPages * DEFAULT_PAGE_SIZE, MAX_VISIBLE_TRANSACTIONS)
-  const { data: transactionsData, isLoading: transactionsLoading } = useQuery(
+  const {
+    data: transactionsData,
+    isLoading: transactionsLoading,
+    isError: transactionsError,
+    refetch: refetchTransactions,
+  } = useQuery(
     userPointsTransactionsQueryOptions({
       page: 1,
       pageSize: requestedPageSize,
@@ -182,6 +193,8 @@ export function UserPointsPage({
             loading
           />
         </div>
+      ) : walletsError ? (
+        <RetryAlert message={m['points.wallets_load_failed']()} onRetry={() => refetchWallets()} />
       ) : cards.length === 0 ? (
         !hasWallet && (
           <p className="text-sm text-muted-foreground" data-testid="user-points-empty-wallet">
@@ -218,13 +231,20 @@ export function UserPointsPage({
               admin={false}
               loading={transactionsLoading}
             />
-            <TransactionHistoryTable
-              transactions={transactions}
-              loading={transactionsLoading && loadedPages === 1}
-              filters={effectiveFilters}
-              buckets={bucketOptions}
-              admin={false}
-            />
+            {transactionsError ? (
+              <RetryAlert
+                message={m['points.transactions_load_failed']()}
+                onRetry={() => refetchTransactions()}
+              />
+            ) : (
+              <TransactionHistoryTable
+                transactions={transactions}
+                loading={transactionsLoading && loadedPages === 1}
+                filters={effectiveFilters}
+                buckets={bucketOptions}
+                admin={false}
+              />
+            )}
             {reachedLimit && (
               <p className="text-center text-sm text-muted-foreground">
                 {m['points.transaction_load_limit_reached']({

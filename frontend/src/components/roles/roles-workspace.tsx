@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { BuiltinBadge } from '@/components/shared/builtin-badge'
+import { RetryAlert } from '@/components/shared'
 import { EditRoleDialog } from './edit-role-dialog'
 import { DeleteRoleDialog } from './delete-role-dialog'
 import { CreatePermissionDialog } from '@/components/permissions/create-permission-dialog'
@@ -448,6 +449,8 @@ interface RolesWorkspaceProps {
   roles: RoleResponse[]
   isLoading: boolean
   error: unknown
+  onRetry: () => void
+  onCreateRole?: () => void
   clientNames?: Record<string, string>
   canManage: boolean
   canManagePermissions: boolean
@@ -458,6 +461,8 @@ export function RolesWorkspace({
   roles,
   isLoading,
   error,
+  onRetry,
+  onCreateRole,
   clientNames,
   canManage,
   canManagePermissions,
@@ -503,7 +508,7 @@ export function RolesWorkspace({
   if (error) {
     return (
       <div className="rounded-lg border bg-card py-12 text-center text-sm text-destructive">
-        {m['roles.error']()}
+        <RetryAlert message={m['roles.error']()} onRetry={onRetry} />
       </div>
     )
   }
@@ -511,7 +516,13 @@ export function RolesWorkspace({
   if (roles.length === 0) {
     return (
       <div className="rounded-lg border bg-card py-12 text-center text-sm text-muted-foreground">
-        {m['roles.empty']()}
+        <p>{m['roles.empty']()}</p>
+        {onCreateRole && (
+          <Button className="mt-3" onClick={onCreateRole} data-testid="roles-empty-create-button">
+            <Plus className="mr-2 h-4 w-4" />
+            {m['roles.add_button_short']()}
+          </Button>
+        )}
       </div>
     )
   }

@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { apiKeysQueryOptions, queryKeys } from '@/data/query-options'
 import { apiKeysSearchSchema } from '@/lib/schemas/search-params'
 import { DeleteApiKeyDialog } from '@/components/api-keys/delete-api-key-dialog'
@@ -15,6 +16,7 @@ import { PERMISSION } from '@/lib/constants/auth-constants'
 import type { ApiKeyListItem } from '@/lib/api-generated'
 import type { ApiKeysSearchParams } from '@/lib/schemas/search-params'
 import { Card, CardContent } from '@/components/ui/card'
+import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/shared'
 import { m } from '@/paraglide/messages'
 import { realmPath, useCurrentSearch, useResolvedRealmContext } from '@/lib/realm-routing'
@@ -43,15 +45,18 @@ export function ApiKeysPage() {
 
   const deleteDialog = useDialogManager<ApiKeyListItem>()
   const rolesDialog = useDialogManager<ApiKeyListItem>()
+  // Per-row pending ids: a set, not a single slot — a second toggle must not
+  // release the first row's still-in-flight switch.
+  const [togglingKeyIds, setTogglingKeyIds] = useState<ReadonlySet<string>>(new Set())
 
-  const { data, isLoading, error } = useQuery(
+  const { data, isLoading, error, refetch } = useQuery(
     apiKeysQueryOptions(realmId, {
       page: search.page,
       pageSize: search.pageSize,
     })
   )
 
-  const { mutate: deleteMutate } = useFormMutation({
+  const { mutate: deleteMutate, isSubmitting: isDeleting } = useFormMutation({
     mutationFn: (key: ApiKeyListItem) =>
       deleteApiKey({
         path: { apiKeyId: key.id },
@@ -61,6 +66,9 @@ export function ApiKeysPage() {
       }),
     getSuccessMessage: () => m['api_keys.deleted_success'](),
     invalidateQueries: [queryKeys.apiKeysList(realmId)],
+    onSuccess: () => {
+      deleteDialog.close()
+    },
   })
 
   const { mutate: toggleMutate } = useFormMutation({
@@ -114,13 +122,41 @@ export function ApiKeysPage() {
             data={data?.items ?? []}
             isLoading={isLoading}
             error={error}
+            onRetry={refetch}
+            emptyAction={
+              canManage ? (
+                <Button
+                  onClick={() => navigate({ to: realmPath(realmContext, '/manage/api-keys/new') })}
+                  data-testid="empty-create-api-key-button"
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {m['api_keys.add_button']()}
+                </Button>
+              ) : undefined
+            }
             onEdit={(key) =>
               navigate({
                 to: realmPath(realmContext, `/manage/api-keys/${key.id}/edit`),
               })
             }
             onDelete={(key) => deleteDialog.open(key)}
-            onToggleEnabled={(key) => toggleMutate(key)}
+            onToggleEnabled={(key) => {
+              setTogglingKeyIds((previous) => new Set(previous).add(key.id))
+              toggleMutate(key)
+                .catch(() => {
+                  // A failed toggle may still have persisted server-side —
+                  // refetch instead of trusting the pre-toggle row.
+                  void refetch()
+                })
+                .finally(() =>
+                  setTogglingKeyIds((previous) => {
+                    const next = new Set(previous)
+                    next.delete(key.id)
+                    return next
+                  })
+                )
+            }}
+            togglingKeyIds={togglingKeyIds}
             canUpdate={canManage}
             canDelete={canManage}
             onManageRoles={(key) => rolesDialog.open(key)}
@@ -145,11 +181,12 @@ export function ApiKeysPage() {
           onOpenChange={deleteDialog.onOpenChange}
           onConfirm={() => {
             if (deleteDialog.selectedItem) {
-              deleteMutate(deleteDialog.selectedItem)
-              deleteDialog.close()
+              deleteMutate(deleteDialog.selectedItem).catch(() => {})
             }
           }}
           apiKeyName={deleteDialog.selectedItem.name}
+          isPending={isDeleting}
+          preventCloseOnConfirm
         />
       )}
 

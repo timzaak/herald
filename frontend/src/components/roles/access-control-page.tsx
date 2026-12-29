@@ -131,6 +131,8 @@ export function AccessControlPage({ activeTab }: AccessControlPageProps) {
               roles={rolesQuery.data ?? []}
               isLoading={rolesQuery.isLoading}
               error={rolesQuery.error}
+              onRetry={rolesQuery.refetch}
+              onCreateRole={() => setCreateRoleOpen(true)}
               clientNames={clientNames}
               canManage={canManageRoles}
               canManagePermissions={canManagePolicies}
@@ -147,6 +149,8 @@ export function AccessControlPage({ activeTab }: AccessControlPageProps) {
                   permissions={permissionsQuery.data ?? []}
                   isLoading={permissionsQuery.isLoading}
                   error={permissionsQuery.error}
+                  onRetry={permissionsQuery.refetch}
+                  onCreatePermission={() => setCreatePermissionOpen(true)}
                   canManage={canManagePermissions}
                 />
               </CardContent>

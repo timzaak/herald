@@ -25,7 +25,12 @@ import type { UserDetailResponse, WalletByBucketResponse } from '@/lib/api-gener
 import { formatPoolExpiry } from '../user-points-view'
 import { DEFAULT_PAGE_SIZE, FILTER_ALL_VALUE } from '@/lib/constants'
 import { PERMISSION } from '@/lib/constants/auth-constants'
-import { PageHeader, ListPagination } from '@/components/shared'
+import {
+  PageHeader,
+  ListPagination,
+  RetryAlert,
+  handleButtonKeyActivation,
+} from '@/components/shared'
 import { usePermission } from '@/hooks/use-permission'
 import { m } from '@/paraglide/messages'
 
@@ -52,9 +57,12 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
   const [transactionFilters, setTransactionFilters] = useState<TransactionFilters>({})
   const [transactionsPage, setTransactionsPage] = useState(1)
 
-  const { data: walletsData, isLoading: walletsLoading } = useQuery(
-    walletsByBucketQueryOptions(realmId)
-  )
+  const {
+    data: walletsData,
+    isLoading: walletsLoading,
+    isError: walletsError,
+    refetch: refetchWallets,
+  } = useQuery(walletsByBucketQueryOptions(realmId))
 
   // Wallet rows leave name/enabled unset server-side; buckets provide the resolution.
   const { buckets } = useBuckets(realmId)
@@ -107,7 +115,12 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
     return users
   }, [walletUserQueries])
 
-  const { data: transactionsData, isLoading: transactionsLoading } = useQuery(
+  const {
+    data: transactionsData,
+    isLoading: transactionsLoading,
+    isError: transactionsError,
+    refetch: refetchTransactions,
+  } = useQuery(
     pointsTransactionsQueryOptions(realmId, {
       userId: selectedRow?.userId,
       bucketId: selectedRow?.bucketId || undefined,
@@ -165,6 +178,12 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
         className={`p-4 border rounded-lg cursor-pointer hover:bg-muted/50 transition-colors ${
           isSelected ? 'bg-muted border-primary' : ''
         }`}
+        role="button"
+        aria-pressed={isSelected}
+        tabIndex={0}
+        onKeyDown={handleButtonKeyActivation(() => handleRowSelect(row.userId, bucketId), {
+          ignoreNestedInteractive: true,
+        })}
         onClick={() => handleRowSelect(row.userId, bucketId)}
         data-testid={rowTestId}
       >
@@ -289,6 +308,11 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
           <CardContent>
             {walletsLoading ? (
               <div className="text-center py-8">{m['points.wallets_loading']()}</div>
+            ) : walletsError ? (
+              <RetryAlert
+                message={m['points.wallets_load_failed']()}
+                onRetry={() => refetchWallets()}
+              />
             ) : filteredItems.length > 0 ? (
               <div className="space-y-2">{filteredItems.map((row) => renderWalletRow(row))}</div>
             ) : (
@@ -324,20 +348,27 @@ export function PointsWalletsPage({ realmId }: PointsWalletsPageProps) {
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <TransactionHistoryTable
-                      transactions={transactionsData?.transactions || []}
-                      loading={transactionsLoading}
-                      filters={{
-                        ...transactionFilters,
-                        bucketId: selectedRow.bucketId || undefined,
-                      }}
-                      buckets={
-                        selectedRow.bucketId
-                          ? [{ id: selectedRow.bucketId, name: selectedBucketName }]
-                          : []
-                      }
-                      admin={true}
-                    />
+                    {transactionsError ? (
+                      <RetryAlert
+                        message={m['points.transactions_load_failed']()}
+                        onRetry={() => refetchTransactions()}
+                      />
+                    ) : (
+                      <TransactionHistoryTable
+                        transactions={transactionsData?.transactions || []}
+                        loading={transactionsLoading}
+                        filters={{
+                          ...transactionFilters,
+                          bucketId: selectedRow.bucketId || undefined,
+                        }}
+                        buckets={
+                          selectedRow.bucketId
+                            ? [{ id: selectedRow.bucketId, name: selectedBucketName }]
+                            : []
+                        }
+                        admin={true}
+                      />
+                    )}
                   </CardContent>
                 </Card>
                 {transactionsData && transactionsData.total > 0 && (

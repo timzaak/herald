@@ -4,10 +4,15 @@ import { getErrorMessage } from '@/lib/error-utils'
 
 interface UseFormMutationOptions<TData, TVariables> {
   mutationFn: (variables: TVariables) => Promise<TData>
-  getSuccessMessage?: (data: TData) => string
+  /** Localized success message; required so every mutation announces what succeeded. */
+  getSuccessMessage: (data: TData) => string
   invalidateQueries?: QueryKey[]
   onSuccess?: (data: TData) => void
-  /** When provided, replaces the default error toast (caller owns the notification). */
+  /**
+   * When provided, replaces the default error toast (caller owns the notification).
+   * Either way errors surface from this hook, so call sites swallow un-awaited
+   * handleSubmit rejections instead of leaking unhandled rejections.
+   */
   onError?: (error: unknown) => void
 }
 
@@ -24,7 +29,10 @@ export function useFormMutation<TData, TVariables>({
     mutationFn,
     onSuccess: (data) => {
       invalidateQueries.forEach((key) => queryClient.invalidateQueries({ queryKey: key }))
-      toast.success(getSuccessMessage?.(data) ?? 'Success')
+      // Empty message opts out of the toast (e.g. one-time-secret flows
+      // announce success through their own acknowledgement modal).
+      const successMessage = getSuccessMessage(data)
+      if (successMessage) toast.success(successMessage)
       onSuccess?.(data)
     },
     onError: (error) => {

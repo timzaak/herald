@@ -65,7 +65,7 @@ export function EditPermissionDialog({
     schema: updatePermissionSchema,
     defaultValues: currentValues,
     onSubmit: async ({ value }) => {
-      await mutate(value)
+      await mutate(value).catch(() => {})
     },
   })
 
