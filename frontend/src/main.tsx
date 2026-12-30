@@ -1,3 +1,4 @@
+import { restoreSamlCallback } from '@/lib/enterprise-callback'
 import './styles.css'
 import { StrictMode } from 'react'
 import { createRouter } from '@tanstack/react-router'
@@ -12,6 +13,7 @@ import { LocaleProvider } from '@/components/shared/locale-provider'
 // onto every SDK request and silently refreshes once on a 401 (design §4.4).
 import { initBearerClient } from '@/lib/api-client'
 initBearerClient()
+restoreSamlCallback()
 
 // Import route tree
 import { routeTree } from './routeTree.gen'

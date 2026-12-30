@@ -40,6 +40,12 @@ export const QUERY_TIMING = {
  * These should be used consistently across the application
  */
 export const QUERY_KEYS = {
+  ENTERPRISE_IDENTITY_APPS: 'enterprise-identity-apps',
+  ENTERPRISE_IDENTITY_ORGS: 'enterprise-identity-orgs',
+  ENTERPRISE_IDENTITY_CONNECTIONS: 'enterprise-identity-connections',
+  ENTERPRISE_IDENTITY_CONNECTION_DETAIL: 'enterprise-identity-connection',
+  ENTERPRISE_LOGIN_ENTRY: 'enterprise-login-entry',
+  ENTERPRISE_PENDING_CHALLENGE: 'enterprise-pending-challenge',
   PUBLIC_CONFIG: 'public-config',
   REALMS: 'realms',
   REALM: 'realm',

@@ -1,3 +1,5 @@
+import { EnterpriseLoginView } from '@/components/auth/enterprise-login-view'
+import { scrubEnterpriseParams } from '@/lib/enterprise-callback'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useForm } from '@tanstack/react-form'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -152,6 +154,22 @@ export function LoginPage() {
     : resolvedRealmContext
   const { realmId } = realmContext
   const search = loginSearchSchema.parse(useCurrentSearch()) as LoginSearchParams
+  const org = search.orgId ?? search.org_id
+  const clientId = search.oauthClientId || search.clientId || search.client_id || ''
+  const flow = JSON.stringify([realmId, org, clientId, search.state, search.redirectUri])
+  // TanStack observes replaceState, so capture the one-time handoff before
+  // removing it from search. Never reuse it for another realm or OAuth flow.
+  const token = search.orgChallenge ?? search.org_challenge
+  const error = search.enterpriseError ?? search.enterprise_error
+  const [handoff, setHandoff] = useState({ flow, challenge: token, error })
+  const challenge = handoff.flow === flow ? handoff.challenge : undefined
+  const enterpriseError = handoff.flow === flow ? handoff.error : undefined
+  useEffect(() => {
+    if (token || error) {
+      setHandoff({ flow, challenge: token, error })
+      scrubEnterpriseParams()
+    }
+  }, [flow, token, error])
   const { initiateOAuthLogin } = useOAuthLogin()
 
   const initialSocialSecondFactors = parseSocialSecondFactors(search.secondFactors)
@@ -211,7 +229,11 @@ export function LoginPage() {
   // navigation can end up holding different states), so buttons disable.
   const [oauthStartingProvider, setOauthStartingProvider] = useState<string | null>(null)
 
-  const { data: publicConfig, isLoading } = useQuery(publicConfigQueryOptions(realmId))
+  const {
+    data: publicConfig,
+    isLoading,
+    isError: configError,
+  } = useQuery(publicConfigQueryOptions(realmId))
   // Resolved Client App id used for both the password form's Turnstile status
   // and (when OTP mode is active) the OTP form. The Turnstile status endpoint
   // is clientId-keyed.
@@ -222,7 +244,10 @@ export function LoginPage() {
   const { oauthParams, hasPartialOAuth } = validateOAuthParams(search)
   const phonePolicyClientId = oauthParams?.oauthClientId || resolvedClientId
   const { data: turnstileStatus, isLoading: loadingTurnstile } = useQuery(
-    turnstileStatusQueryOptions(realmId, resolvedClientId)
+    turnstileStatusQueryOptions(
+      realmId,
+      org && clientId && publicConfig?.enterpriseIdentityEnabled ? clientId : resolvedClientId
+    )
   )
   // Public OTP-login enablement flag. Anonymous; safe to query unconditionally.
   const { data: emailOtpStatus } = useQuery(emailOtpStatusQueryOptions(realmId))
@@ -748,6 +773,33 @@ export function LoginPage() {
     )
   }
 
+  if (
+    !configError &&
+    publicConfig?.enterpriseIdentityEnabled === true &&
+    (org || challenge || enterpriseError)
+  ) {
+    return (
+      <AuthPageWrapper whiteLabel={whiteLabel} realmName={publicConfig.realmName}>
+        <EnterpriseLoginView
+          key={JSON.stringify([flow, challenge, enterpriseError])}
+          realm={realmId}
+          customDomain={realmContext.isCustomDomain}
+          org={org ?? ''}
+          client={clientId}
+          search={search}
+          challenge={challenge}
+          error={enterpriseError}
+          turnstile={turnstileStatus}
+          navigate={navigateExternally}
+          secondFactor={routeSecondFactor}
+          onSession={async (tokens) => {
+            const { redirectPath } = await completeLoginAfterOneTap(realmId, tokens, clientId)
+            await navigateAfterLoginSuccess(redirectPath)
+          }}
+        />
+      </AuthPageWrapper>
+    )
+  }
   // Brand name lives in the AuthPageWrapper header; the form heading is the
   // functional title unless the tenant white-label provides a custom one, so
   // the default skin never prints the brand twice on one screen.

@@ -21,6 +21,7 @@ interface ConfirmDialogProps {
   isPending?: boolean
   confirmDisabled?: boolean
   confirmClassName?: string
+  contentClassName?: string
   contentTestId?: string
   cancelTestId?: string
   confirmTestId?: string
@@ -44,6 +45,7 @@ export function ConfirmDialog({
   isPending = false,
   confirmDisabled = false,
   confirmClassName,
+  contentClassName,
   contentTestId,
   cancelTestId,
   confirmTestId,
@@ -51,7 +53,10 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent {...(contentTestId && { 'data-testid': contentTestId })}>
+      <AlertDialogContent
+        className={contentClassName}
+        {...(contentTestId && { 'data-testid': contentTestId })}
+      >
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{description}</AlertDialogDescription>

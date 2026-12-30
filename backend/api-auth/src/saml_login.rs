@@ -224,6 +224,16 @@ fn extract_attribute_value(
     None
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/auth/saml/{realmId}/{orgId}/metadata",
+    tag = "enterprise-identity",
+    params(
+        ("realmId" = String, Path, description = "Realm ID"),
+        ("orgId" = Uuid, Path, description = "Organization ID")
+    ),
+    responses((status = 200, description = "SP metadata", body = String, content_type = "application/samlmetadata+xml"))
+)]
 pub async fn sp_metadata(
     State(state): State<AppState>,
     Path((realm_id, org_id)): Path<(String, Uuid)>,

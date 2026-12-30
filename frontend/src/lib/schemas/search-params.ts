@@ -7,7 +7,7 @@ export const paginationSchema = z.object({
   page_size: z.number().int().min(1).max(100).optional(),
 })
 
-export const loginSearchSchema = z.object({
+const baseLoginSearchSchema = z.object({
   redirect: z.string().optional(),
   clientId: z.string().optional(),
   oauthClientId: z.string().optional(),
@@ -22,6 +22,22 @@ export const loginSearchSchema = z.object({
   secondFactors: z.string().optional(),
 })
 
+export const loginSearchSchema = baseLoginSearchSchema.extend({
+  orgId: z.string().optional(),
+  org_id: z.string().optional(),
+  orgChallenge: z.string().optional(),
+  org_challenge: z.string().optional(),
+  enterpriseError: z.string().optional(),
+  enterprise_error: z.string().optional(),
+  client_id: z.string().optional(),
+  codeChallenge: z.string().optional(),
+  code_challenge: z.string().optional(),
+  codeChallengeMethod: z.string().optional(),
+  code_challenge_method: z.string().optional(),
+  scope: z.string().optional(),
+  nonce: z.string().optional(),
+})
+
 /**
  * Search params carried on the OAuth consent route: the login continuation
  * tuple minus `redirect` (the pending flow's own redirect_uri plays that
@@ -30,7 +46,7 @@ export const loginSearchSchema = z.object({
  * `oauthClientId`/`redirectUri`/`state` identify the pending third-party
  * flow.
  */
-export const consentSearchSchema = loginSearchSchema.omit({
+export const consentSearchSchema = baseLoginSearchSchema.omit({
   redirect: true,
   tempToken: true,
   secondFactors: true,

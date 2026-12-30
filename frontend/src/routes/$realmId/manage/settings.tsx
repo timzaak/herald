@@ -68,10 +68,13 @@ import {
   normalizeCustomDomainConfig,
   toUpdateCustomDomainConfigRequest,
 } from '@/lib/realm-config-utils'
-import { useEffect, useState } from 'react'
+import { EnterpriseIdentityTab } from '@/components/settings/enterprise-identity-tab'
+import { enterprisePermissions } from '@/lib/enterprise-identity'
+import { useEffect, useState, useRef } from 'react'
 import { PageHeader, AccessDenied, RetryAlert } from '@/components/shared'
 import {
   queryKeys,
+  publicConfigQueryOptions,
   realmQueryOptions,
   emailStatusQueryOptions,
   smsStatusQueryOptions,
@@ -234,9 +237,19 @@ export function SettingsPage() {
   const isAdminRealm = realmId === ADMIN_REALM_ID
   const queryClient = useQueryClient()
   const auth = useAuth()
-  const [activeTab, setActiveTab] = useState('general')
+  const [activeTab, setActiveTab] = useState(() =>
+    new URLSearchParams(window.location.search).get('tab') === 'enterprise-identity'
+      ? 'enterprise-identity'
+      : 'general'
+  )
+  const config = useQuery(publicConfigQueryOptions(realmId))
+  const enabled = config.isSuccess && config.data?.enterpriseIdentityEnabled === true
+  const enterprise = enterprisePermissions(enabled, auth.permissions)
+  const leave = useRef<((action: () => void) => void) | null>(null)
+  const denied = enabled && activeTab === 'enterprise-identity' && !enterprise.view
 
-  const canViewConfig = auth.permissions?.includes(PERMISSION.SETTINGS_VIEW) ?? false
+  const canViewConfig =
+    auth.permissions?.some((p) => p.replace(':', '.') === PERMISSION.SETTINGS_VIEW) ?? false
   const canUpdateConfig = auth.permissions?.includes(PERMISSION.SETTINGS_MANAGE) ?? false
 
   const {
@@ -603,6 +616,7 @@ export function SettingsPage() {
     },
   })
 
+  if (denied) return <AccessDenied message={m['enterprise_identity.denied']()} />
   if (!canViewConfig) {
     return <AccessDenied message={m['settings.config_access_denied']()} />
   }
@@ -805,7 +819,24 @@ export function SettingsPage() {
     <div className="mx-auto max-w-6xl space-y-4" data-testid="settings-page">
       <PageHeader title={m['settings.page_title']()} />
 
-      <SettingsNavigation active={activeTab} onChange={setActiveTab} isAdminRealm={isAdminRealm}>
+      <SettingsNavigation
+        enterprise={enterprise.view}
+        active={activeTab}
+        onChange={(id) =>
+          leave.current ? leave.current(() => setActiveTab(id)) : setActiveTab(id)
+        }
+        isAdminRealm={isAdminRealm}
+      >
+        {enterprise.view && (
+          <TabsContent value="enterprise-identity">
+            <EnterpriseIdentityTab
+              key={realmId}
+              realmId={realmId}
+              manage={enterprise.manage}
+              leave={leave}
+            />
+          </TabsContent>
+        )}
         <TabsContent value="general">
           <GeneralTab realmId={realmId} />
         </TabsContent>
