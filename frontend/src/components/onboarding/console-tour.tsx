@@ -62,12 +62,12 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
     let driverObj: Driver | null = null
     let timer: number | null = null
 
-    // Anchor only visible elements: below md the desktop sidebar is
-    // display:none, and driver.js would highlight controls the user cannot
-    // see. With no visible target the tour finishes silently instead.
+    // Anchor only visible elements (below md the desktop sidebar is hidden and
+    // driver.js would highlight invisible controls); jsdom lacks
+    // checkVisibility, so environments without it fall back to existence.
     const findVisible = (testId: string): HTMLElement | undefined =>
       [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)].find((el) =>
-        el.checkVisibility()
+        typeof el.checkVisibility === 'function' ? el.checkVisibility() : true
       )
 
     const availableSteps = () => steps.filter((step) => findVisible(step.testId))
