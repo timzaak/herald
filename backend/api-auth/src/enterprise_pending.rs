@@ -836,7 +836,8 @@ async fn finalize_pending_login(
     tag = "enterprise-identity",
     params(
         ("realmId" = String, Path, description = "Realm ID"),
-        ("orgId" = Uuid, Path, description = "Organization ID")
+        ("orgId" = Uuid, Path, description = "Organization ID"),
+        ("client_id" = String, Query, description = "Application client ID")
     ),
     responses((status = 200, description = "Organization direct login availability", body = OrgLoginStatusResponse))
 )]
@@ -886,6 +887,13 @@ pub async fn org_login_status(
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/api/auth/enterprise/pending/{challengeToken}",
+    tag = "enterprise-identity",
+    params(("challengeToken" = String, Path, description = "Pending login challenge")),
+    responses((status = 200, description = "Enterprise login step", body = PendingStatusResponse))
+)]
 pub async fn get_pending_status(
     State(state): State<AppState>,
     Path(challenge_token): Path<String>,
@@ -905,6 +913,14 @@ pub async fn get_pending_status(
     }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/enterprise/pending/{challengeToken}/submit-email",
+    tag = "enterprise-identity",
+    params(("challengeToken" = String, Path, description = "Pending login challenge")),
+    request_body = SubmitEmailRequest,
+    responses((status = 200, description = "Enterprise login step", body = SubmitEmailResponse))
+)]
 pub async fn submit_pending_email(
     State(state): State<AppState>,
     Path(challenge_token): Path<String>,
@@ -958,6 +974,14 @@ pub async fn submit_pending_email(
     }))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/enterprise/pending/{challengeToken}/verify-email-otp",
+    tag = "enterprise-identity",
+    params(("challengeToken" = String, Path, description = "Pending login challenge")),
+    request_body = VerifyEmailOtpRequest,
+    responses((status = 200, description = "Enterprise login step", body = PendingCompleteResponse))
+)]
 pub async fn verify_pending_email_otp(
     State(state): State<AppState>,
     Path(challenge_token): Path<String>,
@@ -1004,6 +1028,14 @@ pub async fn verify_pending_email_otp(
     ))
 }
 
+#[utoipa::path(
+    post,
+    path = "/api/auth/enterprise/pending/{challengeToken}/verify-existing-account",
+    tag = "enterprise-identity",
+    params(("challengeToken" = String, Path, description = "Pending login challenge")),
+    request_body = VerifyExistingAccountRequest,
+    responses((status = 200, description = "Enterprise login step", body = PendingCompleteResponse))
+)]
 pub async fn verify_existing_account(
     State(state): State<AppState>,
     Path(challenge_token): Path<String>,

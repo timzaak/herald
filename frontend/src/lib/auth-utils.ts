@@ -773,7 +773,7 @@ export async function completeLoginAfterEmailOtp(
  */
 export async function completeLoginAfterOneTap(
   realmId: string,
-  tokenResponse: OneTapDirectResponse,
+  tokenResponse: Pick<OneTapDirectResponse, 'accessToken' | 'refreshToken'>,
   clientId: string
 ): Promise<{ redirectPath: string }> {
   const store = useAuthStore.getState()

@@ -151,6 +151,14 @@ export function initBearerClient(): void {
       // Recovery belongs to the identity that sent this request. A late 401
       // from another realm must never refresh or replay using the new realm.
       if (!herald || herald !== getActiveHeraldClient()) return response
+      // Enterprise credentials and OTPs are single attempts. A rejection here
+      // is unrelated to the browser session and must never replay the POST.
+      if (
+        request.method === 'POST' &&
+        (options.url.startsWith('/api/auth/org-ldap/') ||
+          options.url.startsWith('/api/auth/enterprise/pending/'))
+      )
+        return response
       // Admin-console endpoints reject a mid-switch token with 403. Replay only
       // when the token rotated mid-flight; a genuine permission 403 must pass
       // through (replaying loops; refreshing needlessly rotates the family).

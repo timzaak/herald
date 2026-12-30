@@ -17,7 +17,13 @@ interface UnsavedChangesBlocker {
   reset?: () => void
 }
 
-export function UnsavedChangesGuardDialog({ blocker }: { blocker: UnsavedChangesBlocker }) {
+export function UnsavedChangesGuardDialog({
+  blocker,
+  contentClassName,
+}: {
+  blocker: UnsavedChangesBlocker
+  contentClassName?: string
+}) {
   const isOpen = blocker.status === 'blocked'
   return (
     <AlertDialog
@@ -27,7 +33,7 @@ export function UnsavedChangesGuardDialog({ blocker }: { blocker: UnsavedChanges
         if (!open) blocker.reset?.()
       }}
     >
-      <AlertDialogContent data-testid="unsaved-changes-dialog">
+      <AlertDialogContent className={contentClassName} data-testid="unsaved-changes-dialog">
         <AlertDialogHeader>
           <AlertDialogTitle>{m['common.unsaved_changes_title']()}</AlertDialogTitle>
           <AlertDialogDescription>

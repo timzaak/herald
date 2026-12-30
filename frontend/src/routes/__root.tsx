@@ -104,6 +104,17 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 
     const { isRootPath, routePath, isRealmRootPath, isAuthRoute, isLegalRoute, isManageRoute } =
       classifyRealmRoute(realmContext, pathname)
+    const loginParams = new URLSearchParams(location.searchStr)
+    const isOrgLogin =
+      routePath === '/auth/login' &&
+      [
+        'orgId',
+        'org_id',
+        'orgChallenge',
+        'org_challenge',
+        'enterpriseError',
+        'enterprise_error',
+      ].some((key) => loginParams.get(key))
     // The OAuth consent page is an /auth route that REQUIRES an authenticated
     // user; exempt it from the authenticated-bounce or the continuation params
     // are dropped and the authorization can never finish (it forwards anonymous
@@ -206,7 +217,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       // Auth routes redirect authenticated users away, except legal pages,
       // the OAuth consent page (authenticated-only), and cross-realm sessions
       // (a user must reach this realm's login to re-authenticate).
-      if (isAuthRoute && authenticated && sessionMatchesRealm && !isOAuthConsentRoute) {
+      if (
+        isAuthRoute &&
+        authenticated &&
+        sessionMatchesRealm &&
+        !isOAuthConsentRoute &&
+        !isOrgLogin
+      ) {
         // Same landing decision as the post-login redirect (getRedirectPath).
         throw redirect({
           to: realmPath(realmContext, getRedirectPath()),

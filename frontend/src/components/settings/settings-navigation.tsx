@@ -23,7 +23,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { m } from '@/paraglide/messages'
 
-function settingsGroups(isAdminRealm: boolean) {
+function settingsGroups(isAdminRealm: boolean, enterprise: boolean) {
   return [
     {
       title: m['settings.group_realm'](),
@@ -77,6 +77,16 @@ function settingsGroups(isAdminRealm: boolean) {
           icon: KeyRound,
           keywords: 'OAuth OIDC',
         },
+        ...(enterprise
+          ? [
+              {
+                id: 'enterprise-identity',
+                label: m['enterprise_identity.title'](),
+                icon: Building2,
+                keywords: 'SAML SCIM LDAP',
+              },
+            ]
+          : []),
         { id: 'ldap', label: m['settings.ldap.tab'](), icon: Network },
         { id: 'external-mcp', label: m['settings.external_mcp.tab_external_mcp'](), icon: Plug },
       ],
@@ -105,11 +115,13 @@ export function SettingsNavigation({
   active,
   onChange,
   isAdminRealm,
+  enterprise = false,
   children,
 }: {
   active: string
   onChange: (id: string) => void
   isAdminRealm: boolean
+  enterprise?: boolean
   children: ReactNode
 }) {
   const [query, setQuery] = useState('')
@@ -117,7 +129,7 @@ export function SettingsNavigation({
   const toggle = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const top = useRef<HTMLDivElement>(null)
-  const groups = settingsGroups(isAdminRealm)
+  const groups = settingsGroups(isAdminRealm, enterprise)
   const current =
     groups.flatMap((group) => group.items).find((item) => item.id === active) ?? groups[0].items[0]
   const term = query.trim().toLowerCase()
@@ -221,6 +233,7 @@ export function SettingsNavigation({
                   <TabsTrigger
                     key={id}
                     value={id}
+                    style={id === 'enterprise-identity' ? { minHeight: 44 } : undefined}
                     data-testid={id + '-tab'}
                     onClick={closeMenu}
                     className="relative min-h-8 w-full justify-start gap-2.5 whitespace-normal rounded-lg px-2 text-left hover:bg-muted hover:text-foreground data-[state=active]:bg-muted data-[state=active]:font-semibold data-[state=active]:shadow-none data-[state=active]:before:absolute data-[state=active]:before:left-0 data-[state=active]:before:h-4 data-[state=active]:before:w-0.5 data-[state=active]:before:bg-gold-rich"

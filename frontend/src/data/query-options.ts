@@ -1,6 +1,14 @@
+import { samlCallbackOrigin } from '@/lib/enterprise-callback'
 import { queryOptions, keepPreviousData, type QueryClient } from '@tanstack/react-query'
 import { redirect } from '@tanstack/react-router'
 import {
+  listApps,
+  listOrgs,
+  listConnections,
+  getConnection,
+  orgLoginStatus,
+  spMetadata,
+  getPendingStatus,
   listUsers2,
   getUser,
   getUser2,
@@ -159,6 +167,17 @@ const clientErrorRetry = (failureCount: number, error: unknown): boolean => {
 }
 
 export const queryKeys = {
+  enterpriseApps: (realm: string) => [QUERY_KEYS.ENTERPRISE_IDENTITY_APPS, realm] as const,
+  enterpriseOrgs: (realm: string, app: string) =>
+    [QUERY_KEYS.ENTERPRISE_IDENTITY_ORGS, realm, app] as const,
+  enterpriseConnections: (realm: string, app: string, org: string) =>
+    [QUERY_KEYS.ENTERPRISE_IDENTITY_CONNECTIONS, realm, app, org] as const,
+  enterpriseDetail: (realm: string, app: string, org: string, protocol: string) =>
+    [QUERY_KEYS.ENTERPRISE_IDENTITY_CONNECTION_DETAIL, realm, app, org, protocol] as const,
+  enterpriseEntry: (realm: string, org: string, client: string) =>
+    [QUERY_KEYS.ENTERPRISE_LOGIN_ENTRY, realm, org, client] as const,
+  enterprisePending: (realm: string, token: string) =>
+    [QUERY_KEYS.ENTERPRISE_PENDING_CHALLENGE, realm, token] as const,
   publicConfig: (realmId: string) => [QUERY_KEYS.PUBLIC_CONFIG, realmId] as const,
   realms: (filters: Record<string, unknown>) => [QUERY_KEYS.REALMS, filters] as const,
   realmsList: () => [QUERY_KEYS.REALMS] as const,
@@ -319,6 +338,95 @@ export function invalidateUserAttributeCaches(queryClient: QueryClient, realmId:
   void queryClient.invalidateQueries({ queryKey: [QUERY_KEYS.MY_USER_ATTRIBUTES] })
 }
 
+const enterpriseRequest = () => ({
+  throwOnError: true as const,
+  signal: AbortSignal.timeout(15000),
+})
+const enterpriseRead = { retry: false, staleTime: 0, refetchOnWindowFocus: false } as const
+export const enterpriseAppsOptions = (realm: string) =>
+  queryOptions({
+    ...enterpriseRead,
+    queryKey: queryKeys.enterpriseApps(realm),
+    queryFn: async () => (await listApps(enterpriseRequest())).data.apps,
+  })
+export const enterpriseOrgsOptions = (realm: string, clientAppId: string) =>
+  queryOptions({
+    ...enterpriseRead,
+    queryKey: queryKeys.enterpriseOrgs(realm, clientAppId),
+    enabled: !!clientAppId,
+    queryFn: async () =>
+      (
+        await listOrgs({
+          path: { clientAppId },
+          ...enterpriseRequest(),
+        })
+      ).data.orgs,
+  })
+export const enterpriseConnectionsOptions = (realm: string, clientAppId: string, orgId: string) =>
+  queryOptions({
+    ...enterpriseRead,
+    queryKey: queryKeys.enterpriseConnections(realm, clientAppId, orgId),
+    queryFn: async () =>
+      (
+        await listConnections({
+          path: { clientAppId, orgId },
+          ...enterpriseRequest(),
+        })
+      ).data,
+  })
+export const enterpriseDetailOptions = (
+  realm: string,
+  clientAppId: string,
+  orgId: string,
+  protocol: string
+) =>
+  queryOptions({
+    ...enterpriseRead,
+    refetchOnReconnect: false,
+    queryKey: queryKeys.enterpriseDetail(realm, clientAppId, orgId, protocol),
+    queryFn: async () =>
+      (
+        await getConnection({
+          path: { clientAppId, orgId, protocol },
+          ...enterpriseRequest(),
+        })
+      ).data,
+  })
+export const enterpriseEntryOptions = (
+  realmId: string,
+  orgId: string,
+  clientId: string,
+  customDomain = false
+) =>
+  queryOptions({
+    ...enterpriseRead,
+    queryKey: queryKeys.enterpriseEntry(realmId, orgId, clientId),
+    enabled: !!orgId && !!clientId,
+    queryFn: async () => {
+      const options = {
+        path: { realmId, orgId },
+        ...enterpriseRequest(),
+      }
+      const { data } = await orgLoginStatus({ ...options, query: { client_id: clientId } })
+      if (!customDomain || !data.available || data.protocol !== 'saml')
+        return { ...data, callbackOrigin: null }
+      const xml = await spMetadata({ ...options, parseAs: 'text', redirect: 'error' })
+      return { ...data, callbackOrigin: samlCallbackOrigin(xml.data, realmId, orgId) }
+    },
+  })
+export const enterprisePendingOptions = (realm: string, challengeToken: string) =>
+  queryOptions({
+    ...enterpriseRead,
+    queryKey: queryKeys.enterprisePending(realm, challengeToken),
+    gcTime: 0,
+    queryFn: async () =>
+      (
+        await getPendingStatus({
+          path: { challengeToken },
+          ...enterpriseRequest(),
+        })
+      ).data,
+  })
 export const publicConfigQueryOptions = (realmId: string) =>
   queryOptions({
     queryKey: queryKeys.publicConfig(realmId),
