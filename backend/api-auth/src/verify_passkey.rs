@@ -434,6 +434,32 @@ pub async fn handle_passkey_2fa_verify(
     delete_temp_session(&state, &req.temp_token).await?;
     clear_fail_count(&state, user_id).await?;
 
+    if temp_session.flow == "enterprise" {
+        use crate::enterprise_pending::EnterpriseCompletion;
+        return crate::enterprise_pending::finish_mfa(
+            &state,
+            &req.temp_token,
+            user_id,
+            &realm_id,
+            temp_session.client_app_id,
+            "passkey",
+        )
+        .await
+        .map(|done| match done {
+            EnterpriseCompletion::Redirect(url) => Json(PasskeyVerifyResponse {
+                message: "ok".into(),
+                user_id: user_id.to_string(),
+                token: String::new(),
+                expires_in_seconds: 0,
+                redirect_to: Some(url),
+                consent_required: None,
+                agreements: None,
+                restricted_session: None,
+            })
+            .into_response(),
+            EnterpriseCompletion::Tokens(tokens) => Json(tokens).into_response(),
+        });
+    }
     let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
     finish_login(
         &state,

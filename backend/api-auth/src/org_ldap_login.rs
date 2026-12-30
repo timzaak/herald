@@ -248,7 +248,7 @@ pub async fn org_ldap_login(
                     redirect_url: Some(url),
                 }));
             }
-            let (access_token, refresh_token) = issue_enterprise_browser_token(
+            let tokens = issue_enterprise_browser_token(
                 &state,
                 &realm_id,
                 user_id,
@@ -260,8 +260,8 @@ pub async fn org_ldap_login(
             .await?;
             Ok(ApiResult::ok(OrgLdapLoginResponse {
                 status: "authenticated".to_string(),
-                access_token: Some(access_token),
-                refresh_token: Some(refresh_token),
+                access_token: Some(tokens.access_token),
+                refresh_token: Some(tokens.refresh_token),
                 challenge_token: None,
                 redirect_url: req.redirect_uri,
             }))

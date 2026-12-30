@@ -62,8 +62,15 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
     let driverObj: Driver | null = null
     let timer: number | null = null
 
-    const availableSteps = () =>
-      steps.filter((step) => document.querySelector(`[data-testid="${step.testId}"]`))
+    // Anchor only visible elements (below md the desktop sidebar is hidden and
+    // driver.js would highlight invisible controls); jsdom lacks
+    // checkVisibility, so environments without it fall back to existence.
+    const findVisible = (testId: string): HTMLElement | undefined =>
+      [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)].find((el) =>
+        typeof el.checkVisibility === 'function' ? el.checkVisibility() : true
+      )
+
+    const availableSteps = () => steps.filter((step) => findVisible(step.testId))
 
     // Expand collapsed groups the tour anchors into (toggling never navigates).
     const expandCollapsedGroups = () => {
@@ -71,10 +78,10 @@ export function ConsoleTour({ steps, pathname, onFinish, onCancel }: ConsoleTour
         const groupId = step.expandTestId
         if (!groupId || expandedGroupsRef.current.has(groupId)) continue
         expandedGroupsRef.current.add(groupId)
-        if (document.querySelector(`[data-testid="${step.testId}"]`)) continue
-        const header = document.querySelector(`[data-testid="${groupId}"]`)
+        if (findVisible(step.testId)) continue
+        const header = findVisible(groupId)
         if (header?.getAttribute('aria-expanded') === 'true') continue
-        ;(header as HTMLElement | null)?.click()
+        header?.click()
       }
     }
 

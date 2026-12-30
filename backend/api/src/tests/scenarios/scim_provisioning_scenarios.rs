@@ -488,3 +488,150 @@ async fn scim_dual_source_immediate_denial_and_delete_directory_preserves_denial
         .expect("denial check");
     assert!(denied);
 }
+
+// US-ESI-006: the same stable subject must regain the original account, not a
+// second placeholder that conflicts with the existing SAML / LDAP link.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn scim_rehire_restores_only_the_deleted_subject(ctx: &mut TestContext) {
+    let (router, state) = enabled_router(ctx);
+    let (org, _, token) = seed_org_with_scim(ctx, "scim-rehire").await;
+    let users = format!("/scim/v2/{}/{}/Users", ctx._realm_id, org.id);
+    let post = |subject: &str| {
+        scim_call(
+            &router,
+            Method::POST,
+            &users,
+            &token,
+            Some(json!({"externalId":subject,"userName":"alice"})),
+        )
+    };
+    let (status, first) = post("employee-1").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let uid = |entry: &serde_json::Value| {
+        sqlx::query_scalar::<_, Uuid>("SELECT linked_user_id FROM org_scim_users WHERE id=$1")
+            .bind(Uuid::parse_str(entry["id"].as_str().unwrap()).unwrap())
+            .fetch_one(&state.pool)
+    };
+    let original = uid(&first).await.unwrap();
+    let old = format!("{users}/{}", first["id"].as_str().unwrap());
+    assert_eq!(
+        scim_call(&router, Method::DELETE, &old, &token, None)
+            .await
+            .0,
+        StatusCode::NO_CONTENT
+    );
+    let denied = || {
+        state
+            .enterprise_identity_repo
+            .is_denied(org.id, Some("employee-1"), Some(original))
+    };
+    assert!(denied().await.unwrap());
+    let (status, restored) = post("employee-1").await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_ne!(first["id"], restored["id"]);
+    assert_eq!(uid(&restored).await.unwrap(), original);
+    assert!(!denied().await.unwrap());
+    assert_eq!(
+        scim_call(&router, Method::GET, &old, &token, None).await.0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+// US-ESI-007. Normal grants mark administrators manual. Simulate a legacy
+// directory-only owner so the removal guard is exercised before any withdrawal.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn scim_removal_keeps_directory_when_owner_depends_on_it(ctx: &mut TestContext) {
+    let (router, state) = enabled_router(ctx);
+    let (org, owner, token) = seed_org_with_scim(ctx, "scim-owner-guard").await;
+    let source = |manual: bool| {
+        sqlx::query("UPDATE org_memberships SET manual_source=$1, scim_source=true WHERE org_id=$2 AND user_id=$3")
+        .bind(manual).bind(org.id).bind(owner).execute(&state.pool)
+    };
+    assert_eq!(source(false).await.unwrap().rows_affected(), 1);
+    let remove = || {
+        state.enterprise_identity_repo.delete_connection(
+            &ctx._realm_id,
+            org.client_app_id,
+            org.id,
+            EnterpriseProtocol::Scim,
+        )
+    };
+    assert!(matches!(remove().await,Err(herald_core::domain::enterprise_identity::EnterpriseIdentityError::OrgAdminProtectionViolated)));
+    let url = format!("/scim/v2/{}/{}/Users", ctx._realm_id, org.id);
+    assert_eq!(
+        scim_call(&router, Method::GET, &url, &token, None).await.0,
+        StatusCode::OK
+    );
+    source(true).await.unwrap();
+    remove().await.unwrap();
+    assert_eq!(
+        scim_call(&router, Method::GET, &url, &token, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let sources: (bool, bool) = sqlx::query_as(
+        "SELECT manual_source,scim_source FROM org_memberships WHERE org_id=$1 AND user_id=$2",
+    )
+    .bind(org.id)
+    .bind(owner)
+    .fetch_one(&state.pool)
+    .await
+    .unwrap();
+    assert_eq!(sources, (true, false));
+}
+
+// US-ESI-005: equal names in three directories must never share grants or a subject.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn scim_same_subject_isolated_between_apps_and_realms(ctx: &mut TestContext) {
+    let (router, state) = enabled_router(ctx);
+    let (north, _, north_key) = seed_org_with_scim(ctx, "north-app").await;
+    let (south, _, south_key) = seed_org_with_scim(ctx, "south-app").await;
+    let other = format!("r-{}", Uuid::now_v7().simple());
+    sqlx::query("INSERT INTO realm(id,name) VALUES ($1,'Other')")
+        .bind(&other)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let realm = std::mem::replace(&mut ctx._realm_id, other);
+    let (remote, _, remote_key) = seed_org_with_scim(ctx, "remote-app").await;
+    ctx._realm_id = realm;
+    let mut users = std::collections::HashSet::new();
+    let mut ids = vec![];
+    for (org, key) in [
+        (&north, &north_key),
+        (&south, &south_key),
+        (&remote, &remote_key),
+    ] {
+        let path = format!("/scim/v2/{}/{}/Users", org.realm_id, org.id);
+        let data = json!({"externalId":"common","userName":"common"});
+        if org.id != north.id {
+            let (status, body) =
+                scim_call(&router, Method::POST, &path, &north_key, Some(data.clone())).await;
+            assert_eq!(status, StatusCode::UNAUTHORIZED);
+            assert!(body.get("id").is_none());
+            let (status, list) = scim_call(&router, Method::GET, &path, key, None).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(list["totalResults"], 0);
+        }
+        let (status, entry) = scim_call(&router, Method::POST, &path, key, Some(data)).await;
+        assert_eq!(status, StatusCode::CREATED);
+        let uid: Uuid = sqlx::query_scalar(
+            "SELECT linked_user_id FROM org_scim_users WHERE org_id=$1 AND external_id='common'",
+        )
+        .bind(org.id)
+        .fetch_one(&state.pool)
+        .await
+        .unwrap();
+        assert!(users.insert(uid));
+        ids.push(format!("{path}/{}", entry["id"].as_str().unwrap()));
+    }
+    let (status, _) = scim_call(&router, Method::DELETE, &ids[0], &north_key, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    for (path, key) in [(&ids[1], &south_key), (&ids[2], &remote_key)] {
+        let (status, user) = scim_call(&router, Method::GET, path, key, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(user["active"], true);
+    }
+}

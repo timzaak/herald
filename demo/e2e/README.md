@@ -26,3 +26,11 @@ Playwright demo 测试按「操作角色 / 外部依赖」分目录组织，新 
 - 该端点仅由 `X-Internal-API-Key`（环境变量 `INTERNAL_API_KEY`）防护、fail-closed，不进入 OpenAPI/SDK；生产部署不得配置该密钥，否则构成绕过分发规则的发放入口（安全边界声明见 `docs/prd/billing/points.md` §6）。
 
 运行命令见仓库根 [scripts/index.md](/scripts/index.md)（`uv run scripts/demo-test-runner.py ...`）。
+
+## 组织身份连接
+
+`realm-admin/enterprise-identity.e2e.ts` 需要 PATH 中的 `openssl` 和 `xmlsec1`。仅 Demo 配置启用组织身份连接。测试使用本机临时 HTTPS IdP、回环邮件接收器和 Demo OpenLDAP。请串行运行，测试会短暂启用 Demo admin 的 TOTP 并为临时员工绑定验证器，邮件场景会切换回环投递地址。各场景结束时恢复原配置。
+
+```bash
+uv run scripts/demo-test-runner.py demo/e2e/realm-admin/enterprise-identity.e2e.ts --run-id "enterprise-$(date +%s)" --no-ngrok
+```

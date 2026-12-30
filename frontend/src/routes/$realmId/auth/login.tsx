@@ -1,3 +1,4 @@
+import { ensureHeraldClient } from '@/lib/herald-client'
 import { EnterpriseLoginView } from '@/components/auth/enterprise-login-view'
 import { scrubEnterpriseParams } from '@/lib/enterprise-callback'
 import { createFileRoute, useRouter } from '@tanstack/react-router'
@@ -783,6 +784,11 @@ export function LoginPage() {
           error={enterpriseError}
           turnstile={turnstileStatus}
           navigate={navigateExternally}
+          onSecondFactorRequired={(tempToken, factors) => {
+            setHandoff({ flow, challenge: undefined, error: undefined })
+            ensureHeraldClient(realmId).tokens.bindClientId(clientId)
+            routeSecondFactor(tempToken, factors)
+          }}
           onSession={async (tokens) => {
             const { redirectPath } = await completeLoginAfterOneTap(realmId, tokens, clientId)
             await navigateAfterLoginSuccess(redirectPath)

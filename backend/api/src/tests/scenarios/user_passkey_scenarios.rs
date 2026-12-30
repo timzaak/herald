@@ -88,7 +88,7 @@ async fn create_test_user(ctx: &TestContext, email: &str, password: &str) -> Str
     user_uuid.to_string()
 }
 
-async fn create_session(ctx: &TestContext, email: &str, password: &str) -> String {
+pub(super) async fn create_session(ctx: &TestContext, email: &str, password: &str) -> String {
     let payload = json!({
         "clientId": ctx._client_id,
         "email": email,
@@ -110,7 +110,7 @@ async fn create_session(ctx: &TestContext, email: &str, password: &str) -> Strin
     token.expect("login should return accessToken")
 }
 
-async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled: bool) {
+pub(super) async fn setup_realm_totp_config(ctx: &TestContext, enabled: bool, force_enabled: bool) {
     let config_value = json!({ "enabled": enabled, "force_enabled": force_enabled });
     let metadata = json!({ "force_enabled": force_enabled });
 
@@ -1377,4 +1377,78 @@ async fn test_passkey_login_and_2fa_rejected_when_realm_toggle_disabled(ctx: &mu
         login_body["accessToken"].is_string(),
         "password login should succeed when realm passkey is disabled: {login_body}"
     );
+}
+
+// US-ESI-003/009. Proving the local password must not bind a directory
+// identity until the registered authenticator has also succeeded.
+#[test_context(TestContext)]
+#[tokio::test]
+async fn enterprise_link_waits_for_passkey(ctx: &mut TestContext) {
+    use crate::tests::helpers::ldap_helpers::{MockLdapAuthenticator, MockLdapState, MockLdapUser};
+    use std::sync::Arc;
+    setup_passkey_env();
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+    let email = "enterprise-passkey@test.com";
+    let user_id = create_test_user(ctx, email, PASSWORD).await;
+    let session = create_session(ctx, email, PASSWORD).await;
+    let mut authenticator = softtoken();
+    register_one_passkey(
+        ctx,
+        &session,
+        &user_id,
+        PASSWORD,
+        Some("Phone"),
+        &mut authenticator,
+    )
+    .await;
+    let client = "org-passkey";
+    let (_, org) = super::org_ldap_scenarios::seed_org_with_ldap(ctx, client).await;
+    let state = Arc::make_mut(&mut ctx.app_state);
+    state.enterprise_identity_enabled = true;
+    state.ldap_authenticator = Arc::new(MockLdapAuthenticator::new(MockLdapState {
+        users: vec![MockLdapUser {
+            username: "bob".into(),
+            password: "corp-password".into(),
+            dn: "uid=bob,dc=acme,dc=example".into(),
+            email: Some(email.into()),
+            display_name: None,
+        }],
+        fail_with: None,
+    }));
+    let post = |url: String, body: Value| {
+        Request::post(url)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    let router = ctx.create_unified_test_router();
+    let login = post(
+        format!("/api/auth/org-ldap/{}/{org}/login", ctx._realm_id),
+        json!({"clientId":client,"username":"bob","password":"corp-password"}),
+    );
+    let pending = response_body(router.clone().oneshot(login).await.unwrap()).await;
+    let original = pending["challengeToken"].as_str().unwrap();
+    let prove = || {
+        post(
+            format!("/api/auth/enterprise/pending/{original}/verify-existing-account"),
+            json!({"method":"password","password":PASSWORD}),
+        )
+    };
+    let mfa = response_body(router.clone().oneshot(prove()).await.unwrap()).await;
+    let token = mfa["challengeToken"].as_str().unwrap();
+    assert_ne!(token, original);
+    assert!(mfa.get("accessToken").is_none());
+    assert_eq!(
+        router.oneshot(prove()).await.unwrap().status(),
+        StatusCode::NOT_FOUND
+    );
+    let linked = || {
+        sqlx::query_scalar::<_, Uuid>("SELECT user_id FROM org_identity_links WHERE org_id=$1")
+            .bind(org)
+            .fetch_optional(&ctx.app_state.pool)
+    };
+    assert_eq!(linked().await.unwrap(), None);
+    let (options, auth_token) = begin_second_factor(ctx, token).await;
+    finish_second_factor(ctx, &mut authenticator, token, &auth_token, options).await;
+    assert_eq!(linked().await.unwrap(), Some(user_id.parse().unwrap()));
 }

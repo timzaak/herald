@@ -55,7 +55,7 @@ interface MenuItem {
   children?: MenuItem[]
 }
 
-export function Sidebar() {
+export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const storeRealmId = useRealmId()
   const location = useLocation()
   const realmContext = resolvedRealmFromPath(location.pathname)
@@ -307,6 +307,7 @@ export function Sidebar() {
         {!hasChildren && item.path ? (
           <Link
             to={item.path}
+            onClick={onNavigate}
             className={sidebarItemClassName(
               Boolean(item.matchPaths?.includes(location.pathname.split('?')[0])),
               paddingLeft

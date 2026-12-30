@@ -232,7 +232,7 @@ pub async fn handle_verify_totp(
         .map_err(|_| ApiError::internal("Client app lookup failed".to_string()))?;
     if !client_app.enabled
         || client_app.id != temp_session.client_app_id
-        || temp_session.flow != "custom_user_ui"
+        || !matches!(temp_session.flow.as_str(), "custom_user_ui" | "enterprise")
     {
         return Err(ApiError::unauthorized("Invalid temporary token"));
     }
@@ -456,6 +456,32 @@ pub async fn handle_verify_totp(
         return Err(ApiError::unauthorized("Account is disabled".to_string()));
     }
 
+    if temp_session.flow == "enterprise" {
+        use crate::enterprise_pending::EnterpriseCompletion;
+        return crate::enterprise_pending::finish_mfa(
+            &state,
+            &req.temp_token,
+            user_id,
+            &realm_id,
+            temp_session.client_app_id,
+            "totp",
+        )
+        .await
+        .map(|done| match done {
+            EnterpriseCompletion::Redirect(url) => Json(VerifyTotpResponse {
+                message: "ok".into(),
+                user_id: user_id.to_string(),
+                token: String::new(),
+                expires_in_seconds: 0,
+                redirect_to: Some(url),
+                consent_required: None,
+                agreements: None,
+                restricted_session: None,
+            })
+            .into_response(),
+            EnterpriseCompletion::Tokens(tokens) => Json(tokens).into_response(),
+        });
+    }
     if let Some(ref link) = temp_session.pending_ldap_link {
         crate::ldap_login::persist_pending_ldap_link(&state, &temp_session.realm_id, link, user_id)
             .await?;

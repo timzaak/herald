@@ -1293,8 +1293,32 @@ impl PostgresEnterpriseIdentityRepository {
                 None
             };
 
+            // A rehire gets a new SCIM resource, but the previous account and
+            // enterprise links survive deletion. Never infer that link from email.
+            let previous: Option<(Uuid, bool)> = sqlx::query_as(
+                r#"
+                SELECT u.linked_user_id, u.is_placeholder_account
+                FROM org_identity_denials d
+                JOIN org_scim_users u ON u.org_id = d.org_id AND u.linked_user_id = d.user_id
+                WHERE d.org_id = $1 AND d.realm_id = $2 AND d.external_subject = $3
+                  AND d.reason = 'scim_deleted' AND u.deleted_at IS NOT NULL
+                ORDER BY u.deleted_at DESC LIMIT 1
+                "#,
+            )
+            .bind(org_id)
+            .bind(realm_id)
+            .bind(&subject_key)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(map_db_err)?;
+
             let (linked_user_id, pending_link_conflict, is_placeholder_account) =
-                if existing_account.is_some() {
+                if let Some((uid, placeholder)) = previous {
+                    if existing_account.is_some_and(|(other,)| other != uid) {
+                        return Err(EnterpriseIdentityError::IdentityLinkConflict);
+                    }
+                    (Some(uid), false, placeholder)
+                } else if existing_account.is_some() {
                     // Same-email existing account: do NOT auto-link or overwrite.
                     (None, true, false)
                 } else {

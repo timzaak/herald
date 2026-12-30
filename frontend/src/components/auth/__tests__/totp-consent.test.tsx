@@ -127,6 +127,15 @@ describe('TotpVerificationForm consent-required branch', () => {
     )
   })
 
+  it('submits a six-digit recovery code as backupCode without treating it as a TOTP', async () => {
+    const onSuccess = vi.fn()
+    renderForm({ onSuccess })
+    await user.click(screen.getByTestId('totp-use-backup-code-link'))
+    await user.type(screen.getByLabelText('Backup Code'), '019465')
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
+    expect(requestBodies).toEqual([{ tempToken: 'temp-token', backupCode: '019465' }])
+  })
+
   it('shows re-consent view when verify-totp returns consent_required and retries with agreements on agree', async () => {
     currentResponse = makeConsentRequiredResponse([
       makeAgreementSummary('terms_of_service', 'tos-v2', 2),
