@@ -20,7 +20,7 @@ const base = 'http://localhost:3000/api/auth'
 const status = base + '/enterprise/acme/team/status'
 const pending = base + '/enterprise/pending/one'
 const navigate = vi.fn()
-const secondFactor = vi.fn()
+const onSession = vi.fn()
 const search = {
   oauthClientId: 'reports',
   redirectUri: 'https://reports.example/finish',
@@ -39,8 +39,7 @@ function show(challenge?: string, error?: string) {
         error={error}
         search={search}
         navigate={navigate}
-        secondFactor={secondFactor}
-        onSession={vi.fn()}
+        onSession={onSession}
       />
     </QueryClientProvider>
   )
@@ -192,7 +191,7 @@ it('does not advance on delivery failure and only completes after email verifica
     expect(navigate).toHaveBeenCalledWith('https://reports.example/finish?code=ok')
   )
 })
-it('requires original account proof and hands off to MFA without authorizing early', async () => {
+it('directs MFA-protected accounts to standard sign-in without authorizing', async () => {
   const methods: string[] = []
   server.use(
     http.get(pending, () =>
@@ -205,11 +204,9 @@ it('requires original account proof and hands off to MFA without authorizing ear
       const { method } = (await request.json()) as { method: string }
       methods.push(method)
       if (method === 'password') return HttpResponse.json({ status: 401 }, { status: 401 })
-      return HttpResponse.json(
-        method === 'send_existing_otp'
-          ? { nextStep: 'verify_existing_otp' }
-          : { nextStep: 'needs_mfa', challengeToken: 'second', secondFactors: ['passkey', 'totp'] }
-      )
+      return method === 'send_existing_otp'
+        ? HttpResponse.json({ nextStep: 'verify_existing_otp' })
+        : HttpResponse.json({ status: 403, message: 'Second factor required' }, { status: 403 })
     })
   )
   show('one')
@@ -220,9 +217,47 @@ it('requires original account proof and hands off to MFA without authorizing ear
   fireEvent.click(await button(/Send code/))
   await screen.findByLabelText('Email verification code')
   answer(/Email verification/, '123456')
-  await waitFor(() => expect(secondFactor).toHaveBeenCalledWith('second', ['passkey', 'totp']))
+  expect(await screen.findByText(/choose standard sign-in/)).toBeVisible()
+  expect(onSession).not.toHaveBeenCalled()
   expect(methods).toEqual(['password', 'send_existing_otp', 'email_otp'])
   expect(navigate).not.toHaveBeenCalled()
+})
+
+it('offers email entry instead of a resend without the original address', async () => {
+  server.use(
+    http.get(pending, () =>
+      HttpResponse.json({ status: 'needs_email_otp', maskedEmail: 's***@test.org' })
+    )
+  )
+  show('one')
+  await screen.findByLabelText('Email verification code')
+  expect(screen.queryByRole('button', { name: /Resend/ })).toBeNull()
+  fireEvent.click(await button(/Change email/))
+  expect(await screen.findByLabelText('Email address')).toBeVisible()
+})
+
+it('disables cancellation once session application begins', async () => {
+  let finish!: () => void
+  onSession.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        finish = resolve
+      })
+  )
+  server.use(
+    http.get(pending, () => HttpResponse.json({ status: 'needs_email_otp' })),
+    http.post(pending + '/verify-email-otp', () =>
+      HttpResponse.json({ nextStep: 'completed', accessToken: 'access', refreshToken: 'refresh' })
+    )
+  )
+  show('one')
+  await screen.findByLabelText('Email verification code')
+  answer(/Email verification/, '123456')
+  await waitFor(() => expect(onSession).toHaveBeenCalled())
+  const cancel = await button(/Cancel/)
+  expect(cancel).toBeDisabled()
+  finish()
+  await waitFor(() => expect(cancel).toBeEnabled())
 })
 
 it('never returns to an untrusted application after cancellation, even when LDAP finishes late', async () => {

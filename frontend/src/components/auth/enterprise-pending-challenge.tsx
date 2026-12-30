@@ -44,10 +44,6 @@ export function EnterprisePendingChallenge({ realm, token, complete, restart }: 
     const request = { path, throwOnError: true as const, signal: AbortSignal.timeout(20000) }
     try {
       if (entering || (resend && !password && !originalOtp)) {
-        if (!email) {
-          setStep('needs_email')
-          return
-        }
         const { data } = await submitPendingEmail({ ...request, body: { email } })
         setMasked(data.maskedEmail)
         const existing = data.nextStep === 'verify_existing_account'
@@ -139,7 +135,7 @@ export function EnterprisePendingChallenge({ realm, token, complete, restart }: 
                 : m['login.enterprise.verify']()}
           </span>
         </Button>
-        {!entering && (
+        {!entering && (password || originalOtp || !!email) && (
           <Button
             type="button"
             variant="outline"

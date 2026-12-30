@@ -1,4 +1,11 @@
-import { useState, useImperativeHandle, type Ref, type ReactNode } from 'react'
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  useImperativeHandle,
+  type Ref,
+  type ReactNode,
+} from 'react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { CheckCircle2, Circle, TriangleAlert } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -91,7 +98,7 @@ export function EnterpriseIdentityTab({ realmId, manage, leave }: Props) {
     <section className="space-y-5 text-sm [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:whitespace-normal [&_input]:min-h-11 [&_select]:h-11 [&_select]:w-full [&_select]:rounded-lg [&_select]:border [&_select]:bg-background [&_select]:px-3">
       <h2 className="text-lg font-semibold">{m['enterprise_identity.title']()}</h2>
       {!manage && <p role="status">{m['enterprise_identity.readonly']()}</p>}
-      <Read query={apps} back={() => window.history.back()}>
+      <Read query={apps} keepDraft={dirty} back={() => window.history.back()}>
         {(items) =>
           items.length === 0 ? (
             <p>{m['enterprise_identity.empty']()}</p>
@@ -119,7 +126,7 @@ export function EnterpriseIdentityTab({ realmId, manage, leave }: Props) {
                   </select>
                 </label>
                 {app && (
-                  <Read query={orgs} back={reset}>
+                  <Read query={orgs} keepDraft={dirty} back={reset}>
                     {(list) =>
                       list.length === 0 ? (
                         <p>{m['enterprise_identity.empty']()}</p>
@@ -146,7 +153,7 @@ export function EnterpriseIdentityTab({ realmId, manage, leave }: Props) {
                   </Read>
                 )}
               </div>
-              {selected && orgs.isSuccess && (
+              {selected && (orgs.isSuccess || dirty) && (
                 <Connections
                   key={JSON.stringify([app, org, manage])}
                   realm={realmId}
@@ -213,6 +220,13 @@ function Connections({
   const [results, setResults] = useState<
     Partial<Record<EnterpriseProtocol, { text: string; error?: boolean; check?: boolean }>>
   >({})
+  const mounted = useRef(false)
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const [revision, setRevision] = useState(0)
   const overview = useQuery(enterpriseConnectionsOptions(realm, clientAppId, orgId))
   const detail = useQuery(enterpriseDetailOptions(realm, clientAppId, orgId, protocol))
@@ -230,6 +244,7 @@ function Connections({
       overview.refetch({ throwOnError: true }),
       detail.refetch({ throwOnError: true }),
     ])
+    if (!mounted.current) return
     if (preserveDraft && dirty && detail.data?.version === latest.data?.version) return
     setRevision((v) => v + 1)
     setDirty(false)
@@ -240,6 +255,7 @@ function Connections({
     let checking = !operation
     try {
       if (operation) await operation()
+      if (!mounted.current) return
       checking = true
       await refresh(!operation)
       setResults((old) => ({

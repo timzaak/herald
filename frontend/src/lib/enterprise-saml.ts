@@ -7,9 +7,9 @@ export function parseMetadata(xml: string) {
   if (doc.doctype || doc.querySelector('parsererror') || idp.length !== 1) throw new Error()
   const idpEntityId = idp[0].parentElement?.getAttribute('entityID')
   const services = Array.from(idp[0].getElementsByTagNameNS('*', 'SingleSignOnService'))
-  const ssoUrl = (
-    services.find((s) => s.getAttribute('Binding')?.endsWith('HTTP-Redirect')) ?? services[0]
-  )?.getAttribute('Location')
+  const ssoUrl = services
+    .find((s) => s.getAttribute('Binding') === 'urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect')
+    ?.getAttribute('Location')
   const certificates = Array.from(idp[0].getElementsByTagNameNS('*', 'KeyDescriptor'))
     .filter((key) => !key.hasAttribute('use') || key.getAttribute('use') === 'signing')
     .flatMap((key) =>

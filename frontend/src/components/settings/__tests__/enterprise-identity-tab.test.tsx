@@ -9,7 +9,7 @@ import { server } from '@/test/mocks/server'
 import { SettingsPage } from '@/routes/$realmId/manage/settings'
 import { EnterpriseIdentityTab } from '../enterprise-identity-tab'
 import { enterprisePermissions } from '@/lib/enterprise-identity'
-import { parseCertificates } from '@/lib/enterprise-saml'
+import { parseCertificates, parseMetadata } from '@/lib/enterprise-saml'
 
 const grants = ['settings:view', 'orgs.view', 'settings.manage', 'orgs:manage']
 let permissions = grants
@@ -158,14 +158,40 @@ it('shows only redacted settings to readers', async () => {
   expect(await screen.findByText(/example.org\/scim/)).toBeVisible()
   expect(screen.queryByText('Issue token')).toBeNull()
 })
+it('preserves edits and the leave guard when reconnecting fails to refresh apps and orgs', async () => {
+  const client = await select()
+  fireEvent.change(screen.getByLabelText('IdP Entity ID'), { target: { value: 'unsaved' } })
+  server.use(
+    http.get(apps, () => HttpResponse.json({}, { status: 503 })),
+    http.get(apps + '/app/orgs', () => HttpResponse.json({}, { status: 503 }))
+  )
+  for (const queryKey of [
+    queryKeys.enterpriseApps('test-realm'),
+    queryKeys.enterpriseOrgs('test-realm', 'app'),
+  ]) {
+    await client.refetchQueries({ queryKey })
+    expect(client.getQueryState(queryKey)?.status).toBe('error')
+  }
+  await click(/SCIM 2.0/)
+  await click('Keep editing')
+  expect(screen.getByLabelText('IdP Entity ID')).toHaveValue('unsaved')
+})
+it('rejects IdP endpoints that cannot receive the backend redirect', () => {
+  expect(() =>
+    parseMetadata(
+      '<EntityDescriptor entityID="issuer"><IDPSSODescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST" Location="https://idp.example/post"/><KeyDescriptor><X509Certificate>sign</X509Certificate></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>'
+    )
+  ).toThrow()
+})
 it('imports signing keys only, confirms certificate removal and guards unsaved protocol changes', async () => {
   await select()
   fireEvent.change(screen.getByLabelText('Import IdP metadata'), {
     target: {
       value:
-        '<EntityDescriptor entityID="issuer"><IDPSSODescriptor><SingleSignOnService Location="https://idp.example/login"/><KeyDescriptor use="encryption"><X509Certificate>ignore</X509Certificate></KeyDescriptor><KeyDescriptor><X509Certificate>sign</X509Certificate></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>',
+        '<EntityDescriptor entityID="issuer"><IDPSSODescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example/login"/><KeyDescriptor use="encryption"><X509Certificate>ignore</X509Certificate></KeyDescriptor><KeyDescriptor><X509Certificate>sign</X509Certificate></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>',
     },
   })
+  expect(screen.queryByLabelText('NameID Format')).toBeNull()
   expect(screen.getByLabelText('IdP Entity ID')).toHaveValue('issuer')
   expect(screen.getByLabelText('SSO URL')).toHaveValue('https://idp.example/login')
   expect(screen.getByLabelText(/Signing certificates/)).toHaveValue(
@@ -330,7 +356,7 @@ it('creates a disabled SAML connection with the selected signing key and an init
   fireEvent.change(screen.getByLabelText('Import IdP metadata'), {
     target: {
       value:
-        '<EntityDescriptor entityID="issuer"><IDPSSODescriptor><SingleSignOnService Location="https://idp.example/login"/><KeyDescriptor><X509Certificate>' +
+        '<EntityDescriptor entityID="issuer"><IDPSSODescriptor><SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.example/login"/><KeyDescriptor><X509Certificate>' +
         encoded +
         '</X509Certificate></KeyDescriptor></IDPSSODescriptor></EntityDescriptor>',
     },

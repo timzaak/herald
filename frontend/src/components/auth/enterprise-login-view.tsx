@@ -28,7 +28,6 @@ interface Props {
   challenge?: string
   error?: string
   navigate: (url: string) => void
-  secondFactor: (token: string, factors: string[]) => void
   onSession: (tokens: { accessToken: string; refreshToken: string }) => Promise<void>
   turnstile?: TurnstileStatusResponse | null
 }
@@ -41,7 +40,6 @@ export function EnterpriseLoginView({
   challenge,
   error,
   navigate,
-  secondFactor,
   onSession,
   turnstile,
 }: Props) {
@@ -52,6 +50,7 @@ export function EnterpriseLoginView({
   const [feedback, setFeedback] = useState('')
   const [captcha, setCaptcha] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [completing, setCompleting] = useState(false)
   const live = useRef(true)
   useEffect(() => {
     live.current = true
@@ -83,21 +82,20 @@ export function EnterpriseLoginView({
   const complete = async (data: PendingCompleteResponse | OrgLdapLoginResponse) => {
     if (!live.current) return
     const step = 'nextStep' in data ? data.nextStep : data.status
-    if (step === 'needs_mfa') {
-      const temp =
-        'tempToken' in data ? data.tempToken : 'challengeToken' in data ? data.challengeToken : null
-      const factors =
-        'secondFactors' in data && Array.isArray(data.secondFactors)
-          ? data.secondFactors.filter((f) => f === 'passkey' || f === 'totp')
-          : []
-      if (typeof temp === 'string' && temp) return secondFactor(temp, factors)
-    } else if ('challengeToken' in data && data.challengeToken) {
+    if ('challengeToken' in data && data.challengeToken) {
       setToken(data.challengeToken)
       return
     } else if (step === 'completed' || step === 'authenticated') {
       if (data.redirectUrl) return navigate(data.redirectUrl)
-      if (client && data.accessToken && data.refreshToken)
-        return onSession({ accessToken: data.accessToken, refreshToken: data.refreshToken })
+      if (client && data.accessToken && data.refreshToken) {
+        setCompleting(true)
+        try {
+          await onSession({ accessToken: data.accessToken, refreshToken: data.refreshToken })
+          return
+        } finally {
+          setCompleting(false)
+        }
+      }
     }
     throw new Error()
   }
@@ -237,6 +235,7 @@ export function EnterpriseLoginView({
       )}
       <Button
         variant="ghost"
+        disabled={completing}
         onClick={() => {
           live.current = false
           setToken(undefined)

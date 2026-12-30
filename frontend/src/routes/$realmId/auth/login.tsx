@@ -229,11 +229,7 @@ export function LoginPage() {
   // navigation can end up holding different states), so buttons disable.
   const [oauthStartingProvider, setOauthStartingProvider] = useState<string | null>(null)
 
-  const {
-    data: publicConfig,
-    isLoading,
-    isError: configError,
-  } = useQuery(publicConfigQueryOptions(realmId))
+  const { data: publicConfig, isLoading } = useQuery(publicConfigQueryOptions(realmId))
   // Resolved Client App id used for both the password form's Turnstile status
   // and (when OTP mode is active) the OTP form. The Turnstile status endpoint
   // is clientId-keyed.
@@ -773,11 +769,7 @@ export function LoginPage() {
     )
   }
 
-  if (
-    !configError &&
-    publicConfig?.enterpriseIdentityEnabled === true &&
-    (org || challenge || enterpriseError)
-  ) {
+  if (publicConfig?.enterpriseIdentityEnabled === true && (org || challenge || enterpriseError)) {
     return (
       <AuthPageWrapper whiteLabel={whiteLabel} realmName={publicConfig.realmName}>
         <EnterpriseLoginView
@@ -791,7 +783,6 @@ export function LoginPage() {
           error={enterpriseError}
           turnstile={turnstileStatus}
           navigate={navigateExternally}
-          secondFactor={routeSecondFactor}
           onSession={async (tokens) => {
             const { redirectPath } = await completeLoginAfterOneTap(realmId, tokens, clientId)
             await navigateAfterLoginSuccess(redirectPath)

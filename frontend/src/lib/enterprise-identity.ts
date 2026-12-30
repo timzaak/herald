@@ -12,6 +12,7 @@ export function enterprisePermissions(enabled: boolean, permissions?: string[]) 
 }
 
 const messages = new Map<string, () => string>([
+  ['Second factor required', () => m['login.enterprise.mfaRequired']()],
   ['enterprise_identity_disabled', () => m['enterprise_identity.enterprise_identity_disabled']()],
   ['no_login_method_available', () => m['enterprise_identity.no_login_method_available']()],
   ['login_method_conflict', () => m['enterprise_identity.login_method_conflict']()],

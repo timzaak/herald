@@ -175,7 +175,6 @@ export function EnterpriseSamlForm({ data, manage, save, markDirty, ask }: Props
   const fields = {
     idpEntityId: 'IdP Entity ID',
     ssoUrl: 'SSO URL',
-    nameIdFormat: 'NameID Format',
     stableIdAttribute: m['enterprise_identity.stable'](),
     emailAttribute: m['settings.ldap.mail_attribute_label'](),
     displayNameAttribute: m['settings.ldap.display_name_attribute_label'](),

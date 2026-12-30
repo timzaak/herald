@@ -243,7 +243,7 @@ export function SettingsPage() {
       : 'general'
   )
   const config = useQuery(publicConfigQueryOptions(realmId))
-  const enabled = config.isSuccess && config.data?.enterpriseIdentityEnabled === true
+  const enabled = config.data?.enterpriseIdentityEnabled === true
   const enterprise = enterprisePermissions(enabled, auth.permissions)
   const leave = useRef<((action: () => void) => void) | null>(null)
   const denied = enabled && activeTab === 'enterprise-identity' && !enterprise.view
@@ -254,6 +254,7 @@ export function SettingsPage() {
 
   const {
     data: configs = [],
+    isLoadingError,
     isLoading,
     error,
     refetch,
@@ -625,7 +626,7 @@ export function SettingsPage() {
     return <div>{m['settings.config_loading']()}</div>
   }
 
-  if (error) {
+  if (error && (isLoadingError || activeTab !== 'enterprise-identity' || !enterprise.view)) {
     // Page-level error with retry; the toast lives in an effect-free form —
     // a toast inside this render branch would fire again on every re-render.
     return (
