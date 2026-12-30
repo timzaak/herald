@@ -1,17 +1,19 @@
 
 import { test as base, type Page } from '@playwright/test'
-import { UnifiedLogger } from 'playwright-unified-logger'
+import { UnifiedLogger, type NetworkLoggerOptions } from 'playwright-unified-logger'
 import { verifyTestEnvironment } from '../helpers/environment-setup'
 import { loginAsAdmin } from '../helpers/auth'
 import { LoginPage } from '../pages/login-page'
 
 export const test = base.extend<{
+  networkOptions: NetworkLoggerOptions
   demoLogger: UnifiedLogger
   authenticatedPage: Page
   testStartTime: number
 }>({
-  demoLogger: async ({ page }, use, testInfo) => {
-    const logger = new UnifiedLogger(page, testInfo.title)
+  networkOptions: [{}, { option: true }],
+  demoLogger: async ({ page, networkOptions }, use, testInfo) => {
+    const logger = new UnifiedLogger(page, testInfo.title, { network: networkOptions })
     await use(logger)
     logger.printSummary('[Demo] Test Summary')
     await logger.finalize()

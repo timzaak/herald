@@ -40,6 +40,8 @@ pub struct EnterprisePendingChallenge {
     pub connection_id: Uuid,
     pub connection_version: i32,
     pub scim_user_id: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub second_factors: Vec<String>,
     pub asserted_email: Option<String>,
     pub display_name: Option<String>,
     pub status: String,
@@ -77,6 +79,8 @@ pub struct PendingStatusResponse {
     pub status: String,
     pub org_display_name: Option<String>,
     pub masked_email: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub second_factors: Vec<String>,
     pub email_required: bool,
     pub protocol: EnterpriseProtocol,
 }
@@ -113,6 +117,8 @@ pub struct VerifyExistingAccountRequest {
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingCompleteResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub challenge_token: Option<String>,
     pub next_step: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access_token: Option<String>,
@@ -277,7 +283,7 @@ pub async fn resolve_enterprise_identity(
         .await
         .map_err(|e| ApiError::internal(format!("scim status check failed: {e}")))?;
 
-    if scim_ever_enabled {
+    let linked = if scim_ever_enabled {
         let scim_user = state
             .enterprise_identity_repo
             .find_scim_user_for_login(org_id, external_subject)
@@ -341,6 +347,7 @@ pub async fn resolve_enterprise_identity(
                 connection_version: connection.version,
                 scim_user_id: Some(su.id),
                 external_subject: external_subject.to_string(),
+                second_factors: vec![],
                 asserted_email: su.directory_email.clone(),
                 display_name: su.display_name.clone(),
                 status: "needs_existing_account_verification".to_string(),
@@ -363,42 +370,58 @@ pub async fn resolve_enterprise_identity(
             });
         };
 
-        require_login_gates(state, realm_id, client_app_id, uid).await?;
+        Some((uid, Some(su)))
+    } else {
+        linked_user_id.map(|uid| (uid, None))
+    };
 
-        state
-            .enterprise_identity_repo
-            .create_identity_link(
-                realm_id,
+    if let Some((uid, directory)) = linked {
+        let (user, second_factors) = login_gates(state, realm_id, client_app_id, uid).await?;
+        if !second_factors.is_empty() {
+            let challenge = EnterprisePendingChallenge {
+                realm_id: realm_id.to_string(),
                 client_app_id,
                 org_id,
+                org_display_name,
                 protocol,
-                external_subject,
-                uid,
-                su.directory_email.as_deref(),
-                su.display_name.as_deref(),
-            )
-            .await
-            .map_err(|_| ApiError::conflict("Identity link failed"))?;
-
+                connection_id: connection.id,
+                connection_version: connection.version,
+                scim_user_id: directory.as_ref().map(|su| su.id),
+                external_subject: external_subject.to_string(),
+                asserted_email,
+                display_name,
+                status: "needs_linked_mfa".into(),
+                second_factors,
+                target_email: Some(normalize_email(&user.email)),
+                target_user_id: Some(uid),
+                oauth_client_id,
+                redirect_uri,
+                state: oauth_state,
+            };
+            let token = start_mfa(state, &challenge).await?;
+            return Ok(EnterpriseResolveOutcome::PendingChallenge {
+                token,
+                status: challenge.status,
+            });
+        }
+        if let Some(su) = directory {
+            state
+                .enterprise_identity_repo
+                .create_identity_link(
+                    realm_id,
+                    client_app_id,
+                    org_id,
+                    protocol,
+                    external_subject,
+                    uid,
+                    su.directory_email.as_deref(),
+                    su.display_name.as_deref(),
+                )
+                .await
+                .map_err(|_| ApiError::conflict("Identity link failed"))?;
+        }
         emit_login_audit(state, realm_id, org_id, protocol, Some(uid), true, None).await;
         return Ok(EnterpriseResolveOutcome::Authenticated { user_id: uid });
-    }
-
-    if let Some(link) = existing_link {
-        require_login_gates(state, realm_id, client_app_id, link.user_id).await?;
-        emit_login_audit(
-            state,
-            realm_id,
-            org_id,
-            protocol,
-            Some(link.user_id),
-            true,
-            None,
-        )
-        .await;
-        return Ok(EnterpriseResolveOutcome::Authenticated {
-            user_id: link.user_id,
-        });
     }
 
     let norm_email = asserted_email
@@ -435,6 +458,7 @@ pub async fn resolve_enterprise_identity(
         connection_version: connection.version,
         scim_user_id: None,
         external_subject: external_subject.to_string(),
+        second_factors: vec![],
         asserted_email: norm_email.clone(),
         display_name,
         status: status.clone(),
@@ -514,13 +538,26 @@ async fn load_pending(
             .ok_or_else(denied)?;
         if Some(su.id) != ch.scim_user_id
             || !su.active
-            || !su.pending_link_conflict
-            || su.directory_email != ch.target_email
+            || if ch.status == "needs_linked_mfa" {
+                su.pending_link_conflict || su.linked_user_id != ch.target_user_id
+            } else {
+                !su.pending_link_conflict || su.directory_email != ch.target_email
+            }
         {
             return Err(denied());
         }
     } else if ch.scim_user_id.is_some() {
         return Err(denied());
+    }
+    if ch.status == "needs_linked_mfa" && ch.scim_user_id.is_none() {
+        let link = repo
+            .find_link_by_subject(ch.org_id, ch.protocol, &ch.external_subject)
+            .await
+            .map_err(|_| denied())?
+            .ok_or_else(denied)?;
+        if Some(link.user_id) != ch.target_user_id {
+            return Err(denied());
+        }
     }
     Ok(ch)
 }
@@ -595,12 +632,12 @@ async fn consume_pending_otp(
     Ok(consumed.as_deref() == Some(candidate.as_bytes()))
 }
 
-async fn require_login_gates(
+async fn login_gates(
     state: &AppState,
     realm: &str,
     app: Uuid,
     id: Uuid,
-) -> Result<User, ApiError> {
+) -> Result<(User, Vec<String>), ApiError> {
     use herald_core::domain::user_totp::UserTotpRepository;
     use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
     let user = state.user_repository.get_user_by_id(id).await?;
@@ -612,19 +649,22 @@ async fn require_login_gates(
     let totp = PostgresUserTotpRepository::new(state.db.clone())
         .get_config_by_user_id(id)
         .await?;
-    if totp.is_some_and(|t| t.enabled)
-        || crate::passkey_rp::login_second_factor_has_passkey(
-            state,
-            realm,
-            id,
-            &axum::http::HeaderMap::new(),
-            Some(app),
-        )
-        .await?
-    {
-        return Err(ApiError::forbidden("Second factor required"));
+    let mut factors = Vec::new();
+    if totp.is_some_and(|t| t.enabled) {
+        factors.push("totp".into());
     }
-    Ok(user)
+    if crate::passkey_rp::login_second_factor_has_passkey(
+        state,
+        realm,
+        id,
+        &axum::http::HeaderMap::new(),
+        Some(app),
+    )
+    .await?
+    {
+        factors.push("passkey".into());
+    }
+    Ok((user, factors))
 }
 
 pub(crate) async fn oauth_redirect(
@@ -687,7 +727,7 @@ pub async fn issue_enterprise_browser_token(
     user_id: Uuid,
     client_id: Option<&str>,
     protocol: EnterpriseProtocol,
-) -> Result<(String, String), ApiError> {
+) -> Result<crate::browser_token::BrowserTokenResponse, ApiError> {
     let user = state
         .user_repository
         .get_user_by_id(user_id)
@@ -713,17 +753,34 @@ pub async fn issue_enterprise_browser_token(
         .await
         .map_err(|e| ApiError::internal(format!("create browser token failed: {e}")))?;
     crate::consent_gate::record_enterprise_login_consent(state, realm_id, user_id).await;
-    Ok((tokens.access_token, tokens.refresh_token))
+    Ok(tokens.into())
 }
 
-async fn finalize_pending_login(
+async fn consume_pending(
     state: &AppState,
     token: &str,
     challenge: &EnterprisePendingChallenge,
-    user_id: Uuid,
-) -> Result<PendingCompleteResponse, ApiError> {
-    let user =
-        require_login_gates(state, &challenge.realm_id, challenge.client_app_id, user_id).await?;
+) -> Result<(), ApiError> {
+    let consumed = state
+        .cache
+        .get_del(&pending_cache_key(token))
+        .await
+        .map_err(|_| ApiError::internal("Challenge consumption failed"))?;
+    let expected =
+        serde_json::to_vec(challenge).map_err(|_| ApiError::internal("Invalid challenge"))?;
+    if consumed.as_deref() != Some(expected.as_slice()) {
+        return Err(ApiError::conflict("Challenge expired or changed"));
+    }
+    Ok(())
+}
+
+async fn complete_link<'a>(
+    state: &AppState,
+    token: &str,
+    challenge: &'a EnterprisePendingChallenge,
+    user: &User,
+) -> Result<&'a str, ApiError> {
+    let user_id = user.id;
     if challenge.target_email.as_deref() != Some(normalize_email(&user.email).as_str()) {
         return Err(ApiError::forbidden(
             error_codes::ENTERPRISE_ORG_ACCESS_DENIED,
@@ -757,77 +814,226 @@ async fn finalize_pending_login(
         )
         .await?;
     }
-    let consumed = state
-        .cache
-        .get_del(&pending_cache_key(token))
-        .await
-        .map_err(|_| ApiError::internal("Challenge consumption failed"))?;
-    let expected =
-        serde_json::to_vec(challenge).map_err(|_| ApiError::internal("Invalid challenge"))?;
-    if consumed.as_deref() != Some(expected.as_slice()) {
-        return Err(ApiError::conflict("Challenge expired or changed"));
+    consume_pending(state, token, challenge).await?;
+    if challenge.status != "needs_linked_mfa" || challenge.scim_user_id.is_some() {
+        state
+            .enterprise_identity_repo
+            .create_identity_link(
+                &challenge.realm_id,
+                challenge.client_app_id,
+                challenge.org_id,
+                challenge.protocol,
+                &challenge.external_subject,
+                user_id,
+                challenge.target_email.as_deref(),
+                challenge.display_name.as_deref(),
+            )
+            .await
+            .map_err(|e| ApiError::conflict(format!("{}: {e}", e.error_code())))?;
     }
-    state
-        .enterprise_identity_repo
-        .create_identity_link(
-            &challenge.realm_id,
-            challenge.client_app_id,
-            challenge.org_id,
-            challenge.protocol,
-            &challenge.external_subject,
-            user_id,
-            challenge.target_email.as_deref(),
-            challenge.display_name.as_deref(),
-        )
-        .await
-        .map_err(|e| ApiError::conflict(format!("{}: {e}", e.error_code())))?;
+    Ok(client_id)
+}
 
-    if let (Some(uri), Some(nonce)) = (&challenge.redirect_uri, &challenge.state) {
-        let url = oauth_redirect(
-            state,
-            &challenge.realm_id,
-            client_id,
-            uri,
-            nonce,
-            user_id,
-            challenge.protocol,
-        )
-        .await?;
-        return Ok(PendingCompleteResponse {
-            next_step: "completed".into(),
-            access_token: None,
-            refresh_token: None,
-            redirect_url: Some(url),
-            masked_email: Some(mask_email(&user.email)),
-        });
+async fn start_mfa(state: &AppState, ch: &EnterprisePendingChallenge) -> Result<String, ApiError> {
+    let token = generate_token();
+    let session = serde_json::json!({
+        "flow": "enterprise", "client_ip": "", "user_id": ch.target_user_id,
+        "realm_id": ch.realm_id, "client_app_id": ch.client_app_id, "client_id": ch.oauth_client_id,
+    });
+    // The two cache keys are independent; either failing aborts the start.
+    tokio::try_join!(save_pending(state, &token, ch), async {
+        state
+            .cache
+            .set_ex(
+                &format!("totp:temp:{token}"),
+                session.to_string().into_bytes(),
+                300,
+            )
+            .await
+            .map_err(|_| ApiError::internal("Cannot start enterprise second factor"))
+    },)?;
+    Ok(token)
+}
+
+pub(crate) enum EnterpriseCompletion {
+    Redirect(String),
+    Tokens(crate::browser_token::BrowserTokenResponse),
+}
+
+async fn complete_enterprise_session(
+    state: &AppState,
+    realm: &str,
+    client: &str,
+    user_id: Uuid,
+    redirect_uri: Option<&String>,
+    oauth_state: Option<&String>,
+    protocol: EnterpriseProtocol,
+) -> Result<EnterpriseCompletion, ApiError> {
+    if let (Some(uri), Some(nonce)) = (redirect_uri, oauth_state) {
+        let url = oauth_redirect(state, realm, client, uri, nonce, user_id, protocol).await?;
+        Ok(EnterpriseCompletion::Redirect(url))
+    } else {
+        Ok(EnterpriseCompletion::Tokens(
+            issue_enterprise_browser_token(state, realm, user_id, Some(client), protocol).await?,
+        ))
     }
-    let (access_token, refresh_token) = issue_enterprise_browser_token(
+}
+
+/// Unlike `login_gates`: probes only the claimed factor — probing the other
+/// listed factor is redundant I/O on the login completion path.
+async fn finish_gates(
+    state: &AppState,
+    realm: &str,
+    app: Uuid,
+    id: Uuid,
+    factor: &str,
+) -> Result<User, ApiError> {
+    let user = state.user_repository.get_user_by_id(id).await?;
+    if user.realm_id != realm || !user.is_active() {
+        return Err(ApiError::forbidden(
+            error_codes::ENTERPRISE_ORG_ACCESS_DENIED,
+        ));
+    }
+    let enabled = if factor == "passkey" {
+        crate::passkey_rp::login_second_factor_has_passkey(
+            state,
+            realm,
+            id,
+            &axum::http::HeaderMap::new(),
+            Some(app),
+        )
+        .await?
+    } else {
+        use herald_core::domain::user_totp::UserTotpRepository;
+        use herald_core::infrastructure::user_totp::PostgresUserTotpRepository;
+        PostgresUserTotpRepository::new(state.db.clone())
+            .get_config_by_user_id(id)
+            .await?
+            .is_some_and(|t| t.enabled)
+    };
+    if !enabled {
+        return Err(ApiError::forbidden(
+            error_codes::ENTERPRISE_ORG_ACCESS_DENIED,
+        ));
+    }
+    Ok(user)
+}
+
+pub(crate) async fn finish_mfa(
+    state: &AppState,
+    token: &str,
+    user_id: Uuid,
+    realm: &str,
+    app: Uuid,
+    factor: &str,
+) -> Result<EnterpriseCompletion, ApiError> {
+    if !state.enterprise_identity_enabled {
+        return Err(ApiError::not_found(
+            error_codes::ENTERPRISE_IDENTITY_DISABLED,
+        ));
+    }
+    let ch = load_pending(state, token).await?;
+    let user = finish_gates(state, realm, app, user_id, factor).await?;
+    if ch.target_user_id != Some(user_id)
+        || ch.realm_id != realm
+        || ch.client_app_id != app
+        || !ch.second_factors.iter().any(|f| f == factor)
+    {
+        return Err(ApiError::forbidden(
+            error_codes::ENTERPRISE_ORG_ACCESS_DENIED,
+        ));
+    }
+    let client = complete_link(state, token, &ch, &user).await?;
+    let outcome = complete_enterprise_session(
         state,
-        &challenge.realm_id,
+        realm,
+        client,
         user_id,
-        challenge.oauth_client_id.as_deref(),
-        challenge.protocol,
+        ch.redirect_uri.as_ref(),
+        ch.state.as_ref(),
+        ch.protocol,
     )
     .await?;
-
     emit_login_audit(
         state,
-        &challenge.realm_id,
-        challenge.org_id,
-        challenge.protocol,
+        realm,
+        ch.org_id,
+        ch.protocol,
         Some(user_id),
         true,
         None,
     )
     .await;
+    Ok(outcome)
+}
 
-    Ok(PendingCompleteResponse {
-        next_step: "completed".to_string(),
-        access_token: Some(access_token),
-        refresh_token: Some(refresh_token),
-        redirect_url: challenge.redirect_uri.clone(),
-        masked_email: Some(mask_email(&user.email)),
-    })
+async fn finalize_pending_login(
+    state: &AppState,
+    token: &str,
+    challenge: &EnterprisePendingChallenge,
+    user_id: Uuid,
+) -> Result<PendingCompleteResponse, ApiError> {
+    let (user, factors) =
+        login_gates(state, &challenge.realm_id, challenge.client_app_id, user_id).await?;
+    if !factors.is_empty() {
+        // The challenge link may have been shared; it must not become a
+        // credential for the account the user just proved they own.
+        consume_pending(state, token, challenge).await?;
+        let mut mfa = challenge.clone();
+        mfa.status = "needs_mfa".into();
+        mfa.target_user_id = Some(user_id);
+        mfa.second_factors = factors;
+        return Ok(PendingCompleteResponse {
+            challenge_token: Some(start_mfa(state, &mfa).await?),
+            next_step: mfa.status,
+            access_token: None,
+            refresh_token: None,
+            redirect_url: None,
+            masked_email: None,
+        });
+    }
+    let client_id = complete_link(state, token, challenge, &user).await?;
+    match complete_enterprise_session(
+        state,
+        &challenge.realm_id,
+        client_id,
+        user_id,
+        challenge.redirect_uri.as_ref(),
+        challenge.state.as_ref(),
+        challenge.protocol,
+    )
+    .await?
+    {
+        EnterpriseCompletion::Redirect(url) => Ok(PendingCompleteResponse {
+            challenge_token: None,
+            next_step: "completed".into(),
+            access_token: None,
+            refresh_token: None,
+            redirect_url: Some(url),
+            masked_email: Some(mask_email(&user.email)),
+        }),
+        EnterpriseCompletion::Tokens(tokens) => {
+            emit_login_audit(
+                state,
+                &challenge.realm_id,
+                challenge.org_id,
+                challenge.protocol,
+                Some(user_id),
+                true,
+                None,
+            )
+            .await;
+
+            Ok(PendingCompleteResponse {
+                challenge_token: None,
+                next_step: "completed".to_string(),
+                access_token: Some(tokens.access_token),
+                refresh_token: Some(tokens.refresh_token),
+                redirect_url: challenge.redirect_uri.clone(),
+                masked_email: Some(mask_email(&user.email)),
+            })
+        }
+    }
 }
 
 #[utoipa::path(
@@ -905,6 +1111,7 @@ pub async fn get_pending_status(
     }
     let ch = load_pending(&state, &challenge_token).await?;
     Ok(ApiResult::ok(PendingStatusResponse {
+        second_factors: ch.second_factors,
         email_required: ch.status == "needs_email",
         masked_email: ch.target_email.as_deref().map(mask_email),
         status: ch.status,
@@ -932,6 +1139,9 @@ pub async fn submit_pending_email(
         ));
     }
     let mut ch = load_pending(&state, &challenge_token).await?;
+    if !ch.second_factors.is_empty() {
+        return Err(ApiError::bad_request("Already awaiting second factor"));
+    }
     if ch.scim_user_id.is_some() {
         return Err(ApiError::bad_request("Directory email cannot be changed"));
     }
@@ -1064,6 +1274,7 @@ pub async fn verify_existing_account(
         "send_existing_otp" => {
             send_pending_otp(&state, &ch.realm_id, &challenge_token, &email).await?;
             Ok(ApiResult::ok(PendingCompleteResponse {
+                challenge_token: None,
                 next_step: "verify_existing_otp".to_string(),
                 access_token: None,
                 refresh_token: None,

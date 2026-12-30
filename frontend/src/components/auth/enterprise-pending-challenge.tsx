@@ -17,9 +17,16 @@ interface Props {
   realm: string
   token: string
   complete: (data: PendingCompleteResponse) => Promise<void>
+  onSecondFactorRequired: (tempToken: string, factors: string[]) => void
   restart: () => void
 }
-export function EnterprisePendingChallenge({ realm, token, complete, restart }: Props) {
+export function EnterprisePendingChallenge({
+  realm,
+  token,
+  complete,
+  restart,
+  onSecondFactorRequired,
+}: Props) {
   const query = useQuery(enterprisePendingOptions(realm, token))
   const [step, setStep] = useState<string>()
   const [email, setEmail] = useState('')
@@ -33,6 +40,10 @@ export function EnterprisePendingChallenge({ realm, token, complete, restart }: 
     return () => clearTimeout(timer)
   }, [wait])
   const current = step ?? query.data?.status
+  const factors = query.data?.secondFactors
+  useEffect(() => {
+    if (factors?.length) onSecondFactorRequired(token, factors)
+  }, [factors, token, onSecondFactorRequired])
   const entering = current === 'needs_email'
   const password = current === 'needs_existing_account_verification'
   const originalOtp = current === 'verify_existing_otp'
@@ -77,7 +88,7 @@ export function EnterprisePendingChallenge({ realm, token, complete, restart }: 
       setBusy(false)
     }
   }
-  if (query.isPending) return <p role="status">{m['common.loading']()}</p>
+  if (query.isPending || factors?.length) return <p role="status">{m['common.loading']()}</p>
   if (query.isError)
     return (
       <>

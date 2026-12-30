@@ -37,6 +37,9 @@ jobs:
         working-directory: demo
         run: npm ci
 
+      - name: Install SAML test tools
+        run: sudo apt-get update && sudo apt-get install -y openssl xmlsec1
+
       - name: Install Playwright browsers
         working-directory: demo
         run: npx playwright install --with-deps chromium

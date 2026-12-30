@@ -49,6 +49,10 @@ export default defineConfig(({ command }) => ({
     host: true,
     allowedHosts: ['.ngrok-free.app', 'local.fornetcode.com'],
     proxy: {
+      '/scim/v2': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,

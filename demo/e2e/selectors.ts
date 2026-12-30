@@ -1,4 +1,11 @@
 export const SELECTORS = {
+  enterprise: {
+    mfa: '[data-testid="totp-verification-form"]',
+    settings: '[role="tabpanel"] section:has(select)',
+    scim: '[role="tabpanel"] section:has(fieldset select)',
+    login: '[data-testid="auth-page-root"] section:has(> h1)',
+    challenge: '[data-testid="auth-page-root"] section:has(input[name="challenge"])',
+  },
   login: {
     container: '[data-testid="login-card"], [data-testid="login-container"]',
     title: '[data-testid="login-title"]',

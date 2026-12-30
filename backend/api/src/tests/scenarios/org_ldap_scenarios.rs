@@ -34,7 +34,7 @@ fn router_with_org_ldap(
     (router, arc_state)
 }
 
-async fn seed_org_with_ldap(ctx: &TestContext, client_id: &str) -> (Uuid, Uuid) {
+pub(super) async fn seed_org_with_ldap(ctx: &TestContext, client_id: &str) -> (Uuid, Uuid) {
     let owner_id: Uuid = sqlx::query_scalar(
         "INSERT INTO account (realm_id, email, password, status, email_verified)
          VALUES ($1, $2, NULL, 1, TRUE) RETURNING id",
@@ -252,9 +252,17 @@ async fn org_ldap_login_succeeds_for_linked_user_and_returns_503_without_fallbac
         "only the changed agreement should be recorded"
     );
 
-    publish().await;
-    sqlx::query("INSERT INTO user_totp_config (user_id, realm_id, secret_hash, enabled) VALUES ($1,$2,'test',TRUE)")
-        .bind(bob_uid).bind(&ctx._realm_id).execute(&state.pool).await.unwrap();
+    let latest = publish().await;
+    super::user_passkey_scenarios::setup_realm_totp_config(ctx, true, false).await;
+    let session =
+        super::user_passkey_scenarios::create_session(ctx, "bob@acme.example", "ignored-pw").await;
+    let (_, backup_codes) =
+        crate::tests::helpers::auth_helpers::enable_totp_for_session(ctx, &session, "ignored-pw")
+            .await;
+    let code = backup_codes
+        .first()
+        .expect("TOTP setup should return backup codes")
+        .as_str();
     let req = Request::post(format!(
         "/api/auth/org-ldap/{}/{org_id}/login",
         ctx._realm_id
@@ -264,15 +272,33 @@ async fn org_ldap_login_succeeds_for_linked_user_and_returns_503_without_fallbac
         json!({"clientId":client_id,"username":"bob","password":"corp-password"}).to_string(),
     ))
     .unwrap();
-    assert_eq!(
-        router.clone().oneshot(req).await.unwrap().status(),
-        StatusCode::FORBIDDEN
-    );
-
+    let response = router.clone().oneshot(req).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let pending: serde_json::Value = response_json(response).await;
+    assert!(pending.get("accessToken").is_none());
+    assert!(pending.get("redirectUrl").is_none());
+    let token = pending["challengeToken"].as_str().unwrap();
     assert_eq!(
         current_tos().await.unwrap(),
         updated,
-        "MFA failure must not record consent"
+        "MFA must precede consent"
+    );
+    let verify = || {
+        Request::post(format!("/api/auth/{}/login/verify-totp", ctx._realm_id))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                json!({"tempToken":token, "backupCode":code}).to_string(),
+            ))
+            .unwrap()
+    };
+    let response = router.clone().oneshot(verify()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let completed: serde_json::Value = response_json(response).await;
+    assert!(completed["accessToken"].is_string());
+    assert_eq!(current_tos().await.unwrap(), latest);
+    assert_eq!(
+        router.clone().oneshot(verify()).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
     );
 
     ldap_auth.set_state(MockLdapState {

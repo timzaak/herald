@@ -39,3 +39,6 @@ cname_target = "custom.demo.herald.local"
 # Token signatures.
 [google_oauth]
 jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
+
+[enterprise_identity]
+enabled = true

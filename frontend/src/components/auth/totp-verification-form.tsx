@@ -24,11 +24,7 @@ import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
 
 const totpCodeSchema = z.object({
-  code: z.string().length(6, 'Code must be 6 digits'),
-})
-
-const backupCodeSchema = z.object({
-  code: z.string().length(8, 'Code must be 8 characters'),
+  code: z.string().regex(/^\d{6}$/, 'Code must be 6 digits'),
 })
 
 interface TotpVerificationFormProps {
@@ -42,7 +38,6 @@ type CodeType = 'totp' | 'backup'
 
 const MAX_ATTEMPTS = 5
 const TOTP_CODE_LENGTH = 6
-const BACKUP_CODE_LENGTH = 8
 const LOCKED_MESSAGE = 'Too many failed attempts. Please try again in 15 minutes.'
 
 function isConsentRequired(response: {
@@ -85,15 +80,15 @@ export function TotpVerificationForm({
   })
 
   const backupForm = useAppForm({
-    schema: backupCodeSchema,
+    schema: totpCodeSchema,
     defaultValues: { code: '' },
     onSubmit: async ({ value }) => {
       if (attempts >= MAX_ATTEMPTS) return
       setError(null)
-      setLastSubmitted({ code: '', backupCode: value.code.toUpperCase() })
+      setLastSubmitted({ code: '', backupCode: value.code })
       verifyMutation.mutate({
         code: '',
-        backupCode: value.code.toUpperCase(),
+        backupCode: value.code,
       })
     },
   })
@@ -129,21 +124,19 @@ export function TotpVerificationForm({
   })
 
   const currentForm = codeType === 'backup' ? backupForm : totpForm
-  const codeLength = codeType === 'backup' ? BACKUP_CODE_LENGTH : TOTP_CODE_LENGTH
   const remainingAttempts = MAX_ATTEMPTS - attempts
   const isLocked = attempts >= MAX_ATTEMPTS
 
   const handleCodeChange = useCallback(
     (value: string) => {
-      const processedValue = codeType === 'backup' ? value.toUpperCase() : value
-      currentForm.setFieldValue('code', processedValue)
+      currentForm.setFieldValue('code', value)
 
-      if (processedValue.length === codeLength && !verifyMutation.isPending && !isLocked) {
+      if (value.length === TOTP_CODE_LENGTH && !verifyMutation.isPending && !isLocked) {
         setError(null)
         currentForm.handleSubmit()
       }
     },
-    [codeType, codeLength, currentForm, verifyMutation.isPending, isLocked]
+    [currentForm, verifyMutation.isPending, isLocked]
   )
 
   const switchToBackupCode = useCallback(() => {
@@ -157,18 +150,6 @@ export function TotpVerificationForm({
     setError(null)
     totpForm.reset()
   }, [totpForm])
-
-  const getInputType = useCallback((): 'text' | 'numeric' => {
-    return codeType === 'backup' ? 'text' : 'numeric'
-  }, [codeType])
-
-  const getInputPattern = useCallback((): string => {
-    return codeType === 'backup' ? '[A-Z0-9]{8}' : '[0-9]{6}'
-  }, [codeType])
-
-  const getPlaceholder = useCallback((): string => {
-    return codeType === 'backup' ? 'XXXXXXXX' : '000000'
-  }, [codeType])
 
   const getLabelText = useCallback((): string => {
     return codeType === 'backup' ? 'Backup Code' : 'Verification Code'
@@ -290,15 +271,16 @@ export function TotpVerificationForm({
                     <Label htmlFor="code">{getLabelText()}</Label>
                     <Input
                       id="code"
-                      type={getInputType()}
-                      inputMode={getInputType()}
-                      pattern={getInputPattern()}
-                      maxLength={codeLength}
+                      className="min-h-11"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      maxLength={TOTP_CODE_LENGTH}
                       value={field.state.value ?? ''}
                       onChange={(e) => handleCodeChange(e.target.value)}
                       disabled={isLocked || verifyMutation.isPending}
                       data-testid="totp-verification-code-input"
-                      placeholder={getPlaceholder()}
+                      placeholder="000000"
                       autoFocus
                       {...fieldErrorAriaProps(
                         'code',
@@ -324,7 +306,7 @@ export function TotpVerificationForm({
           <button
             type="button"
             onClick={switchToBackupCode}
-            className="text-sm text-primary hover:underline"
+            className="min-h-11 text-sm text-primary hover:underline"
             data-testid="totp-use-backup-code-link"
           >
             Use a backup code instead
@@ -335,7 +317,7 @@ export function TotpVerificationForm({
           <button
             type="button"
             onClick={switchToTotpCode}
-            className="text-sm text-primary hover:underline"
+            className="min-h-11 text-sm text-primary hover:underline"
             data-testid="totp-use-totp-code-link"
           >
             Use TOTP code instead
@@ -353,7 +335,7 @@ export function TotpVerificationForm({
             type="button"
             variant="ghost"
             onClick={onBack}
-            className="w-full"
+            className="min-h-11 w-full"
             data-testid="totp-verification-back-button"
           >
             <RefreshCw className="mr-2 h-4 w-4" />

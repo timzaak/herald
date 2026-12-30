@@ -28,6 +28,7 @@ interface Props {
   challenge?: string
   error?: string
   navigate: (url: string) => void
+  onSecondFactorRequired: (tempToken: string, factors: string[]) => void
   onSession: (tokens: { accessToken: string; refreshToken: string }) => Promise<void>
   turnstile?: TurnstileStatusResponse | null
 }
@@ -41,6 +42,7 @@ export function EnterpriseLoginView({
   error,
   navigate,
   onSession,
+  onSecondFactorRequired,
   turnstile,
 }: Props) {
   const [token, setToken] = useState(challenge)
@@ -117,8 +119,10 @@ export function EnterpriseLoginView({
     <section className="grid min-w-0 w-full gap-4 [overflow-wrap:anywhere] [&_button]:min-h-11 [&_button]:min-w-11 [&_button]:whitespace-normal [&_input]:min-h-11">
       {token && !failure ? (
         <EnterprisePendingChallenge
+          key={token}
           realm={realm}
           token={token}
+          onSecondFactorRequired={onSecondFactorRequired}
           complete={complete}
           restart={restart}
         />

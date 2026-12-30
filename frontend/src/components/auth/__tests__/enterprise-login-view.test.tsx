@@ -21,6 +21,7 @@ const status = base + '/enterprise/acme/team/status'
 const pending = base + '/enterprise/pending/one'
 const navigate = vi.fn()
 const onSession = vi.fn()
+const secondFactor = vi.fn()
 const search = {
   oauthClientId: 'reports',
   redirectUri: 'https://reports.example/finish',
@@ -40,6 +41,7 @@ function show(challenge?: string, error?: string) {
         search={search}
         navigate={navigate}
         onSession={onSession}
+        onSecondFactorRequired={secondFactor}
       />
     </QueryClientProvider>
   )
@@ -191,7 +193,7 @@ it('does not advance on delivery failure and only completes after email verifica
     expect(navigate).toHaveBeenCalledWith('https://reports.example/finish?code=ok')
   )
 })
-it('directs MFA-protected accounts to standard sign-in without authorizing', async () => {
+it('continues with the rotated MFA handle after account proof, before issuing a session', async () => {
   const methods: string[] = []
   server.use(
     http.get(pending, () =>
@@ -206,8 +208,11 @@ it('directs MFA-protected accounts to standard sign-in without authorizing', asy
       if (method === 'password') return HttpResponse.json({ status: 401 }, { status: 401 })
       return method === 'send_existing_otp'
         ? HttpResponse.json({ nextStep: 'verify_existing_otp' })
-        : HttpResponse.json({ status: 403, message: 'Second factor required' }, { status: 403 })
-    })
+        : HttpResponse.json({ nextStep: 'needs_mfa', challengeToken: 'rotated' })
+    }),
+    http.get(base + '/enterprise/pending/rotated', () =>
+      HttpResponse.json({ status: 'needs_mfa', secondFactors: ['passkey', 'totp'] })
+    )
   )
   show('one')
   await screen.findByText('s***@test.org')
@@ -217,7 +222,7 @@ it('directs MFA-protected accounts to standard sign-in without authorizing', asy
   fireEvent.click(await button(/Send code/))
   await screen.findByLabelText('Email verification code')
   answer(/Email verification/, '123456')
-  expect(await screen.findByText(/choose standard sign-in/)).toBeVisible()
+  await waitFor(() => expect(secondFactor).toHaveBeenCalledWith('rotated', ['passkey', 'totp']))
   expect(onSession).not.toHaveBeenCalled()
   expect(methods).toEqual(['password', 'send_existing_otp', 'email_otp'])
   expect(navigate).not.toHaveBeenCalled()
