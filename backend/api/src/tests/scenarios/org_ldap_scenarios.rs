@@ -252,8 +252,11 @@ async fn org_ldap_login_succeeds_for_linked_user_and_returns_503_without_fallbac
         "only the changed agreement should be recorded"
     );
 
-    let latest = publish().await;
+    // TOTP enrollment needs a fresh-consent password session, so it must run
+    // before the agreement publication below; the MFA completion is still what
+    // records consent for that newest version.
     super::user_passkey_scenarios::setup_realm_totp_config(ctx, true, false).await;
+    unsafe { std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890") };
     let session =
         super::user_passkey_scenarios::create_session(ctx, "bob@acme.example", "ignored-pw").await;
     let (_, backup_codes) =
@@ -263,6 +266,7 @@ async fn org_ldap_login_succeeds_for_linked_user_and_returns_503_without_fallbac
         .first()
         .expect("TOTP setup should return backup codes")
         .as_str();
+    let latest = publish().await;
     let req = Request::post(format!(
         "/api/auth/org-ldap/{}/{org_id}/login",
         ctx._realm_id

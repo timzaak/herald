@@ -15,6 +15,42 @@ import { LoginPage } from '../../pages/login-page'
 
 export const callback = 'http://localhost:3000/esi/callback'
 
+// Remove only this test's disposable app and dependents.
+async function deleteOrgTestData(clientId: string, testStartTime: number) {
+  const db = await getPool().connect()
+  try {
+    await db.query('BEGIN')
+    const { rows } = await db.query("SELECT id FROM client_app WHERE realm_id='admin' AND client_id=$1", [
+      clientId,
+    ])
+    if (rows.length) {
+      const app = [rows[0].id]
+      await db.query(
+        `DELETE FROM account WHERE id IN (
+        SELECT linked_user_id FROM org_scim_users JOIN organizations ON organizations.id=org_id
+        WHERE client_app_id=$1 AND is_placeholder_account)`,
+        app,
+      )
+      await db.query('DELETE FROM organizations WHERE client_app_id=$1', app)
+      await db.query('DELETE FROM client_api_keys WHERE client_app_id=$1', app)
+      await db.query("DELETE FROM roles WHERE realm_id='admin' AND name=$1 AND NOT is_builtin", [
+        'test-orgs-manage-' + testStartTime,
+      ])
+      await db.query("DELETE FROM roles WHERE realm_id='admin' AND client_id=$1", [clientId])
+      await db.query("DELETE FROM account WHERE realm_id='admin' AND email=$1", [
+        clientId + '@example.test',
+      ])
+      await db.query('DELETE FROM client_app WHERE id=$1', app)
+    }
+    await db.query('COMMIT')
+  } catch (error) {
+    await db.query('ROLLBACK')
+    throw error
+  } finally {
+    db.release()
+  }
+}
+
 export interface Organization {
   appId: string
   clientId: string
@@ -115,36 +151,7 @@ export const test = base.extend<{
       await use({ api, appId, clientId, apiKey, id, seedLdap, other: await create('South') })
     } finally {
       await api.dispose()
-      // Remove only this test's disposable app and dependents.
-      const db = await getPool().connect()
-      try {
-        await db.query('BEGIN')
-        const { rows } = await db.query("SELECT id FROM client_app WHERE realm_id='admin' AND client_id=$1", [
-          clientId,
-        ])
-        if (rows.length) {
-          const app = [rows[0].id]
-          await db.query(
-            `DELETE FROM account WHERE id IN (
-            SELECT linked_user_id FROM org_scim_users JOIN organizations ON organizations.id=org_id
-            WHERE client_app_id=$1 AND is_placeholder_account)`,
-            app,
-          )
-          await db.query('DELETE FROM organizations WHERE client_app_id=$1', app)
-          await db.query('DELETE FROM client_api_keys WHERE client_app_id=$1', app)
-          await db.query("DELETE FROM roles WHERE realm_id='admin' AND name=$1 AND NOT is_builtin", [
-            'test-orgs-manage-' + testStartTime,
-          ])
-          await db.query("DELETE FROM roles WHERE realm_id='admin' AND client_id=$1", [clientId])
-          await db.query("DELETE FROM account WHERE realm_id='admin' AND email=$1", [
-            clientId + '@example.test',
-          ])
-          await db.query('DELETE FROM client_app WHERE id=$1', app)
-        }
-        await db.query('COMMIT')
-      } finally {
-        db.release()
-      }
+      await deleteOrgTestData(clientId, testStartTime)
     }
   },
 })

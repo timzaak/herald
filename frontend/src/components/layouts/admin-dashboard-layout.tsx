@@ -1,6 +1,7 @@
 import { Sidebar } from '@/components/admin/sidebar'
 import { Header } from '@/components/admin/header'
 import { Menu, X } from 'lucide-react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Drawer,
@@ -10,11 +11,13 @@ import {
   DrawerTrigger,
 } from '@/components/ui/drawer'
 import { m } from '@/paraglide/messages'
-import { Outlet, useLocation } from '@tanstack/react-router'
+import { Outlet } from '@tanstack/react-router'
 import { OnboardingOrchestrator } from '@/components/onboarding/onboarding-orchestrator'
 
 export function AdminDashboardLayout() {
-  const pathname = useLocation({ select: (location) => location.pathname })
+  // Controlled so selecting the current route closes the drawer too — a
+  // pathname key remount misses that.
+  const [navOpen, setNavOpen] = useState(false)
   return (
     <div className="flex h-screen bg-background">
       <div className="hidden md:block">
@@ -22,7 +25,7 @@ export function AdminDashboardLayout() {
       </div>
       <div className="flex-1 flex flex-col overflow-hidden">
         <Header>
-          <Drawer key={pathname} direction="left">
+          <Drawer direction="left" open={navOpen} onOpenChange={setNavOpen}>
             <DrawerTrigger asChild>
               <Button
                 variant="ghost"
@@ -46,7 +49,7 @@ export function AdminDashboardLayout() {
                   <X />
                 </Button>
               </DrawerClose>
-              <Sidebar />
+              <Sidebar onNavigate={() => setNavOpen(false)} />
             </DrawerContent>
           </Drawer>
         </Header>
