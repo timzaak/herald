@@ -36,7 +36,7 @@ enabled = true
 
 ### SAML 直达登录
 
-应用侧把员工送到 Herald 登录页并带上组织参数：`/{realmId}/auth/login?orgId={orgId}`。页面先查 `GET /api/auth/enterprise/{realmId}/{orgId}/status` 确认可用的登录方式，SAML 启用时一键跳转企业认证（`GET /api/auth/saml/{realmId}/{orgId}/login`），企业完成认证后断言回传 ACS：
+应用侧在既有的 OAuth 登录 URL 上追加组织参数，把员工送到 Herald 登录页：`/{realmId}/auth/login?client_id={clientId}&redirect_uri={redirectUri}&state={state}&orgId={orgId}`。OAuth 上下文（client ID、redirect URI、state，以及使用中的 PKCE 参数）必须保留——缺少 client ID 时页面无法查询组织的登录状态，会直接报登录信息不完整错误。页面先查 `GET /api/auth/enterprise/{realmId}/{orgId}/status` 确认可用的登录方式，SAML 启用时一键跳转企业认证（`GET /api/auth/saml/{realmId}/{orgId}/login`），企业完成认证后断言回传 ACS：
 
 ```mermaid
 flowchart LR
@@ -100,11 +100,11 @@ Users 和 Groups 支持单条创建、读取、替换、局部更新、删除和
 
 ### 组织 LDAP
 
-不想上 SAML 的组织可以配自己的 LDAP 目录（与 SAML 互斥，与 Realm 目录无关）。员工在组织入口输入企业用户名和密码，Herald 调 `POST /api/auth/org-ldap/{realmId}/{orgId}/login` 完成目录认证，后续管线（Turnstile、限流、第二因素、授权码）与 SAML 一致。目录不可达时本次登录失败并提示重试，凭据不会回退发给 Realm 目录或其他组织。
+不想上 SAML 的组织可以配自己的 LDAP 目录（与 SAML 互斥，与 Realm 目录无关）。员工在组织入口输入企业用户名和密码，Herald 调 `POST /api/auth/org-ldap/{realmId}/{orgId}/login` 完成目录认证；Turnstile 与按 IP、按登录标识的限流只作用于该端点，SAML 的发起与断言消费没有这些控制。后续管线（第二因素、授权码）与 SAML 一致。目录不可达时本次登录失败并提示重试，凭据不会回退发给 Realm 目录或其他组织。
 
 ## 快速上手
 
-管理员三步：在 Settings 的"组织身份连接"里选中应用和组织，导入企业 IdP 元数据、指定稳定标识属性，保存后先核对服务方元数据再启用登录连接；SCIM 面板点签发，当场复制令牌和 Base URL 到企业目录侧。应用侧把组织登录入口指向 `/{realmId}/auth/login?orgId={orgId}` 即可，员工最多三次操作（入口 → 选组织 → 发起）到达企业认证。
+管理员三步：在 Settings 的"组织身份连接"里选中应用和组织，导入企业 IdP 元数据、指定稳定标识属性，保存后先核对服务方元数据再启用登录连接；SCIM 面板点签发，当场复制令牌和 Base URL 到企业目录侧。应用侧把组织登录入口指向追加了 `orgId` 的 OAuth 登录 URL（`/{realmId}/auth/login?client_id=…&redirect_uri=…&state=…&orgId={orgId}`），员工最多三次操作（入口 → 选组织 → 发起）到达企业认证。
 
 完整的双组织、双证书、重放、离职恢复和移动端场景有一条可运行的端到端测试：`demo/e2e/realm-admin/enterprise-identity.e2e.ts`，配置和运行方式见 `demo/e2e/README.md`。
 
@@ -112,7 +112,7 @@ Users 和 Groups 支持单条创建、读取、替换、局部更新、删除和
 
 - 不做邮箱域发现和 DNS 验证——组织上下文由应用提供；也不做身份提供方主动发起登录、单点登出、加密断言和出站拉取。
 - 暂停 SCIM 同步会冻结最后一份有效名单：暂停期间目录里新发生的人员变动（尤其是离职）同步不进来，恢复后才生效。删除目录撤回全部同步资格，但已记录的离职拒绝和手动来源保留，重新供给才能恢复。
-- 所有管理操作、认证和目录写入都记审计，不含密码、令牌明文和完整断言。
+- 管理操作、认证和目录写入均记审计，不含密码、令牌明文和完整断言。例外：SCIM 组替换与部分更新（含成员变更）当前不产生审计事件。
 - 关闭部署开关会中断在途的企业登录并冻结同步，原 Realm LDAP 登录不受影响。
 
 ## 参考

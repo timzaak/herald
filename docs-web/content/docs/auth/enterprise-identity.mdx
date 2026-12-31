@@ -36,7 +36,7 @@ Configuration lives only in the realm admin console under Settings. Reading take
 
 ### SAML direct sign-in
 
-The app sends the employee to the Herald login page with the organization parameter: `/{realmId}/auth/login?orgId={orgId}`. The page first calls `GET /api/auth/enterprise/{realmId}/{orgId}/status` to see which methods are available; with SAML active, one click redirects to enterprise authentication (`GET /api/auth/saml/{realmId}/{orgId}/login`), and after authentication the IdP posts the assertion back to the ACS:
+The app sends the employee to the Herald login page by adding the organization parameter to its existing OAuth login URL: `/{realmId}/auth/login?client_id={clientId}&redirect_uri={redirectUri}&state={state}&orgId={orgId}`. Keep the OAuth context — client ID, redirect URI, state, and PKCE parameters when used. Without a client ID the page cannot query the organization's login status and stops with an incomplete-login error. The page first calls `GET /api/auth/enterprise/{realmId}/{orgId}/status` to see which methods are available; with SAML active, one click redirects to enterprise authentication (`GET /api/auth/saml/{realmId}/{orgId}/login`), and after authentication the IdP posts the assertion back to the ACS:
 
 ```mermaid
 flowchart LR
@@ -100,11 +100,11 @@ Membership draws from two sources. An active directory user in any synced group 
 
 ### Organization LDAP
 
-Organizations that don't want SAML can configure their own LDAP directory instead — mutually exclusive with SAML, unrelated to the realm directory. The employee enters corporate credentials at the organization entry and Herald authenticates against the directory via `POST /api/auth/org-ldap/{realmId}/{orgId}/login`; the rest of the pipeline (Turnstile, rate limits, second factor, authorization code) matches SAML. If the directory is unreachable, the attempt fails with a retry prompt. Credentials are never forwarded to the realm directory or another organization.
+Organizations that don't want SAML can configure their own LDAP directory instead — mutually exclusive with SAML, unrelated to the realm directory. The employee enters corporate credentials at the organization entry and Herald authenticates against the directory via `POST /api/auth/org-ldap/{realmId}/{orgId}/login`. Turnstile and the per-IP and per-identifier login rate limits apply to this endpoint; SAML initiation and assertion consumption carry no such controls. The rest of the pipeline (second factor, authorization code) matches SAML. If the directory is unreachable, the attempt fails with a retry prompt. Credentials are never forwarded to the realm directory or another organization.
 
 ## Quick start
 
-Three steps on the administrator side. In Settings under "Enterprise identity", pick the app and organization, import the enterprise IdP metadata and the stable-identifier attribute, and save. Verify the service-provider metadata before enabling the login connection — that's the step people skip. In the SCIM panel, issue a credential and copy the token and base URL to the enterprise directory right away, since it won't be shown again. On the app side, point the organization sign-in entry at `/{realmId}/auth/login?orgId={orgId}`; employees reach enterprise authentication in at most three actions (entry → pick organization → initiate).
+Three steps on the administrator side. In Settings under "Enterprise identity", pick the app and organization, import the enterprise IdP metadata and the stable-identifier attribute, and save. Verify the service-provider metadata before enabling the login connection — that's the step people skip. In the SCIM panel, issue a credential and copy the token and base URL to the enterprise directory right away, since it won't be shown again. On the app side, point the organization sign-in entry at the OAuth login URL with `orgId` appended (`/{realmId}/auth/login?client_id=…&redirect_uri=…&state=…&orgId={orgId}`); employees reach enterprise authentication in at most three actions (entry → pick organization → initiate).
 
 A runnable end-to-end test covers the dual-organization, dual-certificate, replay, departure-recovery, and mobile scenarios: `demo/e2e/realm-admin/enterprise-identity.e2e.ts`, with setup and run instructions in `demo/e2e/README.md`.
 
@@ -112,7 +112,7 @@ A runnable end-to-end test covers the dual-organization, dual-certificate, repla
 
 - No email-domain discovery or DNS verification — the app supplies the organization context. No IdP-initiated sign-in, single logout, encrypted assertions, or outbound pulls either.
 - Pausing SCIM sync freezes the last valid roster: directory changes during the pause, departures above all, don't sync until resume. Deleting the directory withdraws all sync-sourced membership, but recorded departure denials and manual sources remain; re-provisioning restores access.
-- Every administrative operation, authentication, and directory write is audited, without passwords, token plaintext, or full assertions.
+- Administrative operations, authentications, and directory writes are audited, without passwords, token plaintext, or full assertions. Exceptions: SCIM group replacement and partial updates — membership changes included — currently emit no audit events.
 - Turning the deployment switch off interrupts in-flight enterprise sign-ins and freezes sync; realm-level LDAP login is unaffected.
 
 ## Reference
