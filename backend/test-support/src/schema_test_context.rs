@@ -1,21 +1,17 @@
 // 每个测试使用独立的 PostgreSQL Schema，实现真正的数据库隔离，
 // 完全并行运行测试，避免唯一约束冲突。
 
-use herald_api::application::http::rate_limit::init_rate_limit_function;
+use crate::test_cache::{TestCacheBackend, init_cache_functions};
 use herald_api::application::http::state::AppState;
 use herald_api::application::http::state::build_org_service;
 use herald_core::admin::user::init_admin_user;
 use herald_core::application::{ApplicationServiceBuilder, WebhookService};
 use herald_core::domain::points::PointsService;
 use herald_core::infrastructure::PostgresCustomDomainMappingRepository;
-use herald_core::infrastructure::authentication::init_authentication_functions;
 use herald_core::infrastructure::authorization::policies::PermissionBasedPointsPolicy;
 use herald_core::infrastructure::authorization::{CachedPermissionChecker, PermissionCache};
-use herald_core::infrastructure::cache::CacheBackend;
-use herald_core::infrastructure::points::init_idempotency_function;
 use herald_core::infrastructure::points::{CachedIdempotencyStore, PostgresPointsRepository};
 use herald_core::infrastructure::realm_config::PostgresRealmConfigRepository;
-use herald_core::infrastructure::redis::{ManagerConfig, RedisConnectionManager};
 use herald_core::infrastructure::user::repositories::PostgresUserRepository;
 use herald_core::infrastructure::user::{
     PostgresAdminUserRepository, PostgresRolePolicyRepository, PostgresUserRoleRepository,
@@ -28,10 +24,6 @@ use test_context::AsyncTestContext;
 
 const SCHEMA_POOL_MAX_CONNECTIONS: u32 = 3;
 
-static RATE_LIMIT_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-static IDEMPOTENCY_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-static AUTHENTICATION_INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
-
 pub struct SchemaTestContext {
     pub app_state: Arc<AppState>,
     /// Alias for legacy TestContext compatibility.
@@ -43,8 +35,8 @@ pub struct SchemaTestContext {
     cleanup_pool: Arc<sqlx::PgPool>,
 }
 
-impl AsyncTestContext for SchemaTestContext {
-    async fn setup() -> Self {
+impl SchemaTestContext {
+    async fn setup_with_backend(backend: TestCacheBackend) -> Self {
         let _ = tracing_subscriber::fmt().try_init();
 
         let shared = crate::shared::SharedContainers::get().await;
@@ -66,37 +58,8 @@ impl AsyncTestContext for SchemaTestContext {
         )
         .await;
 
-        // Rewrite the Redis URL to DB 1 for test isolation.
-        let redis_url_with_db = if let Some(last_slash_pos) = shared.redis_url.rfind('/') {
-            let after_slash = &shared.redis_url[last_slash_pos + 1..];
-            if after_slash.chars().all(|c| c.is_ascii_digit()) {
-                format!("{}{}", &shared.redis_url[..last_slash_pos + 1], "1")
-            } else {
-                format!("{}/1", shared.redis_url)
-            }
-        } else {
-            format!("{}/1", shared.redis_url)
-        };
-
-        tracing::debug!(
-            original_url = %shared.redis_url,
-            modified_url = %redis_url_with_db,
-            "Creating RedisConnectionManager with DB 1"
-        );
-
-        let redis_config = ManagerConfig {
-            url: redis_url_with_db,
-            default_db: 1,    // 测试环境使用 DB 1
-            test_mode: false, // 禁用自动 SELECT，因为 URL 已包含 DB
-            test_db: 1,
-        };
-
-        let redis_manager = RedisConnectionManager::new(redis_config)
-            .await
-            .expect("Failed to create RedisConnectionManager");
-        let cache = CacheBackend::redis(redis_manager.clone());
-
-        // 7. 创建 CachedPermissionChecker（使用新的 PermissionCache）
+        let (cache, browser_token_service, reauth_store) =
+            backend.stores(&schema_name, &shared.redis_url).await;
         let redis_cache = PermissionCache::new(cache.clone());
         let permission_checker = Arc::new(CachedPermissionChecker::new(
             Arc::new(sea_conn.clone()),
@@ -227,13 +190,6 @@ impl AsyncTestContext for SchemaTestContext {
         use herald_core::domain::user::services::admin::{
             AdminUserServiceImpl, RoleAssignmentServiceImpl, UserPermissionServiceImpl,
         };
-        let browser_token_service = Arc::new(
-            herald_core::infrastructure::authentication::BrowserTokenStore::Redis(
-                herald_core::infrastructure::authentication::RedisBrowserTokenService::new(
-                    redis_manager.clone(),
-                ),
-            ),
-        );
         let admin_user_service = Arc::new(AdminUserServiceImpl::new(
             admin_user_repository,
             user_role_repository.clone(),
@@ -310,13 +266,7 @@ impl AsyncTestContext for SchemaTestContext {
             http_client: reqwest::Client::new(),
             cache: cache.clone(),
             browser_token_service: browser_token_service.clone(),
-            reauth_store: Arc::new(
-                herald_core::infrastructure::authentication::ReauthStore::Redis(
-                    herald_core::infrastructure::authentication::RedisReauthStore::new(
-                        redis_manager.clone(),
-                    ),
-                ),
-            ),
+            reauth_store,
             webhook_outbound: webhook_outbound_service,
             user_attribute_service,
             billing_repository: billing_repository.clone(),
@@ -460,36 +410,7 @@ impl AsyncTestContext for SchemaTestContext {
         herald_core::infrastructure::secret_sealing::init_secret_sealing(crate::TEST_JWT_SECRET)
             .expect("test JWT secret must initialize secret sealing");
 
-        // Redis Functions are process-global; initialize once.
-        RATE_LIMIT_INIT
-            .get_or_init(|| async {
-                tracing::info!("🔧 初始化 Redis rate limiting functions");
-                init_rate_limit_function(&app_state)
-                    .await
-                    .expect("Failed to initialize Redis rate limiting functions");
-                tracing::info!("✅ Redis rate limiting functions 初始化完成");
-            })
-            .await;
-
-        // Redis Function libraries only exist on the Redis backend; the
-        // memory backend runs in-process equivalents and needs no loading.
-        if let Some(manager) = app_state.cache.redis_manager() {
-            IDEMPOTENCY_INIT
-                .get_or_init(|| async {
-                    init_idempotency_function(manager)
-                        .await
-                        .expect("Failed to initialize idempotency Redis Function");
-                })
-                .await;
-
-            AUTHENTICATION_INIT
-                .get_or_init(|| async {
-                    init_authentication_functions(manager)
-                        .await
-                        .expect("Failed to initialize authentication Redis Functions");
-                })
-                .await;
-        }
+        init_cache_functions(&app_state).await;
 
         Self {
             app_state: app_state.clone(),
@@ -500,6 +421,12 @@ impl AsyncTestContext for SchemaTestContext {
             _client_app_id: client_app_id,
             cleanup_pool: shared.pool.clone(),
         }
+    }
+}
+
+impl AsyncTestContext for SchemaTestContext {
+    async fn setup() -> Self {
+        Self::setup_with_backend(TestCacheBackend::for_scenario()).await
     }
 
     async fn teardown(self) {
@@ -556,7 +483,7 @@ impl SchemaTestContext {
             .unwrap();
     }
 
-    /// Expired reauth fixture: `reauth_consume` enforces expiry via the Redis key TTL (PTTL),
+    /// Expired reauth fixture: `reauth_consume` enforces expiry via the store TTL,
     /// not the business `expires_at` field, so the key must be written with an elapsed TTL.
     pub async fn issue_expired_reauth(
         &self,
@@ -566,31 +493,27 @@ impl SchemaTestContext {
     ) -> String {
         use chrono::{Duration, Utc};
         use herald_core::domain::authentication::ReauthResult;
-        use herald_core::infrastructure::authentication::ReauthStore;
 
-        let token = ReauthStore::Redis(
-            herald_core::infrastructure::authentication::RedisReauthStore::new(
-                self.app_state
-                    .cache
-                    .redis_manager()
-                    .expect("expired-reauth fixture requires the Redis test backend")
-                    .clone(),
-            ),
-        )
-        .issue_with_ttl(
-            ReauthResult {
-                realm_id: self._realm_id.clone(),
-                client_app_id,
-                user_id: user_id.to_owned(),
-                target_operation,
-                expires_at: Utc::now() - Duration::seconds(1),
-                consumed: false,
-            },
-            1,
-        )
-        .await
-        .unwrap();
+        let token = self
+            .app_state
+            .reauth_store
+            .issue_with_ttl(
+                ReauthResult {
+                    realm_id: self._realm_id.clone(),
+                    client_app_id,
+                    user_id: user_id.to_owned(),
+                    target_operation,
+                    expires_at: Utc::now() - Duration::seconds(1),
+                    consumed: false,
+                },
+                1,
+            )
+            .await
+            .unwrap();
         tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
         token
     }
 }
+
+#[cfg(test)]
+mod cache_contract;
