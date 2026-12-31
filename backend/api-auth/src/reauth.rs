@@ -279,10 +279,15 @@ pub async fn verify_reauth(
                 .await?
                 .filter(|config| config.enabled)
                 .ok_or_else(invalid_factor)?;
-            let secret = UserTotpService::decrypt_secret(&config.secret_hash)?;
+            let (dek_res, last_code_res) = tokio::join!(
+                crate::totp_secret_keys::ensure_realm_dek(state, &config.realm_id),
+                crate::totp_replay::load_last_code(&state.cache, &user.id)
+            );
+            let dek = dek_res?;
+            let secret = UserTotpService::decrypt_secret(&config.secret_hash, &dek.key)?;
             // Step-up shares the totp:last_code:{user} record with the login ceremony: a code
             // consumed at login (or a previous reauth) is rejected here and vice versa.
-            let last_code_data = crate::totp_replay::load_last_code(&state.cache, &user.id).await?;
+            let last_code_data = last_code_res?;
             match UserTotpService::verify_totp_with_replay_protection(
                 &secret,
                 &code,

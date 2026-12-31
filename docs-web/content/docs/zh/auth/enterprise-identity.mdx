@@ -1,0 +1,122 @@
+---
+title: 组织企业身份接入
+description: "同一 Client App 服务多家企业时，每个组织可独立接入 SAML 2.0 单点登录、SCIM 2.0 目录同步和自己的 LDAP 目录。员工从应用直达组织完成登录后回到原任务，企业目录维护人员与组，离职即时生效。与 Realm 级 LDAP 登录相互独立。"
+---
+
+Herald 的组织企业身份接入面向"一个应用、多家企业"的场景：应用后端先创建组织，Realm 管理员再为每个组织配置身份连接——至多一个 SAML 身份提供方、一个 SCIM 2.0 目录和一个组织 LDAP 目录。员工从应用的组织入口直达企业认证，成功后带着原应用的授权上下文返回；企业目录通过 SCIM 推送用户和组，Herald 据此判定普通成员资格。
+
+这套能力挂在组织上，和 [Realm 级 LDAP 登录](/docs/auth/ldap)是两条独立路径：后者服务整个 Realm，前者只服务选中的组织，两者的目录配置、账号匹配规则互不影响。
+
+## 适合谁
+
+为多家企业托管登录的 Realm 管理员（配置连接、轮换凭证），维护企业目录的 IT 人员（SCIM 推送），以及在自己的应用里放组织登录入口、按组织判定成员资格的第三方应用开发者。端点和 schema 细节见 [OpenAPI 参考](/docs/openapi)。
+
+## 解决什么问题
+
+员工不该为了用工作应用再注册一个账号，企业也不该把人员进出交给手工同步。组织企业身份接入把两件事分开：登录由企业证明（SAML 断言、企业目录密码或目录供给的身份），组织内的角色和成员资格仍由应用管理。员工在甲企业离职，甲目录停用该用户后甲组织的判定立即拒绝，乙组织和员工的个人 Realm 账号不受影响。登录成功本身不授予任何组织角色。
+
+## 启用
+
+能力受部署级开关控制，默认关闭。在后端服务的 TOML 配置中：
+
+```toml
+[enterprise_identity]
+enabled = true
+```
+
+关闭时管理入口、公开信号和相关协议端点整体不可用（直接访问返回 404），已保存的配置保留；原 Realm 的 LDAP 登录不受这个开关影响。开发环境可参考 `backend/config/demo.toml`。
+
+## 工作原理
+
+### 连接模型
+
+每个组织每类连接至多一条。新建的连接处于停用状态，保存元数据、确认无误后再手动启用。登录方式（SAML 或组织 LDAP）最多启用一种，切换前先停用旧的；SCIM 目录独立启用，不和登录方式互斥。
+
+配置入口只在 Realm 管理台的 Settings 里：查看需要 `settings.view` + `orgs.view`，修改需要 `settings.manage` + `orgs.manage`。组织角色本身不给配置权。
+
+### SAML 直达登录
+
+应用侧在既有的 OAuth 登录 URL 上追加组织参数，把员工送到 Herald 登录页：`/{realmId}/auth/login?client_id={clientId}&redirect_uri={redirectUri}&state={state}&orgId={orgId}`。OAuth 上下文（client ID、redirect URI、state，以及使用中的 PKCE 参数）必须保留——缺少 client ID 时页面无法查询组织的登录状态，会直接报登录信息不完整错误。页面先查 `GET /api/auth/enterprise/{realmId}/{orgId}/status` 确认可用的登录方式，SAML 启用时一键跳转企业认证（`GET /api/auth/saml/{realmId}/{orgId}/login`），企业完成认证后断言回传 ACS：
+
+```mermaid
+flowchart LR
+    subgraph App[第三方应用]
+        ENTRY[组织入口]
+        CB[OAuth 回调]
+    end
+
+    subgraph Herald
+        STATUS[/enterprise/:realmId/:orgId/status/]
+        SAML[/saml/:realmId/:orgId/login → ACS/]
+        PENDING[首登挑战: 补邮箱 / 原账号验证]
+        MFA[第二因素: TOTP / Passkey / 备用码]
+        CODE[OAuth 授权码]
+    end
+
+    subgraph IdP[企业身份提供方]
+        AUTH[SAML 认证]
+    end
+
+    ENTRY -->|orgId| STATUS
+    STATUS --> SAML
+    SAML --> AUTH
+    AUTH -->|签名断言| SAML
+    SAML -->|未关联身份| PENDING
+    SAML -->|已关联| MFA
+    PENDING --> MFA
+    MFA --> CODE
+    CODE --> CB
+```
+
+Herald 校验签名覆盖的身份、签发方、接收方、受众、时效和本次请求的关联，未签名、篡改、冒用其他连接或重放的断言一律拒绝。证书交替期允许两张证书同时有效：先加新证书、确认登录正常、再移除旧证书。服务方元数据从 `GET /api/auth/saml/{realmId}/{orgId}/metadata` 获取，交给企业配置。
+
+组织没开 SCIM 时首次登录走挑战流程：企业没给邮箱就补填真实邮箱、验证后建号；邮箱对应已有账号时，用原登录方式证明身份（含第二因素）才建立关联，验证不通过不会误绑，也不产生重复账号。Realm 开启协议功能时，组织登录不再弹补签页，系统自动记录缺失或过期的协议版本。
+
+### SCIM 目录同步
+
+管理员签发目录凭证后，企业侧拿到一个只属于该组织的 Bearer 令牌和 Base URL（`/scim/v2/{realmId}/{orgId}`）。令牌只在签发时显示一次，错过就只能轮换重新拿；轮换或吊销后旧令牌立即失效。典型操作：
+
+```bash
+# 供给一名员工（externalId 是企业侧的稳定标识）
+curl -X POST "$BASE/scim/v2/$REALM/$ORG/Users" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/scim+json" \
+  -d '{"externalId":"staff-1","userName":"robin"}'
+
+# 建组并放入直接成员；重复供给同一用户不重复建号
+curl -X POST "$BASE/scim/v2/$REALM/$ORG/Groups" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/scim+json" \
+  -d '{"displayName":"Sales","members":[{"value":"<scim-user-id>"}]}'
+
+# 等值查找：用户按 externalId 或 userName，组按 displayName
+curl "$BASE/scim/v2/$REALM/$ORG/Users?filter=userName%20eq%20%22robin%22" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Users 和 Groups 支持单条创建、读取、替换、局部更新、删除和分页列表。兼容面刻意收窄：`/Bulk` 返回 501，嵌套组成员返回 400，`eq` 之外的过滤一律拒绝，错误响应不带其他组织的数据。目录邮箱不当作已验证邮箱，也不改写账号的登录邮箱。
+
+成员资格按双来源计算：有效目录用户属于任意同步组即是该组织的普通成员，多组取并集；移出最后一个组只撤回同步来源，应用手动授予的角色保留。目录里停用或删除用户，该组织的登录和成员判定立即拒绝，已有会话发起的判定也一样；其他组织和 Realm 账号不动。停用可恢复；删除后重新供给会按稳定标识找回原账号。删除所有者或最后一名管理者会被拒绝，先移交管理权。
+
+### 组织 LDAP
+
+不想上 SAML 的组织可以配自己的 LDAP 目录（与 SAML 互斥，与 Realm 目录无关）。员工在组织入口输入企业用户名和密码，Herald 调 `POST /api/auth/org-ldap/{realmId}/{orgId}/login` 完成目录认证；Turnstile 与按 IP、按登录标识的限流只作用于该端点，SAML 的发起与断言消费没有这些控制。后续管线（第二因素、授权码）与 SAML 一致。目录不可达时本次登录失败并提示重试，凭据不会回退发给 Realm 目录或其他组织。
+
+## 快速上手
+
+管理员三步：在 Settings 的"组织身份连接"里选中应用和组织，导入企业 IdP 元数据、指定稳定标识属性，保存后先核对服务方元数据再启用登录连接；SCIM 面板点签发，当场复制令牌和 Base URL 到企业目录侧。应用侧把组织登录入口指向追加了 `orgId` 的 OAuth 登录 URL（`/{realmId}/auth/login?client_id=…&redirect_uri=…&state=…&orgId={orgId}`），员工最多三次操作（入口 → 选组织 → 发起）到达企业认证。
+
+完整的双组织、双证书、重放、离职恢复和移动端场景有一条可运行的端到端测试：`demo/e2e/realm-admin/enterprise-identity.e2e.ts`，配置和运行方式见 `demo/e2e/README.md`。
+
+## 边界与注意
+
+- 不做邮箱域发现和 DNS 验证——组织上下文由应用提供；也不做身份提供方主动发起登录、单点登出、加密断言和出站拉取。
+- 暂停 SCIM 同步会冻结最后一份有效名单：暂停期间目录里新发生的人员变动（尤其是离职）同步不进来，恢复后才生效。删除目录撤回全部同步资格，但已记录的离职拒绝和手动来源保留，重新供给才能恢复。
+- 管理操作、认证和目录写入均记审计，不含密码、令牌明文和完整断言。例外：SCIM 组替换与部分更新（含成员变更）当前不产生审计事件。
+- 关闭部署开关会中断在途的企业登录并冻结同步，原 Realm LDAP 登录不受影响。
+
+## 参考
+
+- [OpenAPI 参考](/docs/openapi)：连接管理、组织登录和 SCIM 端点的请求/响应结构
+- [LDAP 企业目录登录](/docs/auth/ldap)：Realm 级目录登录，与本页的组织级目录相互独立
+- 产品规则与验收目标：`docs/prd/auth/org-enterprise-identity.md`

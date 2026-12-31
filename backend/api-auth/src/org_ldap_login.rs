@@ -222,7 +222,7 @@ pub async fn org_ldap_login(
         &external_subject,
         entry.email.clone(),
         entry.display_name.clone(),
-        Some(client_id.to_string()),
+        client_id.to_string(),
         req.redirect_uri.clone(),
         req.state.clone(),
     )

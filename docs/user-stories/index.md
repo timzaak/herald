@@ -12,7 +12,7 @@
 | 用户生命周期与合规 | 注册/登录 → 资料维护 → 协议确认 → 账户注销 | [普通用户](core/regular-user.md)、[用户属性](core/user-attributes.md)、[合规适配](core/legal-consent-account-deletion.md) |
 | 登录体验与品牌 | 第三方登录 → 品牌页面 → 自定义域名 → 多语言 | [OAuth 应用](auth/third-party-app.md)、[OpenID Connect](auth/openid-connect.md)、[OAuth 扩展](auth/oauth-extension.md)、[微信 OAuth](auth/wechat-oauth.md)、[邮箱验证码登录](auth/email-otp-login.md)、[手机号登录](auth/phone-login.md)、[手机号认证增强](auth/support-phone.md)、[Google One Tap](auth/google-one-tap.md)、[Apple native 登录](auth/support-mobile-apple-login.md)、[Discord 登录](auth/support-discord.md)、[LDAP 企业目录登录](auth/support-ldap.md)、[White-label](core/white-label.md)、[自定义域名](core/realm-custom-domain.md)、[i18n](core/i18n.md)、[邮件本地化](core/email-enhance.md) |
 | 强认证 | 管理员配置 → 用户绑定 → 登录/恢复 | [TOTP](auth/totp.md)、[Passkey](auth/passkey.md)、[Device Code](auth/device-code.md) |
-| 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → 线上对接本地联调 → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[线上对接本地开发测试](integration/local-dev-against-online-herald.md)、[MCP Server](integration/mcp-server.md)、[外部 MCP server 授权](integration/mcp-server-auth.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
+| 授权与应用接入 | RBAC 配置 → Client App/API Key → 组织级成员托管 → SDK 调用 → 自建用户 UI → 线上对接本地联调 → Webhook 事件推送 | [Realm Admin](core/realm-admin.md)、[Client App 设置](auth/client-app-settings.md)、[组织授权](auth/org-authorization.md)、[组织企业身份](auth/org-enterprise-identity.md)、[SDK](integration/sdk.md)、[JS 浏览器 SDK](integration/js-sdk.md)、[自建用户 UI](integration/custom-user-ui.md)、[线上对接本地开发测试](integration/local-dev-against-online-herald.md)、[MCP Server](integration/mcp-server.md)、[外部 MCP server 授权](integration/mcp-server-auth.md)、[Webhook 事件推送](integration/webhook-event-push.md) |
 | 商品、支付与权益履约 | Provider 配置/同步 → 下单 → 支付 → 订阅或权益生效 → 补偿 | [支付平台](billing/payment-provider.md)、[Entitlement Mapping](billing/entitlement-mapping.md)、[支付尝试](billing/payment-attempt.md)、[订阅](billing/subscription.md)、[履约模型扩展（买断/非续期订阅）](billing/pay_model.md)、[Paywall](billing/support-paywall.md)、[Webhook 补偿](billing/webhook-compensation.md)、[IAP](billing/support-iap.md)、[WeChat Pay](billing/wechat-support.md)、[多货币](billing/multiple-currency.md)、[计费统计](billing/billing-statistics.md) |
 | 积分与余额 | 策略配置 → 免费/付费发放 → 分账户持有和消费 → 查询历史 | [积分管理](billing/points-admin.md)、[免费积分](billing/points-free-user.md)、[积分包购买](billing/points-package-purchase.md)、[用户积分](billing/points-user.md)、[异步支付积分](billing/async-payment-points.md)、[积分账户](billing/credit-bucket.md)、[多钱包分发规则](billing/multi-wallet-grant-rules.md) |
 | 发票与退款凭证 | 支付归属 → 发票同步/开具 → 退款和 Credit Note | [发票与 Provider Fallback](billing/invoice.md)、[支付-发票归属](billing/payment-invoice-mapping.md)、[退款回收](billing/refund-clawback.md) |
@@ -167,6 +167,15 @@
 | US-OA-005 | workspace 管理员协作（提升成员为管理员） | Regular User | P1 | [auth/org-authorization](auth/org-authorization.md#故事-5workspace-管理员协作提升成员为管理员-us-oa-005) |
 | US-OA-006 | 平台身份不穿透组织判定 | Third-Party App | P0 | [auth/org-authorization](auth/org-authorization.md#故事-6平台身份不穿透组织判定-us-oa-006) |
 | US-OA-007 | 我的组织列表 | Regular User | P2 | [auth/org-authorization](auth/org-authorization.md#故事-7我的组织列表-us-oa-007) |
+| US-ESI-001 | 配置组织身份连接 | Realm Admin | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-1配置组织身份连接-us-esi-001) |
+| US-ESI-002 | 从应用直达组织单点登录 | Regular User | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-2从应用直达组织单点登录-us-esi-002) |
+| US-ESI-003 | 验证首登身份 | Regular User | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-3验证首登身份-us-esi-003) |
+| US-ESI-004 | 轮换与吊销同步凭证 | Realm Admin | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-4轮换与吊销同步凭证-us-esi-004) |
+| US-ESI-005 | 同步组织用户和组 | Third-Party App | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-5同步组织用户和组-us-esi-005) |
+| US-ESI-006 | 停用和恢复企业身份 | Third-Party App | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-6停用和恢复企业身份-us-esi-006) |
+| US-ESI-007 | 暂停或移除组织目录 | Realm Admin | P0 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-7暂停或移除组织目录-us-esi-007) |
+| US-ESI-008 | 切换至组织 LDAP 登录 | Realm Admin | P1 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-8切换至组织-ldap-登录-us-esi-008) |
+| US-ESI-009 | 用组织目录登录 | Regular User | P1 | [auth/org-enterprise-identity](auth/org-enterprise-identity.md#故事-9用组织目录登录-us-esi-009) |
 | US-BI-006 | 查看订阅列表 | Billing User | P0 | [billing/subscription](billing/subscription.md#故事-6查看订阅列表-us-bi-006) |
 | US-BI-007 | 第三方应用查询订阅状态（SDK 集成） | Billing User | P0 | [billing/subscription.md](billing/subscription.md#故事-7第三方应用查询订阅状态sdk-集成-us-bi-007) |
 | US-BI-008 | 查看订阅变更历史 | Billing User | P1 | [billing/subscription](billing/subscription.md#故事-8查看订阅变更历史-us-bi-008) |

@@ -1,17 +1,15 @@
 use crate::common::entities::app_errors::CoreError;
 use std::future::Future;
 
-/// Realm TOTP key version information
-/// This struct represents metadata about a realm's TOTP encryption key.
-/// Note: Key rotation is NOT implemented. This struct is reserved for future extension.
+/// The active realm TOTP data encryption key (DEK).
+/// `version` is read from the keystore row's metadata and is written into
+/// `user_totp_config.key_version` when a user secret is encrypted with this key.
 #[derive(Debug, Clone)]
-pub struct RealmTotpKeyVersion {
-    /// Key version number (currently fixed at 1)
+pub struct RealmTotpKey {
+    /// DEK version (currently always 1)
     pub version: i32,
-    /// When this key was created
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    /// Whether this key is currently active
-    pub enabled: bool,
+    /// The 32-byte AES-256 DEK
+    pub key: [u8; 32],
 }
 
 /// Realm TOTP key management Repository Trait
@@ -19,15 +17,16 @@ pub struct RealmTotpKeyVersion {
 /// Keys are stored in the realm_config table with config_type='totp_key'.
 #[cfg_attr(test, mockall::automock)]
 pub trait RealmTotpKeyRepository: Send + Sync {
-    /// Returns the 32-byte encryption key if one exists and is enabled.
-    /// The key is stored in base64-encoded form in the database.
+    /// Returns the active DEK (with its version) if one exists and is enabled.
+    /// When multiple enabled versions exist, the highest metadata version wins
+    /// (deterministic ordering).
     /// * `realm_id` - The realm identifier
-    /// * `Some([u8; 32])` - The active 32-byte AES-256 key
+    /// * `Some(RealmTotpKey)` - The active DEK and its version
     /// * `None` - No active key found for the realm
     fn get_active_key(
         &self,
         realm_id: &str,
-    ) -> impl Future<Output = Result<Option<[u8; 32]>, CoreError>> + Send;
+    ) -> impl Future<Output = Result<Option<RealmTotpKey>, CoreError>> + Send;
 
     /// Creates a new encryption key entry in the realm_config table.
     /// The key is stored with:
@@ -53,10 +52,23 @@ pub trait RealmTotpKeyRepository: Send + Sync {
 pub trait RealmTotpKeyService: Send + Sync {
     /// Initialize TOTP key for a realm
     /// Generates a new 32-byte random key and stores it in the realm_config table.
-    /// This should be called when a new realm is created.
+    /// Provisioned on demand via `ensure_realm_key` when a realm's DEK is first
+    /// needed (realm creation does not pre-provision).
     /// Note: Key rotation is NOT implemented. This method only creates the initial key.
     /// * `realm_id` - The realm identifier
     /// * `Ok(())` - Key initialized successfully
     /// * `Err(CoreError)` - Failed to initialize key
     fn init_realm_key(&self, realm_id: &str) -> impl Future<Output = Result<(), CoreError>> + Send;
+
+    /// Get-or-create the realm's active DEK: on a miss, initialize then re-read —
+    /// the concurrent INSERT winner's stored key is authoritative (never the
+    /// locally generated one), and a still-empty re-read is an error (fail-closed,
+    /// no re-seeding loop).
+    /// * `realm_id` - The realm identifier
+    /// * `Ok(RealmTotpKey)` - The active DEK and its version
+    /// * `Err(CoreError)` - Key provisioning failed
+    fn ensure_realm_key(
+        &self,
+        realm_id: &str,
+    ) -> impl Future<Output = Result<RealmTotpKey, CoreError>> + Send;
 }

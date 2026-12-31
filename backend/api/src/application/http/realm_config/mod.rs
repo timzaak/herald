@@ -91,6 +91,19 @@ fn reject_sms_routing_config(config_type: &ConfigType, config_key: &str) -> Resu
     Ok(())
 }
 
+/// Realm TOTP keystore rows (`totp_key`) are provisioning-managed
+/// (`dek1:`-sealed, `version_1` only); a generic value/metadata/enabled
+/// write would permanently break the realm's DEK resolution. Deletion
+/// stays available as the manual recovery path.
+fn reject_totp_key_config(config_type: &ConfigType) -> Result<(), ApiError> {
+    if matches!(config_type, ConfigType::TotpKey) {
+        return Err(ApiError::bad_request(
+            "totp_key configuration is managed by the TOTP key service and cannot be written via the config endpoints",
+        ));
+    }
+    Ok(())
+}
+
 /// Platform-owned switches (self-service signup, welcome email) are read only from the admin realm; writes elsewhere would be inert dirty data.
 fn reject_non_admin_platform_config(
     realm_id: &str,
@@ -740,6 +753,7 @@ pub async fn upsert_realm_config(
     reject_white_label_config(&config_type)?;
     reject_phone_login_config(&config_type)?;
     reject_sms_routing_config(&config_type, &payload.config_key)?;
+    reject_totp_key_config(&config_type)?;
     reject_production_provider_base_url(
         &state.app_env,
         &config_type,
@@ -906,6 +920,7 @@ pub async fn batch_upsert_realm_configs(
         reject_white_label_config(&config_type)?;
         reject_phone_login_config(&config_type)?;
         reject_sms_routing_config(&config_type, &r.config_key)?;
+        reject_totp_key_config(&config_type)?;
         reject_production_provider_base_url(
             &state.app_env,
             &config_type,

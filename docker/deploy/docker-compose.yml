@@ -66,7 +66,8 @@ services:
       # Leave UNSET in production: with no value the middleware rejects every
       # request (fail-closed). Only the demo e2e suite needs it.
       INTERNAL_API_KEY: ${INTERNAL_API_KEY:-}
-      # TOTP HMAC key — must be >=32 bytes (backend/domain/src/user_totp/service.rs:172-177).
+      # TOTP key-encryption-key (KEK) material — must be >=32 bytes
+      # (backend/infra/src/totp_key_management/sealing.rs).
       TOTP_SECRET_KEY: ${TOTP_SECRET_KEY:?TOTP_SECRET_KEY is required (>=32 bytes)}
     volumes:
       # Config is TOML, not env (ApiConfig::load reads only from file).

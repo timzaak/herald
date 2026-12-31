@@ -128,8 +128,11 @@ async fn verify_totp_login(
 
 async fn seed_enabled_totp(ctx: &TestContext, realm_id: &str, user_id: Uuid) -> String {
     let secret = UserTotpService::generate_secret();
+    // Seed with the realm's active DEK so the verify-totp login flow can decrypt the row.
+    let dek =
+        crate::tests::helpers::realm_totp_dek_helpers::ensure_realm_totp_dek(ctx, realm_id).await;
     let secret_hash =
-        UserTotpService::encrypt_secret(&secret).expect("test TOTP secret must encrypt");
+        UserTotpService::encrypt_secret(&secret, &dek.key).expect("test TOTP secret must encrypt");
 
     sqlx::query(
         "INSERT INTO user_totp_config

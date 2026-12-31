@@ -108,6 +108,15 @@ pub async fn handle_enable_totp(
         return Err(ApiError::conflict("TOTP already enabled".to_string()));
     }
 
+    let secret = UserTotpService::generate_secret();
+    let backup_codes = UserTotpService::generate_backup_codes();
+
+    // Resolve the realm DEK before consuming the single-use reauth ticket:
+    // a keystore/KEK failure must not burn the ticket and force a fresh
+    // password reauthentication.
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
+    let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
+
     // Consume the single-use reauth ticket only after prerequisites validate, just before the state mutation.
     consume_reauth(
         &state,
@@ -118,23 +127,21 @@ pub async fn handle_enable_totp(
     )
     .await?;
 
-    if existing_config.is_some() {
-        totp_repo.delete_config(user_id).await?;
-        // delete_config cascades backup codes via ON DELETE CASCADE
-    }
-
-    let secret = UserTotpService::generate_secret();
-    let backup_codes = UserTotpService::generate_backup_codes();
-
-    let secret_hash = UserTotpService::encrypt_secret(&secret)?;
+    // Ten synchronous bcrypt hashes only after the ceremony passed: requests
+    // with a bogus ticket must not burn worker threads on hashing.
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
         .map(|code| UserTotpService::hash_backup_code(code))
         .collect();
     let backup_codes_hashes = backup_codes_hashes?;
 
-    // Created disabled until verified; key_version fixed at 1, reserved for future rotation.
-    let totp_config = UserTotpConfig::new(user_id, user.realm_id.clone(), secret_hash, 1);
+    if existing_config.is_some() {
+        totp_repo.delete_config(user_id).await?;
+        // delete_config cascades backup codes via ON DELETE CASCADE
+    }
+
+    // Created disabled until verified; key_version = the active DEK version that encrypted the row.
+    let totp_config = UserTotpConfig::new(user_id, user.realm_id.clone(), secret_hash, dek.version);
     let totp_config = totp_repo.create_config(totp_config).await?;
 
     let backup_code_entities: Vec<UserTotpBackupCode> = backup_codes_hashes
@@ -281,7 +288,10 @@ pub async fn handle_verify_totp_setup(
         .as_ref()
         .map(|(hash, _)| hash.clone())
         .unwrap_or_else(|| totp_config.secret_hash.clone());
-    let secret = UserTotpService::decrypt_secret(&effective_secret_hash)?;
+    // Both the staged (regenerate) hash and a just-created hash were encrypted
+    // with this realm's active DEK — same realm row, same key.
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &totp_config.realm_id).await?;
+    let secret = UserTotpService::decrypt_secret(&effective_secret_hash, &dek.key)?;
     let verified = UserTotpService::verify_totp(&secret, &req.code)?;
 
     if !verified {
@@ -488,14 +498,6 @@ pub async fn handle_regenerate_totp(
     Valid(Json(req)): Valid<Json<RegenerateTotpRequest>>,
 ) -> Result<ApiResult<RegenerateTotpResponse>, ApiError> {
     require_token_scope(&identity, &context, CredentialScope::TotpManage)?;
-    consume_reauth(
-        &state,
-        &identity,
-        &context,
-        &req.reauth_token,
-        TargetOperation::BindAuthenticator,
-    )
-    .await?;
     let self_identity = SelfIdentity::require(identity.clone())?;
     let user_id = self_identity.user_id();
 
@@ -511,9 +513,24 @@ pub async fn handle_regenerate_totp(
     let secret = UserTotpService::generate_secret();
     let backup_codes = UserTotpService::generate_backup_codes();
 
-    // Staged ONLY: the DB config keeps the old secret and stays enabled until verification
-    // (totp.md §5.1), so 2FA is never silently disabled.
-    let secret_hash = UserTotpService::encrypt_secret(&secret)?;
+    // Staged ONLY: the DB config keeps the old secret and stays enabled until
+    // verification, so 2FA is never silently disabled. Staged with the active
+    // DEK — the verify side resolves the same key. Resolved before consuming
+    // the single-use reauth ticket so a keystore/KEK failure does not burn it.
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
+    let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
+
+    consume_reauth(
+        &state,
+        &identity,
+        &context,
+        &req.reauth_token,
+        TargetOperation::BindAuthenticator,
+    )
+    .await?;
+
+    // Ten synchronous bcrypt hashes only after the ceremony passed: requests
+    // with a bogus ticket must not burn worker threads on hashing.
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
         .map(|code| UserTotpService::hash_backup_code(code))

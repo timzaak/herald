@@ -67,7 +67,7 @@ pub struct SamlAuthnState {
     pub org_display_name: Option<String>,
     pub connection_id: Uuid,
     pub request_id: String,
-    pub oauth_client_id: Option<String>,
+    pub oauth_client_id: String,
     pub redirect_uri: Option<String>,
     pub state: Option<String>,
     pub code_challenge: Option<String>,
@@ -381,7 +381,7 @@ pub async fn saml_login(
         org_display_name,
         connection_id: conn.id,
         request_id: authn_req.id.clone(),
-        oauth_client_id: Some(cid),
+        oauth_client_id: cid,
         redirect_uri: query.redirect_uri,
         state: query.state,
         code_challenge: query.code_challenge,
@@ -416,7 +416,7 @@ pub async fn saml_login(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                stored.oauth_client_id.as_deref(),
+                Some(stored.oauth_client_id.as_str()),
             )
         }
     }
@@ -478,7 +478,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             error_codes::SAML_RESPONSE_INVALID,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         );
     }
 
@@ -492,7 +492,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             error_codes::NO_LOGIN_METHOD_AVAILABLE,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         );
     };
 
@@ -501,7 +501,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             error_codes::NO_LOGIN_METHOD_AVAILABLE,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         );
     }
 
@@ -512,7 +512,7 @@ pub async fn saml_acs(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                authn_state.oauth_client_id.as_deref(),
+                Some(authn_state.oauth_client_id.as_str()),
             );
         }
     };
@@ -525,7 +525,7 @@ pub async fn saml_acs(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                authn_state.oauth_client_id.as_deref(),
+                Some(authn_state.oauth_client_id.as_str()),
             );
         }
     };
@@ -536,7 +536,7 @@ pub async fn saml_acs(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                authn_state.oauth_client_id.as_deref(),
+                Some(authn_state.oauth_client_id.as_str()),
             );
         }
     };
@@ -562,7 +562,7 @@ pub async fn saml_acs(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                authn_state.oauth_client_id.as_deref(),
+                Some(authn_state.oauth_client_id.as_str()),
             );
         }
     };
@@ -588,7 +588,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             error_codes::SAML_RESPONSE_REPLAYED,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         );
     }
 
@@ -607,7 +607,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             error_codes::SAML_RESPONSE_INVALID,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         );
     };
 
@@ -634,7 +634,7 @@ pub async fn saml_acs(
     .await
     {
         Ok(EnterpriseResolveOutcome::Authenticated { user_id }) => {
-            let (Some(client), Some(uri), Some(nonce)) = (
+            let (client, Some(uri), Some(nonce)) = (
                 &authn_state.oauth_client_id,
                 &authn_state.redirect_uri,
                 &authn_state.state,
@@ -667,7 +667,7 @@ pub async fn saml_acs(
             &state.public_base_url,
             org_id,
             code,
-            authn_state.oauth_client_id.as_deref(),
+            Some(authn_state.oauth_client_id.as_str()),
         ),
         Err(err) => {
             tracing::error!(%org_id, error = %err, "SAML identity resolution failed");
@@ -675,7 +675,7 @@ pub async fn saml_acs(
                 &state.public_base_url,
                 org_id,
                 error_codes::SAML_RESPONSE_INVALID,
-                authn_state.oauth_client_id.as_deref(),
+                Some(authn_state.oauth_client_id.as_str()),
             )
         }
     }

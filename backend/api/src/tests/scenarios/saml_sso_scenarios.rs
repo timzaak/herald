@@ -200,7 +200,7 @@ async fn non_scim_first_login_requires_email_and_verifies_existing_account(ctx: 
         "idp-subject-001",
         None,
         Some("Alice".to_string()),
-        Some(client_id.to_string()),
+        client_id.to_string(),
         Some("http://localhost:5173/cb".to_string()),
         None,
     )
@@ -317,7 +317,7 @@ async fn pending_challenge_expires_when_the_connection_is_disabled(ctx: &mut Tes
         "pending-user",
         None,
         None,
-        Some(client.into()),
+        client.into(),
         None,
         None,
     )

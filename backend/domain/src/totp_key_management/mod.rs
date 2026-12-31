@@ -13,5 +13,5 @@
 pub mod ports;
 pub mod service;
 
-pub use ports::{RealmTotpKeyRepository, RealmTotpKeyService, RealmTotpKeyVersion};
+pub use ports::{RealmTotpKey, RealmTotpKeyRepository, RealmTotpKeyService};
 pub use service::RealmTotpKeyServiceImpl;

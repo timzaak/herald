@@ -200,6 +200,10 @@ impl GooglePlayMockServer {
         product_id: &str,
         obfuscated_account_id: &str,
     ) {
+        // Expiry must stay in the future: production verification rejects
+        // receipts whose expiryTime has already passed.
+        let expiry_time = (chrono::Utc::now() + chrono::Duration::days(30))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         Mock::given(method("GET"))
             .and(path(format!(
                 "/{package_name}/purchases/subscriptionsv2/tokens/{token}"
@@ -211,7 +215,7 @@ impl GooglePlayMockServer {
                 "lineItems": [{
                     "productId": product_id,
                     "state": "PURCHASED",
-                    "expiryTime": "2026-12-31T00:00:00Z",
+                    "expiryTime": expiry_time,
                     "autoRenewingPlan": { "autoRenewalEnabled": true },
                 }],
             })))

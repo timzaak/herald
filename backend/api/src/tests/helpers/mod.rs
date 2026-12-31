@@ -43,6 +43,9 @@ pub mod ldap_helpers;
 #[cfg(test)]
 pub mod passkey_flow_helpers;
 
+#[cfg(test)]
+pub mod realm_totp_dek_helpers;
+
 pub use auth_helpers::*;
 pub use billing_helpers::*;
 pub use client_helpers::*;

@@ -8,7 +8,6 @@ use aes_gcm::{
 };
 use bcrypt::{DEFAULT_COST, hash, verify};
 use rand::RngExt;
-use std::env;
 use std::time::{SystemTime, UNIX_EPOCH};
 use totp_lite::{Sha256, totp_custom};
 
@@ -155,31 +154,10 @@ impl UserTotpService {
         Ok(TotpVerificationResult::Valid)
     }
 
-    /// Encrypt TOTP secret using AES-256-GCM
-    pub fn encrypt_secret(secret: &str) -> Result<String, CoreError> {
-        // Get encryption key from environment variable
-        let key_bytes = env::var("TOTP_SECRET_KEY")
-            .map_err(|_| {
-                CoreError::InternalServerError(
-                    "TOTP_SECRET_KEY environment variable not set".to_string(),
-                )
-            })?
-            .as_bytes()
-            .to_vec();
+    /// Encrypt TOTP secret using AES-256-GCM with the caller-resolved realm DEK.
+    pub fn encrypt_secret(secret: &str, key: &[u8; 32]) -> Result<String, CoreError> {
+        let cipher = Aes256Gcm::new(key.into());
 
-        // Ensure key is exactly 32 bytes (AES-256)
-        let Some(key) = key_bytes.get(..32) else {
-            return Err(CoreError::InternalServerError(
-                "TOTP_SECRET_KEY must be at least 32 bytes".to_string(),
-            ));
-        };
-
-        let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| {
-            CoreError::InternalServerError("Failed to create AES cipher".to_string())
-        })?;
-
-        // aead 0.6: generate_nonce was replaced by the `Generate` trait, which
-        // draws from the ambient OS RNG directly.
         let nonce = Nonce::<Aes256Gcm>::generate();
         let ciphertext = cipher
             .encrypt(&nonce, secret.as_bytes())
@@ -193,25 +171,9 @@ impl UserTotpService {
         ))
     }
 
-    /// Decrypt TOTP secret using AES-256-GCM
-    pub fn decrypt_secret(encrypted: &str) -> Result<String, CoreError> {
-        // Get encryption key from environment variable
-        let key_bytes = env::var("TOTP_SECRET_KEY")
-            .map_err(|_| {
-                CoreError::InternalServerError(
-                    "TOTP_SECRET_KEY environment variable not set".to_string(),
-                )
-            })?
-            .as_bytes()
-            .to_vec();
-
-        // Ensure key is exactly 32 bytes (AES-256)
-        let Some(key) = key_bytes.get(..32) else {
-            return Err(CoreError::InternalServerError(
-                "TOTP_SECRET_KEY must be at least 32 bytes".to_string(),
-            ));
-        };
-
+    /// Decrypt TOTP secret using AES-256-GCM with the caller-resolved realm DEK.
+    pub fn decrypt_secret(encrypted: &str, key: &[u8; 32]) -> Result<String, CoreError> {
+        let cipher = Aes256Gcm::new(key.into());
         // Parse encrypted format: nonce:ciphertext (exactly one ':').
         let mut parts = encrypted.split(':');
         let (Some(nonce_hex), Some(ciphertext_hex), None) =
@@ -231,9 +193,6 @@ impl UserTotpService {
         let nonce: &Nonce<Aes256Gcm> = (&*nonce_bytes)
             .try_into()
             .map_err(|_| CoreError::InternalServerError("Invalid nonce length".to_string()))?;
-        let cipher = Aes256Gcm::new_from_slice(key).map_err(|_| {
-            CoreError::InternalServerError("Failed to create AES cipher".to_string())
-        })?;
 
         let plaintext = cipher
             .decrypt(nonce, ciphertext.as_ref())
@@ -293,7 +252,10 @@ impl UserTotpService {
     /// This is the main business logic for TOTP verification during the login process.
     /// It handles both TOTP code verification (with replay protection) and backup code verification.
     /// * `totp_config` - The user's TOTP configuration
-    /// * `code` - Optional TOTP code (6 digits)
+    /// * `code` - Optional TOTP code (6 digits) paired with the realm's active
+    ///   DEK that encrypted `secret_hash` (encrypt and decrypt share the same
+    ///   key). The key rides with the code so the backup branch (bcrypt) cannot
+    ///   touch it by construction.
     /// * `backup_code` - Optional backup code (6 alphanumeric characters)
     /// * `backup_codes` - List of unused backup codes from the database
     /// * `last_code_data` - Optional string containing "code:timestamp" of the last successful verification
@@ -304,7 +266,7 @@ impl UserTotpService {
     /// * `Err(CoreError)` - Verification error (invalid backup code, missing parameters, etc.)
     pub fn verify_totp_or_backup_code(
         totp_config: &UserTotpConfig,
-        code: Option<String>,
+        code: Option<(String, [u8; 32])>,
         backup_code: Option<String>,
         backup_codes: Vec<UserTotpBackupCode>,
         last_code_data: Option<&str>,
@@ -317,9 +279,9 @@ impl UserTotpService {
         }
 
         // Verify TOTP code or backup code
-        if let Some(code) = code {
+        if let Some((code, encryption_key)) = code {
             // Verify TOTP code with replay protection
-            let secret = Self::decrypt_secret(&totp_config.secret_hash)?;
+            let secret = Self::decrypt_secret(&totp_config.secret_hash, &encryption_key)?;
 
             // Verify the code with replay protection
             let verification_result =
@@ -590,15 +552,11 @@ mod tests {
 
     #[test]
     fn test_unit_encrypt_decrypt_secret() {
-        // Set test environment variable
-        unsafe {
-            std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
-        }
-
+        let key = [7u8; 32];
         let secret = "JBSWY3DPEHPK3PXP";
 
         // Encrypt
-        let encrypted = UserTotpService::encrypt_secret(secret).unwrap();
+        let encrypted = UserTotpService::encrypt_secret(secret, &key).unwrap();
         assert_ne!(encrypted, secret);
         assert!(
             encrypted.contains(':'),
@@ -606,44 +564,32 @@ mod tests {
         );
 
         // Decrypt
-        let decrypted = UserTotpService::decrypt_secret(&encrypted).unwrap();
+        let decrypted = UserTotpService::decrypt_secret(&encrypted, &key).unwrap();
         assert_eq!(decrypted, secret);
     }
 
     #[test]
-    fn test_unit_encrypt_secret_missing_key() {
-        // Save current value
-        let original_value = std::env::var("TOTP_SECRET_KEY").ok();
-
-        // Remove environment variable
-        unsafe {
-            std::env::remove_var("TOTP_SECRET_KEY");
-        }
-
+    fn test_unit_decrypt_secret_wrong_key_fails() {
+        // GCM authentication must fail closed when the row was encrypted with
+        // a different realm DEK (cross-realm or legacy env-era ciphertext).
+        let key = [7u8; 32];
+        let wrong_key = [9u8; 32];
         let secret = "JBSWY3DPEHPK3PXP";
-        let result = UserTotpService::encrypt_secret(secret);
+
+        let encrypted = UserTotpService::encrypt_secret(secret, &key).unwrap();
+        let result = UserTotpService::decrypt_secret(&encrypted, &wrong_key);
 
         assert!(
             result.is_err(),
-            "Should return error when TOTP_SECRET_KEY is not set"
+            "Decrypting with a wrong key must fail (GCM tag verification)"
         );
-
-        // Restore original value
-        if let Some(val) = original_value {
-            unsafe {
-                std::env::set_var("TOTP_SECRET_KEY", val);
-            }
-        }
     }
 
     #[test]
     fn test_unit_verify_totp_or_backup_code_totp_valid() {
-        unsafe {
-            std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
-        }
-
+        let key = [7u8; 32];
         let secret = UserTotpService::generate_secret();
-        let encrypted = UserTotpService::encrypt_secret(&secret).unwrap();
+        let encrypted = UserTotpService::encrypt_secret(&secret, &key).unwrap();
 
         let config = UserTotpConfig {
             id: Uuid::now_v7(),
@@ -669,7 +615,7 @@ mod tests {
 
         let result = UserTotpService::verify_totp_or_backup_code(
             &config,
-            Some(current_code.to_string()),
+            Some((current_code.to_string(), key)),
             None,
             Vec::new(),
             None,
@@ -680,12 +626,9 @@ mod tests {
     }
     #[test]
     fn test_unit_verify_totp_or_backup_code_replay_attack() {
-        unsafe {
-            std::env::set_var("TOTP_SECRET_KEY", "test_key_32_bytes_long_1234567890");
-        }
-
+        let key = [7u8; 32];
         let secret = UserTotpService::generate_secret();
-        let encrypted = UserTotpService::encrypt_secret(&secret).unwrap();
+        let encrypted = UserTotpService::encrypt_secret(&secret, &key).unwrap();
 
         let config = UserTotpConfig {
             id: Uuid::now_v7(),
@@ -715,7 +658,7 @@ mod tests {
         // Try to verify the same code again - should be rejected as replay
         let result = UserTotpService::verify_totp_or_backup_code(
             &config,
-            Some(current_code.to_string()),
+            Some((current_code.to_string(), key)),
             None,
             Vec::new(),
             Some(&last_code_data),

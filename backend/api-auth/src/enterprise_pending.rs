@@ -47,7 +47,9 @@ pub struct EnterprisePendingChallenge {
     pub status: String,
     pub target_email: Option<String>,
     pub target_user_id: Option<Uuid>,
-    pub oauth_client_id: Option<String>,
+    /// The entry client app's client_id — same application as `client_app_id`
+    /// (an org belongs to exactly one client app), so it always exists.
+    pub oauth_client_id: String,
     pub redirect_uri: Option<String>,
     pub state: Option<String>,
 }
@@ -230,7 +232,7 @@ pub async fn resolve_enterprise_identity(
     external_subject: &str,
     asserted_email: Option<String>,
     display_name: Option<String>,
-    oauth_client_id: Option<String>,
+    oauth_client_id: String,
     redirect_uri: Option<String>,
     oauth_state: Option<String>,
 ) -> Result<EnterpriseResolveOutcome, ApiError> {
@@ -398,7 +400,7 @@ pub async fn resolve_enterprise_identity(
                 redirect_uri,
                 state: oauth_state,
             };
-            let token = start_mfa(state, &challenge).await?;
+            let token = start_mfa(state, &challenge, uid).await?;
             return Ok(EnterpriseResolveOutcome::PendingChallenge {
                 token,
                 status: challenge.status,
@@ -787,10 +789,7 @@ async fn complete_link<'a>(
         ));
     }
 
-    let client_id = challenge
-        .oauth_client_id
-        .as_deref()
-        .ok_or_else(|| ApiError::bad_request("Missing client"))?;
+    let client_id = challenge.oauth_client_id.as_str();
     let app =
         crate::mailflow::require_enabled_client(state, &challenge.realm_id, client_id).await?;
     if app.id != challenge.client_app_id
@@ -834,21 +833,32 @@ async fn complete_link<'a>(
     Ok(client_id)
 }
 
-async fn start_mfa(state: &AppState, ch: &EnterprisePendingChallenge) -> Result<String, ApiError> {
+async fn start_mfa(
+    state: &AppState,
+    ch: &EnterprisePendingChallenge,
+    user_id: Uuid,
+) -> Result<String, ApiError> {
     let token = generate_token();
-    let session = serde_json::json!({
-        "flow": "enterprise", "client_ip": "", "user_id": ch.target_user_id,
-        "realm_id": ch.realm_id, "client_app_id": ch.client_app_id, "client_id": ch.oauth_client_id,
-    });
+    let session = crate::temp_session::TempSessionData {
+        user_id: user_id.to_string(),
+        realm_id: ch.realm_id.clone(),
+        client_id: ch.oauth_client_id.clone(),
+        client_app_id: ch.client_app_id,
+        client_ip: String::new(),
+        flow: "enterprise".into(),
+        oauth_client_id: None,
+        redirect_uri: None,
+        state: None,
+        pending_ldap_link: None,
+        auth_method: None,
+    };
+    let payload = serde_json::to_vec(&session)
+        .map_err(|e| ApiError::internal(format!("serialize temp session failed: {e}")))?;
     // The two cache keys are independent; either failing aborts the start.
     tokio::try_join!(save_pending(state, &token, ch), async {
         state
             .cache
-            .set_ex(
-                &format!("totp:temp:{token}"),
-                session.to_string().into_bytes(),
-                300,
-            )
+            .set_ex(&crate::temp_session::temp_session_key(&token), payload, 300)
             .await
             .map_err(|_| ApiError::internal("Cannot start enterprise second factor"))
     },)?;
@@ -984,7 +994,7 @@ async fn finalize_pending_login(
         mfa.target_user_id = Some(user_id);
         mfa.second_factors = factors;
         return Ok(PendingCompleteResponse {
-            challenge_token: Some(start_mfa(state, &mfa).await?),
+            challenge_token: Some(start_mfa(state, &mfa, user_id).await?),
             next_step: mfa.status,
             access_token: None,
             refresh_token: None,
