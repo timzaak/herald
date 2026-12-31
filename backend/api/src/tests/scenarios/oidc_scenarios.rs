@@ -1372,8 +1372,11 @@ async fn test_scenario_oidc_totp_flow_propagates_scope_and_nonce(ctx: &mut Schem
     let user_id = create_test_user(ctx, email, password).await;
 
     let secret = UserTotpService::generate_secret();
+    // Seed with the realm's active DEK so the verify-totp login flow can decrypt the row.
+    let dek =
+        crate::tests::helpers::realm_totp_dek_helpers::ensure_realm_totp_dek(ctx, &realm_id).await;
     let secret_hash =
-        UserTotpService::encrypt_secret(&secret).expect("test TOTP secret must encrypt");
+        UserTotpService::encrypt_secret(&secret, &dek.key).expect("test TOTP secret must encrypt");
     sqlx::query(
         "INSERT INTO user_totp_config
             (id, user_id, realm_id, secret_hash, key_version, enabled, verified_at, created_at, updated_at)

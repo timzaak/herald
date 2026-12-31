@@ -126,15 +126,16 @@ pub async fn handle_enable_totp(
     let secret = UserTotpService::generate_secret();
     let backup_codes = UserTotpService::generate_backup_codes();
 
-    let secret_hash = UserTotpService::encrypt_secret(&secret)?;
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
+    let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
         .map(|code| UserTotpService::hash_backup_code(code))
         .collect();
     let backup_codes_hashes = backup_codes_hashes?;
 
-    // Created disabled until verified; key_version fixed at 1, reserved for future rotation.
-    let totp_config = UserTotpConfig::new(user_id, user.realm_id.clone(), secret_hash, 1);
+    // Created disabled until verified; key_version = the active DEK version that encrypted the row.
+    let totp_config = UserTotpConfig::new(user_id, user.realm_id.clone(), secret_hash, dek.version);
     let totp_config = totp_repo.create_config(totp_config).await?;
 
     let backup_code_entities: Vec<UserTotpBackupCode> = backup_codes_hashes
@@ -281,7 +282,10 @@ pub async fn handle_verify_totp_setup(
         .as_ref()
         .map(|(hash, _)| hash.clone())
         .unwrap_or_else(|| totp_config.secret_hash.clone());
-    let secret = UserTotpService::decrypt_secret(&effective_secret_hash)?;
+    // Both the staged (regenerate) hash and a just-created hash were encrypted
+    // with this realm's active DEK — same realm row, same key.
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &totp_config.realm_id).await?;
+    let secret = UserTotpService::decrypt_secret(&effective_secret_hash, &dek.key)?;
     let verified = UserTotpService::verify_totp(&secret, &req.code)?;
 
     if !verified {
@@ -511,9 +515,11 @@ pub async fn handle_regenerate_totp(
     let secret = UserTotpService::generate_secret();
     let backup_codes = UserTotpService::generate_backup_codes();
 
-    // Staged ONLY: the DB config keeps the old secret and stays enabled until verification
-    // (totp.md §5.1), so 2FA is never silently disabled.
-    let secret_hash = UserTotpService::encrypt_secret(&secret)?;
+    // Staged ONLY: the DB config keeps the old secret and stays enabled until
+    // verification, so 2FA is never silently disabled. Staged with the active
+    // DEK — the verify side resolves the same key.
+    let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
+    let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
     let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
         .iter()
         .map(|code| UserTotpService::hash_backup_code(code))

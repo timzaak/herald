@@ -1,0 +1,122 @@
+---
+title: Organization Enterprise Identity
+description: "When one Client App serves multiple enterprises, each organization can bring its own SAML 2.0 single sign-on, SCIM 2.0 directory sync, and LDAP directory. Employees sign in through the app's organization entry and land back in their original task; the enterprise directory maintains users and groups; departures take effect immediately. Independent from realm-level LDAP login."
+---
+
+Herald's organization enterprise identity covers the "one app, many enterprises" setup. The app backend creates organizations first; a Realm administrator then configures an identity connection for each one — at most one SAML identity provider, one SCIM 2.0 directory, and one organization LDAP directory. An employee reaches enterprise authentication through the app's organization entry and comes back with the original authorization context. The enterprise directory pushes users and groups over SCIM, and Herald derives ordinary membership from that.
+
+This is organization-scoped and separate from [realm-level LDAP login](/docs/auth/ldap). That one serves the whole realm; this one serves only the organizations you pick, and the two never share directory configuration or account-matching rules.
+
+## Who it's for
+
+Realm administrators hosting sign-in for several enterprises — you set up connections and rotate credentials. IT staff maintaining the enterprise directory do the SCIM pushes. Third-party app developers place the organization sign-in entry in their app and check membership per organization. Request and response details live in the [OpenAPI reference](/docs/openapi).
+
+## What it solves
+
+Employees shouldn't register yet another account just to use a work app, and enterprises shouldn't manage joiners and leavers by hand. So the two concerns stay apart: the enterprise proves authentication (a SAML assertion, a directory password, or a directory-supplied identity), while roles and membership inside the organization remain the app's business. When an employee leaves company A, deactivate the user in A's directory and A's organization checks deny immediately. Company B is untouched. So is the employee's personal realm account. A successful sign-in never grants an organization role by itself.
+
+## Enabling
+
+The capability sits behind a deployment-level switch, off by default. In the backend service's TOML configuration:
+
+```toml
+[enterprise_identity]
+enabled = true
+```
+
+While it's off you pay nothing: the admin entry, the public signal, and the protocol endpoints are absent altogether (direct access returns 404). Saved configuration is retained, and realm-level LDAP login ignores this switch entirely. For a development setup, copy the pattern from `backend/config/demo.toml`.
+
+## How it works
+
+### Connection model
+
+Each organization holds at most one connection of each type, and a new connection starts disabled. Save the metadata, check it, then enable manually. Login methods (SAML or organization LDAP) allow one active at a time — disable the old one before switching. The SCIM directory enables independently and conflicts with neither.
+
+Configuration lives only in the realm admin console under Settings. Reading takes `settings.view` + `orgs.view`; changing takes `settings.manage` + `orgs.manage`. Organization roles by themselves grant no configuration rights.
+
+### SAML direct sign-in
+
+The app sends the employee to the Herald login page with the organization parameter: `/{realmId}/auth/login?orgId={orgId}`. The page first calls `GET /api/auth/enterprise/{realmId}/{orgId}/status` to see which methods are available; with SAML active, one click redirects to enterprise authentication (`GET /api/auth/saml/{realmId}/{orgId}/login`), and after authentication the IdP posts the assertion back to the ACS:
+
+```mermaid
+flowchart LR
+    subgraph App[Third-party app]
+        ENTRY[Organization entry]
+        CB[OAuth callback]
+    end
+
+    subgraph Herald
+        STATUS[/enterprise/:realmId/:orgId/status/]
+        SAML[/saml/:realmId/:orgId/login → ACS/]
+        PENDING[First-login challenge: email / verify existing account]
+        MFA[Second factor: TOTP / passkey / backup code]
+        CODE[OAuth authorization code]
+    end
+
+    subgraph IdP[Enterprise identity provider]
+        AUTH[SAML authentication]
+    end
+
+    ENTRY -->|orgId| STATUS
+    STATUS --> SAML
+    SAML --> AUTH
+    AUTH -->|signed assertion| SAML
+    SAML -->|unlinked identity| PENDING
+    SAML -->|linked| MFA
+    PENDING --> MFA
+    MFA --> CODE
+    CODE --> CB
+```
+
+Herald verifies the identity the signature covers, plus issuer, recipient, audience, validity window, and the tie to this request. Unsigned, tampered, cross-connection, or replayed assertions are rejected, no exceptions. Two certificates may stay valid during rotation — that overlap window is the point: add the new certificate, confirm sign-in works, then remove the old one. Service-provider metadata is served at `GET /api/auth/saml/{realmId}/{orgId}/metadata`; hand it to the enterprise.
+
+Without SCIM enabled, first sign-in runs a challenge flow. If the enterprise supplied no email, the employee fills in a real one and verifies it to create the account. If the email matches an existing account, the employee proves ownership through the original login method, second factor included, before any link is created — fail that and nothing binds, no duplicate either. When the realm has agreements enabled, organization sign-in skips the interactive re-consent page; the system records the currently effective agreement versions on its own.
+
+### SCIM directory sync
+
+After an administrator issues a directory credential, the enterprise side holds a Bearer token scoped to that single organization, plus the base URL (`/scim/v2/{realmId}/{orgId}`). The token displays once, at issuance. Miss it and the only way forward is rotating for a new one; rotating or revoking kills the old token immediately. Typical calls:
+
+```bash
+# Provision an employee (externalId is the enterprise-side stable identifier)
+curl -X POST "$BASE/scim/v2/$REALM/$ORG/Users" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/scim+json" \
+  -d '{"externalId":"staff-1","userName":"robin"}'
+
+# Create a group with direct members; re-provisioning a user creates no duplicate
+curl -X POST "$BASE/scim/v2/$REALM/$ORG/Groups" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/scim+json" \
+  -d '{"displayName":"Sales","members":[{"value":"<scim-user-id>"}]}'
+
+# Equality lookups: users by externalId or userName, groups by displayName
+curl "$BASE/scim/v2/$REALM/$ORG/Users?filter=userName%20eq%20%22robin%22" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Users and Groups support single-record create, read, replace, partial update, delete, and paginated lists. The compatibility surface is deliberately narrow, and the rejections are explicit: `/Bulk` returns 501, nested group members return 400, anything beyond `eq` filters is refused, and error responses never carry another organization's data. Directory emails don't count as verified and never overwrite an account's login email.
+
+Membership draws from two sources. An active directory user in any synced group is an ordinary member of that organization; multiple groups take the union. Leaving the last group withdraws only the sync source — roles the app granted manually stay. Deactivating or deleting a user in the directory immediately denies that organization's sign-in and membership checks, including checks initiated from existing sessions; other organizations and the realm account are left alone. Deactivation is reversible. After a deletion, re-provisioning restores the original account via the stable identifier. One guard to know: deleting the owner or the last administrator is refused, so transfer ownership first.
+
+### Organization LDAP
+
+Organizations that don't want SAML can configure their own LDAP directory instead — mutually exclusive with SAML, unrelated to the realm directory. The employee enters corporate credentials at the organization entry and Herald authenticates against the directory via `POST /api/auth/org-ldap/{realmId}/{orgId}/login`; the rest of the pipeline (Turnstile, rate limits, second factor, authorization code) matches SAML. If the directory is unreachable, the attempt fails with a retry prompt. Credentials are never forwarded to the realm directory or another organization.
+
+## Quick start
+
+Three steps on the administrator side. In Settings under "Enterprise identity", pick the app and organization, import the enterprise IdP metadata and the stable-identifier attribute, and save. Verify the service-provider metadata before enabling the login connection — that's the step people skip. In the SCIM panel, issue a credential and copy the token and base URL to the enterprise directory right away, since it won't be shown again. On the app side, point the organization sign-in entry at `/{realmId}/auth/login?orgId={orgId}`; employees reach enterprise authentication in at most three actions (entry → pick organization → initiate).
+
+A runnable end-to-end test covers the dual-organization, dual-certificate, replay, departure-recovery, and mobile scenarios: `demo/e2e/realm-admin/enterprise-identity.e2e.ts`, with setup and run instructions in `demo/e2e/README.md`.
+
+## Limits and notes
+
+- No email-domain discovery or DNS verification — the app supplies the organization context. No IdP-initiated sign-in, single logout, encrypted assertions, or outbound pulls either.
+- Pausing SCIM sync freezes the last valid roster: directory changes during the pause, departures above all, don't sync until resume. Deleting the directory withdraws all sync-sourced membership, but recorded departure denials and manual sources remain; re-provisioning restores access.
+- Every administrative operation, authentication, and directory write is audited, without passwords, token plaintext, or full assertions.
+- Turning the deployment switch off interrupts in-flight enterprise sign-ins and freezes sync; realm-level LDAP login is unaffected.
+
+## Reference
+
+- [OpenAPI reference](/docs/openapi): request/response shapes for connection management, organization sign-in, and SCIM endpoints
+- [LDAP enterprise directory login](/docs/auth/ldap): the realm-level counterpart, independent from this page's organization-level directories
+- Product rules and acceptance goals: `docs/prd/auth/org-enterprise-identity.md`

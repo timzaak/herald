@@ -184,32 +184,16 @@ pub enum ConfigType {
 
     /// Realm TOTP encryption key configuration
     ///
-    /// This config type stores the realm-level AES-256 key used to encrypt user TOTP secrets.
+    /// Stores the realm-level data encryption key (DEK) for user TOTP secrets
+    /// (envelope encryption).
     ///
-    /// Valid config_key values:
-    /// - `version_1`: The realm's TOTP encryption key (version 1)
-    ///
-    /// Configuration details:
-    /// - config_key: `version_1` (fixed key for version 1)
-    /// - config_value: Base64-encoded 32-byte AES-256 key
-    /// - is_secret: true (marked as sensitive)
-    /// - enabled: true (key is active)
-    /// - metadata: `{"version": 1}` (version metadata)
+    /// - config_key: `version_1`
+    /// - config_value: `dek1:`-sealed 32-byte DEK (KEK derived from
+    ///   `TOTP_SECRET_KEY`; see `backend/infra/src/totp_key_management/sealing.rs`)
+    /// - is_secret: true, enabled: true, metadata: `{"version": 1}`
     ///
     /// Note: Key rotation is NOT implemented. The key_version field in user_totp_config
     /// is reserved for future extension. Currently all keys are version 1.
-    ///
-    /// Example configuration:
-    /// ```json
-    /// {
-    ///   "config_type": "totp_key",
-    ///   "config_key": "version_1",
-    ///   "config_value": "SGVsbG8gV29ybGQ=", // Base64-encoded 32-byte key
-    ///   "is_secret": true,
-    ///   "enabled": true,
-    ///   "metadata": {"version": 1}
-    /// }
-    /// ```
     TotpKey,
 
     /// Creem payment provider configuration

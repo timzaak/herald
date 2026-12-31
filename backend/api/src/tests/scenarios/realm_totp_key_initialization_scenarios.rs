@@ -1,17 +1,20 @@
 // Realm TOTP key initialization (US-TO-006): 32-byte key generated, stored in realm_config, valid (not all zeros), version 1.
 
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use herald_core::domain::totp_key_management::ports::RealmTotpKeyService;
 use herald_core::domain::totp_key_management::service::RealmTotpKeyServiceImpl;
 use herald_core::infrastructure::totp_key_management::repositories::PostgresRealmTotpKeyRepository;
+use herald_core::infrastructure::totp_key_management::sealing::TotpRealmDekSealing;
 use std::sync::Arc;
 use test_context::test_context;
 
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
+    // The DEK sealing KEK is derived from TOTP_SECRET_KEY (per-operation
+    // from_env) — the test process must provide the material.
+    crate::tests::helpers::realm_totp_dek_helpers::set_test_totp_kek_material();
+
     println!("[Step 1] Verify realm has no TOTP key");
 
     let existing_key: Option<(String,)> = sqlx::query_as(
@@ -63,31 +66,22 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 
     println!("[Step 3] ✓ Key found in database");
 
-    // The key row is sealed at rest ("enc1:" prefix) — verify the
-    // sealed form, then unseal for the base64 key-format checks.
+    // The key row is sealed at rest ("dek1:" prefix, KEK derived from
+    // TOTP_SECRET_KEY) — verify the sealed form, then unwrap the raw DEK.
     assert!(
-        stored_key.0.starts_with("enc1:"),
-        "the stored TOTP key must be sealed at rest, got: {}",
+        stored_key.0.starts_with("dek1:"),
+        "the stored TOTP key must be dek1:-sealed at rest, got: {}",
         &stored_key.0[..stored_key.0.len().min(12)]
     );
-    let base64_key = herald_core::infrastructure::secret_sealing::unseal_secret(&stored_key.0)
-        .expect("the sealed TOTP key must decrypt under the test KEK");
-
-    let key_bytes = STANDARD
-        .decode(&base64_key)
-        .expect("Key should be valid base64");
-
-    assert_eq!(
-        key_bytes.len(),
-        32,
-        "Key should be exactly 32 bytes for AES-256"
-    );
+    let key_bytes = TotpRealmDekSealing::from_env()
+        .expect("test KEK material must be set")
+        .unwrap_dek(&stored_key.0)
+        .expect("the sealed TOTP DEK must unwrap under the test KEK");
 
     println!("[Step 3] ✓ Key length verified: 32 bytes");
 
     assert_ne!(
-        key_bytes.as_slice(),
-        &[0u8; 32],
+        key_bytes, [0u8; 32],
         "Key should not be all zeros (should be randomly generated)"
     );
 
@@ -116,6 +110,8 @@ async fn test_scenario_realm_totp_key_initialization(ctx: &mut TestContext) {
 #[test_context(TestContext)]
 #[tokio::test]
 async fn test_scenario_realm_totp_key_idempotency(ctx: &mut TestContext) {
+    crate::tests::helpers::realm_totp_dek_helpers::set_test_totp_kek_material();
+
     println!("[Step 1] Create initial TOTP key");
 
     let repository = PostgresRealmTotpKeyRepository::new(ctx._app_state.db.clone());

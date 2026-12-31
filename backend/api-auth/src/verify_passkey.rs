@@ -145,25 +145,7 @@ pub struct PasskeyStatusResponse {
     pub force_enabled: bool,
 }
 
-#[derive(Serialize, Deserialize)]
-struct TempSessionData {
-    user_id: String,
-    realm_id: String,
-    client_id: String,
-    client_app_id: Uuid,
-    client_ip: String,
-    flow: String,
-    #[serde(default)]
-    oauth_client_id: Option<String>,
-    #[serde(default)]
-    redirect_uri: Option<String>,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
-    #[serde(default)]
-    auth_method: Option<AuthMethod>,
-}
+use crate::temp_session::{TempSessionData, temp_session_key};
 
 /// Start a first-factor passkey login and get an assertion challenge
 #[utoipa::path(
@@ -807,10 +789,6 @@ async fn delete_temp_session(state: &AppState, temp_token: &str) -> Result<(), A
             ApiError::internal("Redis operation error")
         })?;
     Ok(())
-}
-
-fn temp_session_key(temp_token: &str) -> String {
-    format!("totp:temp:{temp_token}")
 }
 
 fn parse_temp_user_id(temp_session: &TempSessionData) -> Result<Uuid, ApiError> {

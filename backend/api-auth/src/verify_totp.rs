@@ -113,25 +113,7 @@ pub struct VerifyTotpResponse {
     pub restricted_session: Option<BrowserTokenResponse>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct TempSessionData {
-    user_id: String,
-    realm_id: String,
-    client_id: String,
-    client_app_id: Uuid,
-    client_ip: String,
-    flow: String,
-    #[serde(default)]
-    oauth_client_id: Option<String>,
-    #[serde(default)]
-    redirect_uri: Option<String>,
-    #[serde(default)]
-    state: Option<String>,
-    #[serde(default)]
-    pending_ldap_link: Option<crate::ldap_login::PendingLdapLink>,
-    #[serde(default)]
-    auth_method: Option<AuthMethod>,
-}
+use crate::temp_session::{TempSessionData, temp_session_key};
 
 async fn record_totp_login_audit(
     state: &AppState,
@@ -202,7 +184,7 @@ pub async fn handle_verify_totp(
 ) -> Result<impl IntoResponse, ApiError> {
     let user_agent = user_agent_from_headers(&headers);
 
-    let temp_key = format!("totp:temp:{}", req.temp_token);
+    let temp_key = temp_session_key(&req.temp_token);
 
     let temp_session_json: Option<String> = state.cache.get(&temp_key).await.map_err(|e| {
         tracing::error!("Failed to get temp session from the cache backend: {}", e);
@@ -300,15 +282,36 @@ pub async fn handle_verify_totp(
         Vec::new()
     };
 
-    let last_code_data: Option<String> = if req.code.is_some() {
-        crate::totp_replay::load_last_code(&state.cache, &temp_session.user_id).await?
-    } else {
-        None
-    };
+    // Both reads serve only the TOTP-code branch — the backup branch (bcrypt)
+    // must keep working without TOTP_SECRET_KEY or a keystore row (the cutover
+    // recovery lifeline), and errors must surface before the GETDEL ceremony
+    // claim so a failed decrypt leaves the temp session usable by a backup code.
+    let (last_code_res, code_with_key_res) = tokio::join!(
+        async {
+            if req.code.is_some() {
+                crate::totp_replay::load_last_code(&state.cache, &temp_session.user_id).await
+            } else {
+                Ok(None)
+            }
+        },
+        async {
+            match req.code.clone() {
+                Some(code) => {
+                    let dek =
+                        crate::totp_secret_keys::ensure_realm_dek(&state, &totp_config.realm_id)
+                            .await?;
+                    Ok::<_, ApiError>(Some((code, dek.key)))
+                }
+                None => Ok(None),
+            }
+        },
+    );
+    let last_code_data: Option<String> = last_code_res?;
+    let code_with_key: Option<(String, [u8; 32])> = code_with_key_res?;
 
     let verification_result = UserTotpService::verify_totp_or_backup_code(
         &totp_config,
-        req.code.clone(),
+        code_with_key,
         req.backup_code.clone(),
         backup_codes,
         last_code_data.as_deref(),
