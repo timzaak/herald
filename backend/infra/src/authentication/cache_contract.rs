@@ -58,6 +58,43 @@ async fn check(store: BrowserTokenStore) {
         RefreshError::Invalid
     );
 
+    // revoke_user_families_except: the kept family survives because its recorded
+    // epoch advances WITH the bump, sibling families die. Both backends must
+    // agree — the kept-family advance runs as one atomic step (Redis FCALL / flow_guard).
+    let keep = issue().await.unwrap();
+    let sibling = issue().await.unwrap();
+    let keep_family_id = store
+        .lookup_access_token(&keep.access_token)
+        .await
+        .unwrap()
+        .unwrap()
+        .family_id;
+    store
+        .revoke_user_families_except(&user.id.to_string(), keep_family_id)
+        .await
+        .unwrap();
+    let rotated = store.refresh(&keep.refresh_token).await.unwrap();
+    assert!(
+        store
+            .lookup_access_token(&rotated.access_token)
+            .await
+            .unwrap()
+            .is_some(),
+        "the kept family must survive its own epoch bump"
+    );
+    assert!(
+        store
+            .lookup_access_token(&sibling.access_token)
+            .await
+            .unwrap()
+            .is_none(),
+        "sibling families must be revoked"
+    );
+    assert_eq!(
+        store.refresh(&sibling.refresh_token).await.unwrap_err(),
+        RefreshError::Invalid
+    );
+
     for external in [false, true] {
         check_mcp(&store, &user, &client, external).await;
     }

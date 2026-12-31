@@ -747,7 +747,7 @@ Google One Tap 让已登录 Google 的用户在你自己的页面上一键登录
 5. `POST /api/oauth/{realmId}/google/one-tap`，body 为 `{ credential, clientId, downstreamState? }`。注意 `realmId` 是路径参数，不在 body 中。
 6. 按响应分支处理：
    - **直接会话模式**（不带 `downstreamState`）：响应是 Bearer token 集合。用 [Token 存储](#token-存储) 里的 `storeTokens` 写入；响应用的是 camelCase 键（`accessToken`、…），需适配成 helper 期望的 snake_case `TokenSet`（见下方代码）。
-   - **下游授权码模式**（带 `downstreamState`）：响应为 `{ redirectUri }`，含 `?code=ac_...&state=...`。按第 2 节的 Code+PKCE 流程继续（`oauth_callback` / `exchange_oauth_code`）。
+   - **下游授权码模式**（带 `downstreamState`）：对一方或已有授权记忆的客户端，响应为 `{ redirectUri }`（含 `?code=ac_...&state=...`），按第 2 节的 Code+PKCE 流程继续（`oauth_callback` / `exchange_oauth_code`）；对无授权记忆的第三方客户端，Herald 按 RFC 6749 延迟签发授权码，不消费 `downstreamState`，而是返回 Bearer token 集合与 `redirectTo`（指向 `/{realmId}/auth/consent`）。
 
 ```typescript
 // 1. 从 Herald 公共配置中读取 Google clientId。

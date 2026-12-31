@@ -29,8 +29,7 @@ use herald_core::domain::authentication::{AuthMethod, BrowserTokenService};
 use herald_core::domain::client::ports::ClientService;
 use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::security_constants::{
-    DEFAULT_OAUTH_CODE_TTL_SECONDS, TOTP_LOCKOUT_SECONDS, TOTP_MAX_FAILURES,
-    TOTP_VERIFY_IP_RATE_LIMIT, TOTP_VERIFY_USER_RATE_LIMIT,
+    DEFAULT_OAUTH_CODE_TTL_SECONDS, TOTP_VERIFY_IP_RATE_LIMIT, TOTP_VERIFY_USER_RATE_LIMIT,
 };
 use herald_core::domain::user::ports::UserRepository;
 use herald_core::domain::user_totp::{
@@ -234,20 +233,7 @@ pub async fn handle_verify_totp(
     )
     .await?;
 
-    let fail_count_key = format!("totp:fail_count:{}", temp_session.user_id);
-    let fail_count: Option<i64> = state
-        .cache
-        .get(&fail_count_key)
-        .await
-        .map_err(|e| {
-            tracing::error!("Failed to get fail count from the cache backend: {}", e);
-            ApiError::internal("Redis operation error".to_string())
-        })?
-        .and_then(|v| v.parse().ok());
-
-    if let Some(count) = fail_count
-        && count >= TOTP_MAX_FAILURES
-    {
+    if crate::totp_lockout::totp_lockout_active(&state.cache, &temp_session.user_id).await? {
         return Err(ApiError::too_many_requests(
             "Too many failed attempts. Please try again in 15 minutes.".to_string(),
         ));
@@ -409,20 +395,7 @@ pub async fn handle_verify_totp(
         TotpVerificationResultWithBackup::Valid
             | TotpVerificationResultWithBackup::BackupCodeUsed(_)
     ) {
-        let failure_count: i64 = state.cache.incr(&fail_count_key, 1).await.map_err(|e| {
-            tracing::error!("Failed to increment fail count: {}", e);
-            ApiError::internal("Redis operation error".to_string())
-        })?;
-        if failure_count == 1 || failure_count == TOTP_MAX_FAILURES {
-            state
-                .cache
-                .expire(&fail_count_key, TOTP_LOCKOUT_SECONDS)
-                .await
-                .map_err(|e| {
-                    tracing::error!("Failed to set expiry on fail count: {}", e);
-                    ApiError::internal("Redis operation error".to_string())
-                })?;
-        }
+        crate::totp_lockout::record_totp_failure(&state.cache, &temp_session.user_id).await?;
 
         state.cache.del(&temp_key).await.map_err(|e| {
             tracing::error!("Failed to delete temp token: {}", e);
@@ -445,10 +418,7 @@ pub async fn handle_verify_totp(
     }
 
     // The temp token was already claimed (GETDEL) above; clear the failure count.
-    state.cache.del(&fail_count_key).await.map_err(|e| {
-        tracing::error!("Failed to delete fail count: {}", e);
-        ApiError::internal("Redis operation error".to_string())
-    })?;
+    crate::totp_lockout::clear_totp_failures(&state.cache, &temp_session.user_id).await?;
 
     totp_repo
         .update_last_used(totp_config.id, chrono::Utc::now())
@@ -483,6 +453,10 @@ pub async fn handle_verify_totp(
             })
             .into_response(),
             EnterpriseCompletion::Tokens(tokens) => Json(tokens).into_response(),
+            EnterpriseCompletion::DeferredConsent {
+                tokens,
+                redirect_url,
+            } => crate::oauth_oidc::deferred_consent_token_response(tokens, &redirect_url),
         });
     }
     if let Some(ref link) = temp_session.pending_ldap_link {
@@ -556,6 +530,42 @@ pub async fn handle_verify_totp(
             effective_auth_method,
         )
         .await?;
+
+        if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
+            &state,
+            &temp_session.realm_id,
+            user.id,
+            &client_app.client_id,
+            oauth_client_id,
+            redirect_uri,
+            state_param,
+        )
+        .await?
+        {
+            let tokens = state
+                .browser_token_service
+                .create_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    user_agent.clone(),
+                    Some(client_ip.clone()),
+                    effective_auth_method,
+                )
+                .await?;
+            record_totp_login_audit(
+                &state,
+                &temp_session,
+                &client_ip,
+                user_agent.clone(),
+                AuditResult::Success,
+                None,
+            )
+            .await;
+            return Ok(crate::oauth_oidc::deferred_consent_token_response(
+                tokens,
+                &consent_url,
+            ));
+        }
 
         // Atomic GET+DEL: one-time use.
         let state_key = format!("oauth:state:{}", state_param);

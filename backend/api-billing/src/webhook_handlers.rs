@@ -2419,6 +2419,125 @@ fn is_creem_revocation_event(event_type: &str) -> bool {
     matches!(event_type, "refund.created" | "dispute.created")
 }
 
+/// Backfill webhook-only fields (`paymentId`, `originalAmount`, `subscriptionId`,
+/// `metadata.herald_user_id`, refunded `amount`) on synthetic Creem REST compensation
+/// `refund.created` payloads from local billing records. Missing records leave the event
+/// incomplete so `reprocess_creem_event` keeps it un-tombstoned for retry/review.
+async fn enrich_creem_compensation_refund_event(
+    app_state: &AppState,
+    realm_id: &str,
+    event: &Value,
+) -> Value {
+    let mut enriched = event.clone();
+    let Some(object) = enriched.get_mut("object").and_then(Value::as_object_mut) else {
+        return enriched;
+    };
+
+    let has_payment_id = object
+        .get("paymentId")
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    let has_original_amount = object
+        .get("originalAmount")
+        .and_then(Value::as_i64)
+        .is_some();
+    let has_user_id = object
+        .get("metadata")
+        .map(|m| metadata_value(m, "herald_user_id", "userId"))
+        .and_then(Value::as_str)
+        .is_some_and(|s| !s.is_empty());
+    if has_payment_id && has_original_amount && has_user_id {
+        return enriched;
+    }
+
+    if let Some(refunded_amount) = object
+        .get("refundedAmount")
+        .and_then(Value::as_i64)
+        .filter(|v| *v > 0)
+    {
+        object.insert("amount".to_string(), Value::from(refunded_amount));
+    }
+
+    if !has_original_amount
+        && let Some(original_amount) = object
+            .get("amountPaid")
+            .and_then(Value::as_i64)
+            .filter(|v| *v > 0)
+            .or_else(|| object.get("amount").and_then(Value::as_i64))
+    {
+        object.insert("originalAmount".to_string(), Value::from(original_amount));
+    }
+
+    let order_id = object
+        .get("order")
+        .and_then(|o| o.get("orderId"))
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let tx_id = object.get("id").and_then(Value::as_str).map(str::to_string);
+    let sub_id = object
+        .get("subscriptionId")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            object
+                .get("subscription")
+                .and_then(|s| s.get("subscriptionId").or_else(|| s.get("id")))
+                .and_then(Value::as_str)
+        })
+        .map(str::to_string);
+
+    if !has_payment_id && let Some(payment_id) = order_id.clone().or(tx_id.clone()) {
+        object.insert("paymentId".to_string(), Value::String(payment_id));
+    }
+
+    if object
+        .get("subscriptionId")
+        .and_then(Value::as_str)
+        .is_none()
+        && let Some(ref sid) = sub_id
+    {
+        object.insert("subscriptionId".to_string(), Value::String(sid.clone()));
+    }
+
+    if !has_user_id {
+        let mut resolved_user_id = None;
+        if let Some(ref sid) = sub_id
+            && let Ok(Some(sub)) = app_state
+                .billing_repository
+                .find_by_external_subscription_id(sid, "creem")
+                .await
+            && sub.realm_id == realm_id
+        {
+            resolved_user_id = Some(sub.user_id.to_string());
+        }
+        if resolved_user_id.is_none() {
+            for candidate in [order_id.as_deref(), tx_id.as_deref()]
+                .into_iter()
+                .flatten()
+            {
+                if let Ok(Some(attempt)) = app_state
+                    .payment_attempt_service
+                    .get_payment_attempt_by_provider_reference("creem", candidate)
+                    .await
+                    && attempt.realm_id == realm_id
+                {
+                    resolved_user_id = Some(attempt.user_id.to_string());
+                    break;
+                }
+            }
+        }
+        if let Some(user_id) = resolved_user_id {
+            let metadata = object
+                .entry("metadata".to_string())
+                .or_insert_with(|| serde_json::json!({}));
+            if let Some(meta_obj) = metadata.as_object_mut() {
+                meta_obj.insert("herald_user_id".to_string(), Value::String(user_id));
+            }
+        }
+    }
+
+    enriched
+}
+
 /// Reprocess a single Creem event that Herald missed (compensation path).
 ///
 /// Unlike the normal webhook flow, this:
@@ -2472,9 +2591,19 @@ pub(crate) async fn reprocess_creem_event(
     // Synthetic key (not used for Redis, only passed to handlers)
     let idempotency_key = format!("compensation_creem_{}", event_id);
 
+    // Only the synthetic-refund path needs an owned payload; borrowing the original
+    // avoids a full event deep-clone on every other compensation event.
+    let event_to_process: std::borrow::Cow<'_, Value> = if event_type == "refund.created" {
+        std::borrow::Cow::Owned(
+            enrich_creem_compensation_refund_event(&app_state, realm_id, event).await,
+        )
+    } else {
+        std::borrow::Cow::Borrowed(event)
+    };
+
     let result = process_creem_event_once(
         app_state.clone(),
-        event,
+        &event_to_process,
         realm_id,
         &idempotency_key,
         &event_id,
@@ -2486,6 +2615,26 @@ pub(crate) async fn reprocess_creem_event(
     // BadRequests are best-effort skips. Revocation events are exempt
     // (kept pending by the tombstone predicate below).
     let result = match result {
+        Err(CoreError::BadRequest(ref msg))
+            if msg.contains("Missing or invalid") && is_creem_revocation_event(event_type) =>
+        {
+            let age_hours = chrono::Utc::now()
+                .signed_duration_since(saved_event.created_at)
+                .num_hours();
+            let needs_manual_review = age_hours >= 24;
+            if needs_manual_review {
+                tracing::error!(
+                    realm_id = %realm_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    age_hours,
+                    needs_manual_review = true,
+                    error = %msg,
+                    "Creem compensation revocation event still missing required metadata after 24h; keeping un-tombstoned for manual review"
+                );
+            }
+            Err(CoreError::BadRequest(msg.clone()))
+        }
         Err(CoreError::BadRequest(ref msg))
             if msg.contains("Missing or invalid") && !is_creem_revocation_event(event_type) =>
         {

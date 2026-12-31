@@ -651,7 +651,23 @@ pub fn create_router(
     if let Some(dir) = static_dir {
         tracing::info!("Serving static files from: {}", dir);
         let index_html = format!("{}/index.html", dir.trim_end_matches('/'));
-        router.fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index_html)))
+        let static_router = Router::new()
+            .fallback_service(ServeDir::new(&dir).fallback(ServeFile::new(index_html)))
+            .layer(axum::middleware::map_response(
+                |mut response: axum::response::Response| async move {
+                    let headers = response.headers_mut();
+                    headers.insert(
+                        axum::http::header::X_FRAME_OPTIONS,
+                        axum::http::HeaderValue::from_static("DENY"),
+                    );
+                    headers.insert(
+                        axum::http::header::CONTENT_SECURITY_POLICY,
+                        axum::http::HeaderValue::from_static("frame-ancestors 'none'"),
+                    );
+                    response
+                },
+            ));
+        router.fallback_service(static_router)
     } else {
         router
     }
@@ -752,7 +768,15 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                     "/consent",
                     get(oauth::oauth_consent_probe).post(oauth::oauth_consent_decision),
                 )
+                .route(
+                    "/consent/{clientId}",
+                    axum::routing::delete(oauth::oauth_consent_revoke),
+                )
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
+        )
+        .route(
+            "/api/oauth/{realmId}/consent/ticket",
+            post(oauth::oauth_consent_ticket_exchange),
         )
         .route(
             "/api/oauth/{realmId}/{provider}/login",

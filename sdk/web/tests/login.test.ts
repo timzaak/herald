@@ -109,6 +109,31 @@ describe('login (US-JS-004 / DEC-010)', () => {
     expect(result.redirectTo).toBe('https://app/callback')
   })
 
+  it('deferred_consent_applies_tokens_and_returns_oauth_redirect', async () => {
+    // First-time OAuth login with an unremembered grant: the backend mints the
+    // first-party session AND the consent URL in one 200 body. The SDK must
+    // both persist the session and surface the redirect — classifying it as a
+    // plain success would drop the consent URL and dead-end the flow.
+    server.use(
+      http.post(
+        urls.login,
+        () =>
+          HttpResponse.json({
+            ...makeTokens({ accessToken: 'at-dc', refreshToken: 'rt-dc' }),
+            redirectTo: 'https://realm.example/auth/consent?state=st-1',
+          }),
+        { once: true },
+      ),
+    )
+    const { client, events } = makeClient()
+    const result = await client.login({ email: 'a@b.c', password: 'pw' })
+    expect(result.kind).toBe('oauth-redirect')
+    if (result.kind !== 'oauth-redirect') return
+    expect(result.redirectTo).toBe('https://realm.example/auth/consent?state=st-1')
+    expect(client.storage.getRefreshToken()).toBe('rt-dc')
+    expect(events.some((e) => e.type === 'authenticated')).toBe(true)
+  })
+
   it('verify_totp_success_returns_browser_token_response', async () => {
     server.use(
       http.post(urls.verifyTotp, () => HttpResponse.json(makeTokens({ accessToken: 'at-2' }))),

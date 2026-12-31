@@ -394,6 +394,27 @@ impl UserRepository for PostgresUserRepository {
         Ok(())
     }
 
+    async fn activate_user_if_not_disabled(&self, user_id: Uuid) -> Result<bool, CoreError> {
+        let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
+        let res = account::Entity::update_many()
+            .col_expr(
+                account::Column::Status,
+                sea_orm::sea_query::Expr::value(i16::from(UserStatus::Normal)),
+            )
+            .col_expr(
+                account::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::value(now),
+            )
+            .filter(account::Column::Id.eq(user_id))
+            .filter(account::Column::Status.is_not_in([
+                i16::from(UserStatus::Forbidden),
+                i16::from(UserStatus::Deleted),
+            ]))
+            .exec(&*self.db)
+            .await?;
+        Ok(res.rows_affected > 0)
+    }
+
     async fn list_users(
         &self,
         realm_id: &str,
@@ -542,6 +563,26 @@ impl UserRepository for PostgresUserRepository {
         txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "DELETE FROM user_attribute_value WHERE realm_id = $1 AND user_id = $2",
+            [realm_id.into(), user_id.into()],
+        ))
+        .await?;
+
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM email_verification_code WHERE realm_id = $1 AND email = $2",
+            [realm_id.into(), original_email.into()],
+        ))
+        .await?;
+
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM user_client_grant WHERE realm_id = $1 AND user_id = $2",
+            [realm_id.into(), user_id.into()],
+        ))
+        .await?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM external_resource_grant WHERE realm_id = $1 AND user_id = $2",
             [realm_id.into(), user_id.into()],
         ))
         .await?;
@@ -711,6 +752,42 @@ impl UserVerificationRepository for PostgresVerificationRepository {
             .await?;
 
         Ok(())
+    }
+
+    async fn consume_code_and_get_email(
+        &self,
+        realm_id: &str,
+        code: &str,
+    ) -> Result<Option<String>, CoreError> {
+        use herald_domain::security_constants::EMAIL_VERIFICATION_CODE_TTL_SECONDS;
+        use sea_orm::ConnectionTrait;
+
+        let cutoff = chrono::Utc::now()
+            .checked_sub_signed(chrono::Duration::seconds(
+                EMAIL_VERIFICATION_CODE_TTL_SECONDS as i64,
+            ))
+            .expect("TTL cutoff fits the DateTime range");
+        let row = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "DELETE FROM email_verification_code \
+                 WHERE realm_id = $1 \
+                   AND (verification_code = $2 OR verification_code = $3) \
+                   AND created_at >= $4 \
+                 RETURNING email",
+                [
+                    realm_id.into(),
+                    hash_verification_code(code).into(),
+                    code.into(),
+                    cutoff.into(),
+                ],
+            ))
+            .await?;
+        match row {
+            Some(r) => Ok(Some(r.try_get("", "email")?)),
+            None => Ok(None),
+        }
     }
 
     async fn get_email_by_code(

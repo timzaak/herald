@@ -1,6 +1,5 @@
-import { useEffect, useCallback } from 'react'
-import { useRouterState, useNavigate } from '@tanstack/react-router'
-import type { CreateApiKeyResponse } from '@/lib/api-generated'
+import { useEffect, useCallback, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardContent } from '@/components/ui/card'
@@ -8,6 +7,7 @@ import { Copy, Check, TriangleAlert, ArrowLeft } from 'lucide-react'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
+import { consumePendingApiKeyReveal, type PendingApiKeyReveal } from '@/lib/one-time-handoff'
 
 interface ApiKeyRevealPageProps {
   realmId: string
@@ -19,18 +19,12 @@ export function ApiKeyRevealPage({ realmId }: ApiKeyRevealPageProps) {
   const apiKeysPath = realmPath({ ...realmContext, realmId }, '/manage/api-keys')
   const { copied, copyToClipboard } = useCopyToClipboard()
 
-  const keyData = useRouterState({
-    select: (s) =>
-      (s.location.state as unknown as Record<string, unknown> | undefined)?.keyData as
-        CreateApiKeyResponse | undefined,
-  })
-
+  // One-time read of the API key handed off from the create flow: held in module
+  // memory, never history.state, consumed on first render.
+  const [revealData] = useState<PendingApiKeyReveal | null>(() => consumePendingApiKeyReveal())
+  const keyData = revealData?.keyData
   // Carried from the create flow; shown persistently (not a toast) so the failure isn't swallowed.
-  const roleBindingError = useRouterState({
-    select: (s) =>
-      (s.location.state as unknown as Record<string, unknown> | undefined)?.roleBindingError as
-        string | undefined,
-  })
+  const roleBindingError = revealData?.roleBindingError
 
   useEffect(() => {
     if (!keyData) {

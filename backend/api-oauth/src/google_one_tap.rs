@@ -12,8 +12,8 @@ use utoipa::ToSchema;
 use validator::Validate;
 
 use crate::callback::{
-    DownstreamAuthOutcome, issue_callback_token_response, issue_downstream_authorization,
-    second_factor_json_response,
+    DownstreamAuthOutcome, issue_callback_token_response,
+    issue_downstream_authorization_with_consent, second_factor_json_response,
 };
 use crate::helper::{audit_oauth_login_failure, find_or_create_user, reject_failed_id_token};
 use herald_api_base::application::http::auth::util::{
@@ -218,7 +218,7 @@ pub async fn google_one_tap(
 
     match payload.downstream_state {
         Some(ds) => {
-            match issue_downstream_authorization(
+            match issue_downstream_authorization_with_consent(
                 &state,
                 &realm_id,
                 user_id,
@@ -228,6 +228,7 @@ pub async fn google_one_tap(
                 &headers,
                 user_agent,
                 Some(ip),
+                true,
             )
             .await?
             {
@@ -237,6 +238,16 @@ pub async fn google_one_tap(
                 DownstreamAuthOutcome::SecondFactorRequired(challenge) => {
                     Ok(second_factor_json_response(challenge))
                 }
+                DownstreamAuthOutcome::ConsentRequired {
+                    tokens,
+                    redirect_to,
+                    ..
+                } => Ok(
+                    herald_api_auth::oauth_oidc::deferred_consent_token_response(
+                        tokens,
+                        &redirect_to,
+                    ),
+                ),
             }
         }
         None => {

@@ -391,6 +391,7 @@ impl WebhookCompensationJob {
                     .as_ref()
                     .map(|o| serde_json::json!({ "orderId": o.order_id }));
 
+                let subscription_id = tx.subscription.as_ref().map(|s| s.subscription_id.as_str());
                 let payload = serde_json::json!({
                     "id": event_id,
                     "eventType": event_type,
@@ -399,7 +400,10 @@ impl WebhookCompensationJob {
                         "type": tx.r#type,
                         "status": tx.status,
                         "amount": tx.amount,
+                        "amountPaid": tx.amount_paid,
+                        "refundedAmount": tx.refunded_amount,
                         "currency": tx.currency,
+                        "subscriptionId": subscription_id,
                         "order": order,
                         "subscription": subscription,
                         "customer": customer,

@@ -11,6 +11,7 @@ use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 use herald_api_base::application::http::valid::Valid;
+use herald_core::domain::audit::{AuditAction, AuditResult, AuditTargetType};
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::authorization::permission_service::PermissionService;
 use herald_core::domain::user::UserPermissionService;
@@ -130,6 +131,20 @@ pub async fn assign_user_permission(
             action = %payload.action,
             "Attempted to create privileged policy"
         );
+        record_user_permission_audit(
+            &state,
+            &admin,
+            &realm_id,
+            target_user_id,
+            AuditAction::PermissionGrant,
+            AuditResult::Failure,
+            serde_json::json!({
+                "resource": payload.resource,
+                "action": payload.action,
+                "reason": "reserved_wildcard",
+            }),
+        )
+        .await;
         return Err(ApiError::forbidden("Cannot create privileged policies"));
     }
 
@@ -140,13 +155,30 @@ pub async fn assign_user_permission(
     // A delegated policies.manage holder must not grant permissions they don't hold
     // (else a sub-admin self-assigns and takes over the realm); custom permissions
     // skip self-hold under permissions.manage (permissions.md §4.1).
-    crate::admin::middleware::require_grantor_self_hold(
+    if let Err(err) = crate::admin::middleware::require_grantor_self_hold(
         &state,
         &admin,
         &payload.resource,
         &payload.action,
     )
-    .await?;
+    .await
+    {
+        record_user_permission_audit(
+            &state,
+            &admin,
+            &realm_id,
+            target_user_id,
+            AuditAction::PermissionGrant,
+            AuditResult::Failure,
+            serde_json::json!({
+                "resource": payload.resource,
+                "action": payload.action,
+                "reason": "grantor_self_hold",
+            }),
+        )
+        .await;
+        return Err(err);
+    }
 
     // Target must exist in this realm; Deleted(3) refused — the anonymized
     // tombstone must not gain authorization surface (users.md §4.2).
@@ -217,6 +249,20 @@ pub async fn assign_user_permission(
     let _ = permission_checker
         .invalidate_user_role_cache(&realm_id, &target_user_id.to_string())
         .await;
+
+    record_user_permission_audit(
+        &state,
+        &admin,
+        &realm_id,
+        target_user_id,
+        AuditAction::PermissionGrant,
+        AuditResult::Success,
+        serde_json::json!({
+            "resource": payload.resource,
+            "action": payload.action,
+        }),
+    )
+    .await;
 
     tracing::info!(
         user_id = %target_user_id,
@@ -315,6 +361,22 @@ pub async fn remove_user_permission(
         .invalidate_user_role_cache(&realm_id, &target_user_id.to_string())
         .await;
 
+    if result.rows_affected() > 0 {
+        record_user_permission_audit(
+            &state,
+            &admin,
+            &realm_id,
+            target_user_id,
+            AuditAction::PermissionRevoke,
+            AuditResult::Success,
+            serde_json::json!({
+                "resource": payload.resource,
+                "action": payload.action,
+            }),
+        )
+        .await;
+    }
+
     tracing::info!(
         user_id = %target_user_id,
         resource = %payload.resource,
@@ -324,6 +386,29 @@ pub async fn remove_user_permission(
     );
 
     Ok(ApiResult::ok(()))
+}
+
+async fn record_user_permission_audit(
+    state: &AppState,
+    admin: &AdminIdentity,
+    realm_id: &str,
+    target_user_id: Uuid,
+    action: AuditAction,
+    result: AuditResult,
+    details: serde_json::Value,
+) {
+    crate::audit::record_rbac_audit(
+        state,
+        realm_id,
+        admin.user_id_string(),
+        admin.identity().as_user().map(|u| u.email.clone()),
+        AuditTargetType::User,
+        target_user_id.to_string(),
+        action,
+        result,
+        details,
+    )
+    .await;
 }
 
 /// Get user's effective permissions

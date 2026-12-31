@@ -1,6 +1,5 @@
-import { useEffect, useCallback } from 'react'
-import { useRouterState, useNavigate } from '@tanstack/react-router'
-import type { WebhookSubscriptionItemWithSecret } from '@/lib/api-generated'
+import { useEffect, useCallback, useState } from 'react'
+import { useNavigate } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Card, CardContent } from '@/components/ui/card'
@@ -8,6 +7,7 @@ import { Copy, Check, TriangleAlert, ArrowLeft } from 'lucide-react'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { m } from '@/paraglide/messages'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
+import { consumePendingWebhookSecret } from '@/lib/one-time-handoff'
 
 interface WebhookSecretRevealPageProps {
   realmId: string
@@ -19,14 +19,11 @@ export function WebhookSecretRevealPage({ realmId }: WebhookSecretRevealPageProp
   const webhooksPath = realmPath({ ...realmContext, realmId }, '/manage/webhooks')
   const { copied, copyToClipboard } = useCopyToClipboard()
 
-  const secretData = useRouterState({
-    select: (s) =>
-      (s.location.state as unknown as Record<string, unknown> | undefined)?.secretData as
-        WebhookSubscriptionItemWithSecret | undefined,
-  })
+  // One-time read of the secret handed off from the create flow: held
+  // in module memory, never history.state, consumed on first render.
+  const [secretData] = useState(() => consumePendingWebhookSecret())
 
   useEffect(() => {
-    // Direct visits/refreshes have no router state (the secret never enters the URL); bounce to the list.
     if (!secretData) {
       void navigate({ to: webhooksPath })
     }

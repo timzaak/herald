@@ -729,7 +729,7 @@ pub async fn issue_enterprise_browser_token(
     user_id: Uuid,
     client_id: Option<&str>,
     protocol: EnterpriseProtocol,
-) -> Result<crate::browser_token::BrowserTokenResponse, ApiError> {
+) -> Result<herald_core::domain::authentication::BrowserTokenSet, ApiError> {
     let user = state
         .user_repository
         .get_user_by_id(user_id)
@@ -755,7 +755,7 @@ pub async fn issue_enterprise_browser_token(
         .await
         .map_err(|e| ApiError::internal(format!("create browser token failed: {e}")))?;
     crate::consent_gate::record_enterprise_login_consent(state, realm_id, user_id).await;
-    Ok(tokens.into())
+    Ok(tokens)
 }
 
 async fn consume_pending(
@@ -867,7 +867,11 @@ async fn start_mfa(
 
 pub(crate) enum EnterpriseCompletion {
     Redirect(String),
-    Tokens(crate::browser_token::BrowserTokenResponse),
+    Tokens(herald_core::domain::authentication::BrowserTokenSet),
+    DeferredConsent {
+        tokens: herald_core::domain::authentication::BrowserTokenSet,
+        redirect_url: String,
+    },
 }
 
 async fn complete_enterprise_session(
@@ -880,6 +884,19 @@ async fn complete_enterprise_session(
     protocol: EnterpriseProtocol,
 ) -> Result<EnterpriseCompletion, ApiError> {
     if let (Some(uri), Some(nonce)) = (redirect_uri, oauth_state) {
+        if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
+            state, realm, user_id, client, client, uri, nonce,
+        )
+        .await?
+        {
+            let tokens =
+                issue_enterprise_browser_token(state, realm, user_id, Some(client), protocol)
+                    .await?;
+            return Ok(EnterpriseCompletion::DeferredConsent {
+                tokens,
+                redirect_url: consent_url,
+            });
+        }
         let url = oauth_redirect(state, realm, client, uri, nonce, user_id, protocol).await?;
         Ok(EnterpriseCompletion::Redirect(url))
     } else {
@@ -1022,6 +1039,30 @@ async fn finalize_pending_login(
             redirect_url: Some(url),
             masked_email: Some(mask_email(&user.email)),
         }),
+        EnterpriseCompletion::DeferredConsent {
+            tokens,
+            redirect_url,
+        } => {
+            emit_login_audit(
+                state,
+                &challenge.realm_id,
+                challenge.org_id,
+                challenge.protocol,
+                Some(user_id),
+                true,
+                None,
+            )
+            .await;
+
+            Ok(PendingCompleteResponse {
+                challenge_token: None,
+                next_step: "completed".to_string(),
+                access_token: Some(tokens.access_token),
+                refresh_token: Some(tokens.refresh_token),
+                redirect_url: Some(redirect_url),
+                masked_email: Some(mask_email(&user.email)),
+            })
+        }
         EnterpriseCompletion::Tokens(tokens) => {
             emit_login_audit(
                 state,

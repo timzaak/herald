@@ -641,6 +641,36 @@ pub async fn saml_acs(
             ) else {
                 return (StatusCode::BAD_REQUEST, "Missing OAuth context").into_response();
             };
+            match crate::oauth_oidc::oauth_consent_redirect_if_needed(
+                &state, &realm_id, user_id, client, client, uri, nonce,
+            )
+            .await
+            {
+                Ok(Some(_)) => {
+                    let tokens = match crate::enterprise_pending::issue_enterprise_browser_token(
+                        &state,
+                        &realm_id,
+                        user_id,
+                        Some(client),
+                        EnterpriseProtocol::Saml,
+                    )
+                    .await
+                    {
+                        Ok(t) => t,
+                        Err(e) => return e.into_response(),
+                    };
+                    match crate::oauth_oidc::store_consent_ticket_and_build_url(
+                        &state, &realm_id, client, client, uri, nonce, tokens,
+                    )
+                    .await
+                    {
+                        Ok(consent_url) => return Redirect::to(&consent_url).into_response(),
+                        Err(e) => return e.into_response(),
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => return e.into_response(),
+            }
             match crate::enterprise_pending::oauth_redirect(
                 &state,
                 &realm_id,

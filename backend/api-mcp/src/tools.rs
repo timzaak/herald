@@ -230,6 +230,7 @@ impl HeraldMcpService {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<dto::QueryUsersInput>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        require_preflight(&parts, "query_users")?;
         let identity = identity_from_parts(&parts)?;
         let realm_id = identity.realm_id();
 
@@ -309,6 +310,7 @@ impl HeraldMcpService {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<dto::GetPointsBalanceInput>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        require_preflight(&parts, "get_points_balance")?;
         let identity = identity_from_parts(&parts)?;
         let realm_id = identity.realm_id();
 
@@ -345,6 +347,7 @@ impl HeraldMcpService {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<dto::ListPointsTransactionsInput>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        require_preflight(&parts, "list_points_transactions")?;
         let identity = identity_from_parts(&parts)?;
         let realm_id = identity.realm_id();
 
@@ -400,6 +403,7 @@ impl HeraldMcpService {
         Extension(parts): Extension<Parts>,
         Parameters(input): Parameters<dto::ListAuditLogsInput>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        require_preflight(&parts, "list_audit_logs")?;
         let identity = identity_from_parts(&parts)?;
 
         if let Err(e) = ensure_permission(&self.state, &identity, "audit", "view").await {
@@ -474,6 +478,7 @@ impl HeraldMcpService {
         &self,
         Extension(parts): Extension<Parts>,
     ) -> Result<CallToolResult, rmcp::ErrorData> {
+        require_preflight(&parts, "get_realm_config_status")?;
         let identity = identity_from_parts(&parts)?;
 
         if let Err(e) = ensure_permission(&self.state, &identity, "settings", "view").await {

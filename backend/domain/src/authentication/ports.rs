@@ -82,6 +82,16 @@ pub trait BrowserTokenService: Send + Sync {
         user_id: &str,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Bump the user revocation epoch and revoke every session family except
+    /// `keep_family_id`, advancing `keep_family_id`'s recorded epoch so the
+    /// caller stays signed in while concurrent logins stamped with the old
+    /// epoch are invalidated.
+    fn revoke_user_families_except(
+        &self,
+        user_id: &str,
+        keep_family_id: Uuid,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
+
     /// Active session summaries for a user, filtering revoked/expired families (opportunistically
     /// pruning stale family ids). Families predating the meta index surface meta fields as `None`.
     fn list_user_sessions(

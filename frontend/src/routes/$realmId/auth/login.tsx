@@ -789,8 +789,12 @@ export function LoginPage() {
             ensureHeraldClient(realmId).tokens.bindClientId(clientId)
             routeSecondFactor(tempToken, factors)
           }}
-          onSession={async (tokens) => {
+          onSession={async (tokens, redirectUrl) => {
             const { redirectPath } = await completeLoginAfterOneTap(realmId, tokens, clientId)
+            if (redirectUrl) {
+              navigateExternally(redirectUrl)
+              return
+            }
             await navigateAfterLoginSuccess(redirectPath)
           }}
         />

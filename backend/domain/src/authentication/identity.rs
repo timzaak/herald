@@ -59,6 +59,7 @@ pub enum CredentialScope {
     McpPointsRead,
     McpTransactionsRead,
     McpSubscriptionsRead,
+    McpAdminRead,
 }
 
 /// The credential face a Bearer surface accepts. `BrowserOnly` is the default for every existing
@@ -69,12 +70,13 @@ pub enum ExpectedTokenAudience {
     McpResource(String),
 }
 
-/// The four MCP self-face scope wire tokens, in authorize/discovery advertisement order.
-pub const MCP_SCOPES_WIRE: [&str; 4] = [
+/// The five MCP scope wire tokens, in authorize/discovery advertisement order.
+pub const MCP_SCOPES_WIRE: [&str; 5] = [
     "mcp:profile:read",
     "mcp:points:read",
     "mcp:transactions:read",
     "mcp:subscriptions:read",
+    "mcp:admin:read",
 ];
 
 /// Scope granted when an MCP authorize request omits `scope`; shared by authorize defaulting,
@@ -90,6 +92,7 @@ impl CredentialScope {
             CredentialScope::McpPointsRead => Some("mcp:points:read"),
             CredentialScope::McpTransactionsRead => Some("mcp:transactions:read"),
             CredentialScope::McpSubscriptionsRead => Some("mcp:subscriptions:read"),
+            CredentialScope::McpAdminRead => Some("mcp:admin:read"),
             _ => None,
         }
     }
@@ -101,6 +104,7 @@ impl CredentialScope {
             "mcp:points:read" => Some(CredentialScope::McpPointsRead),
             "mcp:transactions:read" => Some(CredentialScope::McpTransactionsRead),
             "mcp:subscriptions:read" => Some(CredentialScope::McpSubscriptionsRead),
+            "mcp:admin:read" => Some(CredentialScope::McpAdminRead),
             _ => None,
         }
     }

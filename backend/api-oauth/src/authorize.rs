@@ -337,7 +337,7 @@ pub async fn oauth_authorize(
                                     &params.redirect_uri,
                                     &params.state,
                                     "invalid_scope",
-                                    "Only the mcp:profile:read, mcp:points:read, mcp:transactions:read and mcp:subscriptions:read scopes are supported",
+                                    "Only the mcp:profile:read, mcp:points:read, mcp:transactions:read, mcp:subscriptions:read and mcp:admin:read scopes are supported",
                                     Some(&issuer),
                                 ));
                             }

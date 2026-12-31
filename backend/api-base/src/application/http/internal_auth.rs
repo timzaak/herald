@@ -114,17 +114,20 @@ fn verify_ask_key(
     throttle: &FailureThrottle,
 ) -> Result<(), ApiError> {
     let attempt_is_guess = !provided.is_empty();
-    if attempt_is_guess && !throttle.allows_attempt() {
-        return Err(ApiError::too_many_requests("Too many ask key attempts"));
-    }
     let key_matches = attempt_is_guess && constant_time_compare(provided, expected);
-    if !key_matches {
-        if attempt_is_guess {
-            throttle.record_failure();
-        }
-        return Err(ApiError::unauthorized("Invalid ask key"));
+    // Let a valid key through even when the global failure budget is exhausted so
+    // an unauthenticated attacker spamming wrong guesses cannot lock out legitimate
+    // internal callers (e.g. Caddy on-demand TLS ask or OIDC rotation).
+    if key_matches {
+        return Ok(());
     }
-    Ok(())
+    if attempt_is_guess {
+        if !throttle.allows_attempt() {
+            return Err(ApiError::too_many_requests("Too many ask key attempts"));
+        }
+        throttle.record_failure();
+    }
+    Err(ApiError::unauthorized("Invalid ask key"))
 }
 
 fn now_epoch_ms() -> u64 {
@@ -151,23 +154,22 @@ pub async fn internal_api_key_middleware(req: Request, next: Next) -> Response {
     // material and cannot be an online guess, so those stay plain 401s.
     let attempt_is_guess = provided_key.is_some() && expected_key.is_some();
 
-    if attempt_is_guess && !INTERNAL_KEY_THROTTLE.allows_attempt() {
-        return StatusCode::TOO_MANY_REQUESTS.into_response();
-    }
-
     let authorized = matches!(
         (provided_key, &expected_key),
         (Some(provided), Some(expected)) if constant_time_compare(provided, expected)
     );
 
     if authorized {
-        next.run(req).await
-    } else {
-        if attempt_is_guess {
-            INTERNAL_KEY_THROTTLE.record_failure();
-        }
-        StatusCode::UNAUTHORIZED.into_response()
+        return next.run(req).await;
     }
+
+    if attempt_is_guess {
+        if !INTERNAL_KEY_THROTTLE.allows_attempt() {
+            return StatusCode::TOO_MANY_REQUESTS.into_response();
+        }
+        INTERNAL_KEY_THROTTLE.record_failure();
+    }
+    StatusCode::UNAUTHORIZED.into_response()
 }
 
 #[cfg(test)]

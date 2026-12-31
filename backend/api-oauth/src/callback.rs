@@ -87,8 +87,18 @@ pub struct OAuthSecondFactorChallenge {
 }
 
 pub enum DownstreamAuthOutcome {
-    Authorized { redirect_uri: String },
+    Authorized {
+        redirect_uri: String,
+    },
     SecondFactorRequired(OAuthSecondFactorChallenge),
+    ConsentRequired {
+        tokens: BrowserTokenSet,
+        redirect_to: String,
+        login_client_id: String,
+        oauth_client_id: String,
+        redirect_uri: String,
+        state: String,
+    },
 }
 
 pub(crate) fn second_factor_json_response(challenge: OAuthSecondFactorChallenge) -> Response {
@@ -124,6 +134,29 @@ pub(crate) async fn downstream_outcome_redirect(
             )
             .await?;
             Ok(downstream_redirect(login_redirect))
+        }
+        // Browser 302 callbacks (callback.rs / wechat.rs) cannot carry SPA-held Bearer tokens
+        // across a 302 redirect: store a single-use consent ticket in CacheBackend (Redis or Moka)
+        // and let /auth/consent exchange it for Bearer tokens.
+        DownstreamAuthOutcome::ConsentRequired {
+            tokens,
+            login_client_id,
+            oauth_client_id,
+            redirect_uri,
+            state: state_param,
+            ..
+        } => {
+            let consent_url = herald_api_auth::oauth_oidc::store_consent_ticket_and_build_url(
+                state,
+                realm_id,
+                &login_client_id,
+                &oauth_client_id,
+                &redirect_uri,
+                &state_param,
+                tokens,
+            )
+            .await?;
+            Ok(downstream_redirect(consent_url))
         }
     }
 }
@@ -605,6 +638,34 @@ pub async fn issue_downstream_authorization(
     user_agent: Option<String>,
     client_ip: Option<String>,
 ) -> Result<DownstreamAuthOutcome, ApiError> {
+    issue_downstream_authorization_with_consent(
+        state,
+        realm_id,
+        user_id,
+        downstream_state,
+        client_id,
+        method,
+        headers,
+        user_agent,
+        client_ip,
+        true,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn issue_downstream_authorization_with_consent(
+    state: &AppState,
+    realm_id: &str,
+    user_id: uuid::Uuid,
+    downstream_state: &str,
+    client_id: &str,
+    method: &str,
+    headers: &HeaderMap,
+    user_agent: Option<String>,
+    client_ip: Option<String>,
+    defer_consent: bool,
+) -> Result<DownstreamAuthOutcome, ApiError> {
     // Re-check client enablement: a client disabled mid-flow (state ≤ OAUTH_STATE_TTL_SECONDS)
     // must not receive a code that could only dead-end against the disabled app.
     let client_app = load_enabled_client_app(state, realm_id, client_id).await?;
@@ -676,6 +737,71 @@ pub async fn issue_downstream_authorization(
         )
         .await;
     }
+    if defer_consent {
+        let Some(downstream) = peek_downstream_state(&state.cache, downstream_state).await? else {
+            return Err(ApiError::bad_request(
+                "Downstream state not found or already used; restart authorization",
+            ));
+        };
+        if downstream.realm_id != realm_id {
+            return Err(ApiError::bad_request("Downstream state realm mismatch"));
+        }
+        if downstream.client_id.is_empty()
+            || downstream.redirect_uri.is_empty()
+            || downstream.code_challenge.is_empty()
+        {
+            return Err(ApiError::bad_request(
+                "Incomplete downstream authorization state",
+            ));
+        }
+        if let Some(consent_url) = herald_api_auth::oauth_oidc::oauth_consent_redirect_if_needed(
+            state,
+            realm_id,
+            user_id,
+            client_id,
+            &downstream.client_id,
+            &downstream.redirect_uri,
+            downstream_state,
+        )
+        .await?
+        {
+            let tokens = state
+                .browser_token_service
+                .create_oauth_token_family(
+                    &user,
+                    &client_app,
+                    user_agent.clone(),
+                    client_ip.clone(),
+                    false,
+                    false,
+                    AuthMethod::Oauth,
+                )
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "Failed to issue browser token family for deferred OAuth consent");
+                    ApiError::internal("Internal server error")
+                })?;
+            audit_oauth_login_success(
+                state,
+                realm_id,
+                &user,
+                method,
+                Some(client_id),
+                client_ip,
+                user_agent,
+            )
+            .await;
+            return Ok(DownstreamAuthOutcome::ConsentRequired {
+                tokens,
+                redirect_to: consent_url,
+                login_client_id: client_id.to_string(),
+                oauth_client_id: downstream.client_id,
+                redirect_uri: downstream.redirect_uri,
+                state: downstream_state.to_string(),
+            });
+        }
+    }
+
     let redirect_uri =
         issue_downstream_authorization_code(state, realm_id, user_id, downstream_state).await?;
     audit_oauth_login_success(

@@ -67,7 +67,7 @@ flowchart LR
 | `clientId` | string | yes | The Herald Client App `client_id` initiating login; selects the app the direct-session token family binds to |
 | `downstreamState` | string | no | Downstream authorization transaction id (OAuth `state`). Present selects the downstream-code branch; absent selects the direct-session branch |
 
-The direct-session branch returns `message`, `userId`, and a Bearer token set (`accessToken` / `refreshToken` / `expiresIn` / `refreshExpiresIn` / `tokenType`), matching the OAuth callback. The downstream-code branch returns `{ redirectUri }` carrying the one-time code and the original state.
+The direct-session branch returns `message`, `userId`, and a Bearer token set (`accessToken` / `refreshToken` / `expiresIn` / `refreshExpiresIn` / `tokenType`), matching the OAuth callback. The downstream-code branch returns `{ redirectUri }` carrying the one-time code and the original state for first-party or previously granted clients; for ungranted third-party clients, it defers consent per RFC 6749 and returns the Bearer token set plus `redirectTo` (pointing to `/{realmId}/auth/consent`) without consuming `downstreamState`.
 
 ## What the iOS side does
 

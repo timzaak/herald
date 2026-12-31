@@ -230,6 +230,35 @@ pub async fn org_ldap_login(
     {
         EnterpriseResolveOutcome::Authenticated { user_id } => {
             if let (Some(uri), Some(nonce)) = (&req.redirect_uri, &req.state) {
+                if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
+                    &state,
+                    &realm_id,
+                    user_id,
+                    &req.client_id,
+                    client_id,
+                    uri,
+                    nonce,
+                )
+                .await?
+                {
+                    let tokens = issue_enterprise_browser_token(
+                        &state,
+                        &realm_id,
+                        user_id,
+                        req.oauth_client_id
+                            .as_deref()
+                            .or(Some(req.client_id.as_str())),
+                        EnterpriseProtocol::Ldap,
+                    )
+                    .await?;
+                    return Ok(ApiResult::ok(OrgLdapLoginResponse {
+                        status: "authenticated".into(),
+                        access_token: Some(tokens.access_token),
+                        refresh_token: Some(tokens.refresh_token),
+                        challenge_token: None,
+                        redirect_url: Some(consent_url),
+                    }));
+                }
                 let url = crate::enterprise_pending::oauth_redirect(
                     &state,
                     &realm_id,

@@ -4,6 +4,7 @@
  * everything else uses the generated @hey-api client (Bearer + silent refresh).
  */
 
+import { clearPurchaseFlowStorage } from '@/stores/purchase-flow-store'
 import {
   getCurrentUserPermissions,
   getUserRoles,
@@ -147,8 +148,8 @@ export async function performLdapLogin(
   return mapLoginResultToResponse(result)
 }
 
-/** Logout: revokes the Bearer token family and clears SDK token state. */
 export async function performLogout(herald: HeraldClient): Promise<void> {
+  clearPurchaseFlowStorage()
   await herald.logout()
 }
 
@@ -172,9 +173,11 @@ export async function switchFirstPartyClient(
   herald: HeraldClient,
   reauthToken?: string
 ): Promise<SwitchClientResponse> {
+  const refreshToken = herald.storage.getRefreshToken()
   const { data, error, response } = await switchClient({
     body: {
       targetClientId,
+      ...(refreshToken ? { refreshToken } : {}),
       ...(reauthToken ? { reauthToken } : {}),
     },
     headers: authHeaders(herald),

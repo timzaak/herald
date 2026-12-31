@@ -10,6 +10,7 @@ use herald_api_base::application::http::common::auth_utils::AdminIdentity;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 use herald_api_base::application::http::valid::Valid;
+use herald_core::domain::audit::{AuditAction, AuditResult, AuditTargetType};
 use herald_core::domain::authentication::Identity;
 use herald_core::domain::user::UserRoleRepository;
 use herald_core::domain::user::admin_errors::UserAdminError;
@@ -160,7 +161,7 @@ pub async fn update_user_roles(
         .filter(|r| r.realm_id == realm_id)
         .collect::<Vec<_>>();
 
-    role_assignment_service
+    if let Err(e) = role_assignment_service
         .assign_user_roles(
             admin.identity().clone(),
             &realm_id,
@@ -168,7 +169,25 @@ pub async fn update_user_roles(
             payload.role_ids.clone(),
         )
         .await
-        .map_err(map_user_admin_error)?;
+    {
+        crate::audit::record_rbac_audit(
+            &state,
+            &realm_id,
+            admin.user_id_string(),
+            admin.identity().as_user().map(|u| u.email.clone()),
+            AuditTargetType::User,
+            target_user_id.to_string(),
+            AuditAction::RoleAssign,
+            AuditResult::Failure,
+            serde_json::json!({
+                "role_ids": payload.role_ids,
+                "operation": "replace",
+                "reason": e.to_string(),
+            }),
+        )
+        .await;
+        return Err(map_user_admin_error(e));
+    }
 
     // Added ids are manual grants from the replace; removed ids carry their pre-read source.
     let before_ids: std::collections::HashMap<Uuid, &str> = before_roles
@@ -185,9 +204,12 @@ pub async fn update_user_roles(
         .collect();
 
     let mut outbound_events = Vec::new();
+    let mut added_role_ids = Vec::new();
+    let mut removed_role_ids = Vec::new();
     let now = chrono::Utc::now();
     for role_id in &after_set {
         if !before_ids.contains_key(role_id) {
+            added_role_ids.push(*role_id);
             outbound_events.push(OutboundEventInput {
                 realm_id: realm_id.clone(),
                 event_type: OutboundEventType::RoleGranted,
@@ -205,6 +227,7 @@ pub async fn update_user_roles(
     }
     for (role_id, source) in &before_ids {
         if !after_set.contains(role_id) && !payment_held.contains(role_id) {
+            removed_role_ids.push(*role_id);
             outbound_events.push(OutboundEventInput {
                 realm_id: realm_id.clone(),
                 event_type: OutboundEventType::RoleRevoked,
@@ -221,6 +244,37 @@ pub async fn update_user_roles(
     }
     if !outbound_events.is_empty() {
         state.webhook_outbound.emit(outbound_events).await;
+    }
+
+    // Audit output is observable (persisted rows + audit detail API); the ids were
+    // collected by iterating HashSet/HashMap whose order is per-process random, so
+    // pin a deterministic order before recording.
+    added_role_ids.sort_unstable();
+    removed_role_ids.sort_unstable();
+
+    let actor_name = admin.identity().as_user().map(|u| u.email.clone());
+    for (action, role_ids) in [
+        (AuditAction::RoleAssign, &added_role_ids),
+        (AuditAction::RoleUnassign, &removed_role_ids),
+    ] {
+        if role_ids.is_empty() {
+            continue;
+        }
+        crate::audit::record_rbac_audit(
+            &state,
+            &realm_id,
+            admin.user_id_string(),
+            actor_name.clone(),
+            AuditTargetType::User,
+            target_user_id.to_string(),
+            action,
+            AuditResult::Success,
+            serde_json::json!({
+                "role_ids": role_ids,
+                "operation": "replace",
+            }),
+        )
+        .await;
     }
 
     Ok(ApiResult::ok(()))

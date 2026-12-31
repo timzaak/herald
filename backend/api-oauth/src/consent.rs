@@ -78,6 +78,49 @@ pub struct ConsentDecisionRequest {
     pub reauth_token: Option<String>,
 }
 
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConsentTicketExchangeRequest {
+    pub ticket: String,
+    #[serde(alias = "oauth_client_id")]
+    pub oauth_client_id: String,
+    #[serde(alias = "redirect_uri")]
+    pub redirect_uri: String,
+    pub state: String,
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/oauth/{realmId}/consent/ticket",
+    tag = "oauth",
+    params(
+        ("realmId" = String, Path, description = "Realm ID")
+    ),
+    request_body = ConsentTicketExchangeRequest,
+    responses(
+        (status = 200, description = "Browser token set issued for the consent flow", body = herald_core::domain::authentication::BrowserTokenSet),
+        (status = 400, description = "Ticket does not match pending authorization", body = ErrorResponse),
+        (status = 401, description = "Ticket missing, expired, or already used", body = ErrorResponse),
+        (status = 500, description = "Internal server error", body = ErrorResponse)
+    )
+)]
+pub async fn oauth_consent_ticket_exchange(
+    State(state): State<AppState>,
+    Path(realm_id): Path<String>,
+    Json(body): Json<ConsentTicketExchangeRequest>,
+) -> Result<Json<herald_core::domain::authentication::BrowserTokenSet>, ApiError> {
+    let payload = herald_api_auth::oauth_oidc::consume_consent_ticket(
+        &state.cache,
+        &realm_id,
+        body.ticket.trim(),
+        body.oauth_client_id.trim(),
+        body.redirect_uri.trim(),
+        body.state.trim(),
+    )
+    .await?;
+    Ok(Json(payload.tokens))
+}
+
 #[derive(Debug, Serialize, ToSchema)]
 pub struct ConsentDecisionResponse {
     /// "authorized" (code issued), "denied" (`error=access_denied`), "consent_required"
@@ -330,7 +373,9 @@ pub async fn oauth_consent_probe(
             )
             .await?
         }
-        None => false,
+        // CIMD clients have no client_app row / phone_policy override; require
+        // step-up reauth for phone-method sessions.
+        None => credential.auth_method.is_phone_auth(),
     };
 
     Ok(Json(ConsentProbeResponse {
@@ -425,7 +470,7 @@ pub async fn oauth_consent_decision(
         let reauth_required = if herald_core::domain::client::is_cimd_client_id(
             &payload.oauth_client_id,
         ) {
-            false
+            credential.auth_method.is_phone_auth()
         } else {
             let target_app = state
                     .service
@@ -656,4 +701,67 @@ pub async fn oauth_consent_decision(
 /// Display name for audit rows; the user identity carries the account email.
 fn identity_email(identity: &Identity) -> Option<String> {
     identity.as_user().map(|user| user.email.clone())
+}
+
+/// Revoke a user's remembered OAuth consent grant for a client. Removes both
+/// `user_client_grant` (registered clients) and `external_resource_grant` (CIMD external
+/// MCP resource grants) for the authenticated caller in this realm.
+#[utoipa::path(
+    delete,
+    path = "/api/oauth/{realmId}/consent/{clientId}",
+    tag = "oauth",
+    params(
+        ("realmId" = String, Path, description = "Realm ID"),
+        ("clientId" = String, Path, description = "OAuth client ID")
+    ),
+    responses(
+        (status = 204, description = "Remembered grant revoked"),
+        (status = 401, description = "Unauthorized"),
+        (status = 403, description = "Forbidden"),
+    )
+)]
+pub async fn oauth_consent_revoke(
+    Path((realm_id, client_id)): Path<(String, String)>,
+    State(state): State<AppState>,
+    Extension(identity): Extension<Identity>,
+) -> Result<axum::http::StatusCode, ApiError> {
+    if identity.realm_id() != realm_id {
+        return Err(ApiError::forbidden("Realm mismatch"));
+    }
+    let user_id = uuid::Uuid::parse_str(&identity.user_id())
+        .map_err(|_| ApiError::unauthorized("Invalid user ID"))?;
+
+    sqlx::query(
+        "DELETE FROM user_client_grant
+         WHERE realm_id = $1 AND user_id = $2
+           AND client_app_id IN (
+               SELECT id FROM client_app WHERE realm_id = $1 AND client_id = $3
+           )",
+    )
+    .bind(&realm_id)
+    .bind(user_id)
+    .bind(&client_id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, %realm_id, %user_id, %client_id, "Failed to revoke user_client_grant");
+        ApiError::internal("Failed to revoke consent grant")
+    })?;
+
+    sqlx::query(
+        "DELETE FROM external_resource_grant
+         WHERE realm_id = $1 AND user_id = $2 AND client_id = $3",
+    )
+    .bind(&realm_id)
+    .bind(user_id)
+    .bind(&client_id)
+    .execute(&state.pool)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = %e, %realm_id, %user_id, %client_id, "Failed to revoke external_resource_grant");
+        ApiError::internal("Failed to revoke consent grant")
+    })?;
+
+    tracing::info!(%realm_id, %user_id, %client_id, "Revoked remembered OAuth consent grant");
+    Ok(axum::http::StatusCode::NO_CONTENT)
 }

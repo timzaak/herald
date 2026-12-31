@@ -232,7 +232,15 @@ where
             ));
         }
 
-        self.user_repository.update_user_status(user.id, 1).await?;
+        let activated = self
+            .user_repository
+            .activate_user_if_not_disabled(user.id)
+            .await?;
+        if !activated {
+            return Err(CoreError::BadRequest(
+                "verification code not found".to_string(),
+            ));
+        }
         self.user_repository
             .set_email_verified(user.id, true)
             .await?;
@@ -502,7 +510,7 @@ where
         // Get email from verification code
         let email = self
             .verification_repository
-            .get_email_by_code(realm_id, code)
+            .consume_code_and_get_email(realm_id, code)
             .await?
             .ok_or(CoreError::BadRequest("reset code not found".to_string()))?;
 
@@ -518,11 +526,6 @@ where
         // Update password
         self.user_repository
             .change_password(realm_id, user.id, new_password_hash)
-            .await?;
-
-        // Consume verification code
-        self.verification_repository
-            .consume_code(realm_id, code)
             .await?;
 
         Ok(user.id)
@@ -608,27 +611,16 @@ mod tests {
             });
 
         let mut verification_repository = MockUserVerificationRepository::new();
-        let code_for_lookup = code.clone();
+        let code_for_consume = code.clone();
         verification_repository
-            .expect_get_email_by_code()
+            .expect_consume_code_and_get_email()
             .withf(move |actual_realm_id, actual_code| {
-                actual_realm_id == realm_id && *actual_code == code_for_lookup
+                actual_realm_id == realm_id && *actual_code == code_for_consume
             })
             .times(1)
             .return_once(move |_, _| {
                 Box::pin(async move { Ok(Some(email.to_string())) })
                     as Pin<Box<dyn Future<Output = Result<Option<String>, CoreError>> + Send>>
-            });
-        let code_for_consume = code.clone();
-        verification_repository
-            .expect_consume_code()
-            .withf(move |actual_realm_id, actual_code| {
-                actual_realm_id == realm_id && *actual_code == code_for_consume
-            })
-            .times(1)
-            .return_once(|_, _| {
-                Box::pin(async { Ok(()) })
-                    as Pin<Box<dyn Future<Output = Result<(), CoreError>> + Send>>
             });
 
         let service = UserServiceImpl::new(

@@ -2,6 +2,7 @@ use axum::{
     Extension,
     extract::{Path, State},
 };
+use herald_core::domain::audit::{AuditAction, AuditResult, AuditTargetType};
 use herald_core::domain::authentication::Identity;
 use sea_orm::{ActiveModelTrait, ActiveValue, ColumnTrait, EntityTrait, QueryFilter};
 use serde::{Deserialize, Serialize};
@@ -151,7 +152,7 @@ pub async fn add_policy_to_role(
         .await?;
     let realm_id = admin.realm_id().to_string();
 
-    let role = role_in_realm_or_404(state.db.as_ref(), role_id, &realm_id).await?;
+    let _role = role_in_realm_or_404(state.db.as_ref(), role_id, &realm_id).await?;
 
     // Wildcard policies are reserved for the platform (shared guard; inert
     // while matches_policy is exact-match). Kept ahead of the self-hold guard
@@ -164,23 +165,49 @@ pub async fn add_policy_to_role(
             action = %request.action,
             "Attempted to create privileged role policy"
         );
+        record_role_policy_audit(
+            &state,
+            &admin,
+            &realm_id,
+            role_id,
+            AuditAction::PermissionGrant,
+            AuditResult::Failure,
+            serde_json::json!({
+                "resource": request.resource,
+                "action": request.action,
+                "reason": "reserved_wildcard",
+            }),
+        )
+        .await;
         return Err(ApiError::forbidden("Cannot create privileged policies"));
     }
 
     // A delegated policies.manage holder must not attach a permission they don't
-    // hold (else a sub-admin escalates every account in the realm). Exemptions:
-    // builtin org tiers (their app-scoped vocabularies can never be self-held by
-    // a realm admin) and custom permissions under permissions.manage (§4.1).
-    let is_builtin_org_tier = role.is_builtin
-        && herald_core::domain::organization::BUILTIN_ORG_TIERS.contains(&role.name.as_str());
-    if !is_builtin_org_tier {
-        crate::admin::middleware::require_grantor_self_hold(
+    // hold (else a sub-admin escalates every account in the realm); builtin
+    // org-tier roles are not exempt from self-hold for platform resources.
+    if let Err(err) = crate::admin::middleware::require_grantor_self_hold(
+        &state,
+        &admin,
+        &request.resource,
+        &request.action,
+    )
+    .await
+    {
+        record_role_policy_audit(
             &state,
             &admin,
-            &request.resource,
-            &request.action,
+            &realm_id,
+            role_id,
+            AuditAction::PermissionGrant,
+            AuditResult::Failure,
+            serde_json::json!({
+                "resource": request.resource,
+                "action": request.action,
+                "reason": "grantor_self_hold",
+            }),
         )
-        .await?;
+        .await;
+        return Err(err);
     }
 
     let policy = role_policies::ActiveModel {
@@ -210,6 +237,21 @@ pub async fn add_policy_to_role(
         .permission_checker
         .invalidate_role_policy_cache(&realm_id, &role_id.to_string())
         .await;
+
+    record_role_policy_audit(
+        &state,
+        &admin,
+        &realm_id,
+        role_id,
+        AuditAction::PermissionGrant,
+        AuditResult::Success,
+        serde_json::json!({
+            "policy_id": policy.id,
+            "resource": policy.resource,
+            "action": policy.action,
+        }),
+    )
+    .await;
 
     tracing::info!(
         role_id = %role_id,
@@ -301,6 +343,21 @@ pub async fn remove_policy_from_role(
 
     invalidate_role_policy_cache(&state, &realm_id, &role_id).await;
 
+    record_role_policy_audit(
+        &state,
+        &admin,
+        &realm_id,
+        role_id,
+        AuditAction::PermissionRevoke,
+        AuditResult::Success,
+        serde_json::json!({
+            "policy_id": policy_id,
+            "resource": policy.resource,
+            "action": policy.action,
+        }),
+    )
+    .await;
+
     tracing::info!(
         role_id = %role_id,
         policy_id = %policy_id,
@@ -308,6 +365,29 @@ pub async fn remove_policy_from_role(
     );
 
     Ok(ApiResult::no_content())
+}
+
+async fn record_role_policy_audit(
+    state: &AppState,
+    admin: &AdminIdentity,
+    realm_id: &str,
+    role_id: Uuid,
+    action: AuditAction,
+    result: AuditResult,
+    details: serde_json::Value,
+) {
+    crate::audit::record_rbac_audit(
+        state,
+        realm_id,
+        admin.user_id_string(),
+        admin.identity().as_user().map(|u| u.email.clone()),
+        AuditTargetType::Role,
+        role_id.to_string(),
+        action,
+        result,
+        details,
+    )
+    .await;
 }
 
 pub fn router() -> axum::Router<AppState> {

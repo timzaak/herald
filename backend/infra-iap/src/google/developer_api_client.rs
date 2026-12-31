@@ -154,7 +154,11 @@ impl GoogleDeveloperClient {
         page_token: &str,
     ) -> Result<VoidedPurchasesList, IapError> {
         let access_token = auth.access_token(&self.http, PLAY_DEV_SCOPE).await?;
-        let url = format!("{}/{package_name}/purchases/voidedpurchases", self.base);
+        let url = format!(
+            "{}/{}/purchases/voidedpurchases",
+            self.base,
+            path_segment(package_name)?
+        );
         let mut req = self.http.get(&url).bearer_auth(access_token);
         if !page_token.is_empty() {
             req = req.query(&[("token", page_token)]);

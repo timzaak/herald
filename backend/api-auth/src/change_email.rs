@@ -514,6 +514,22 @@ async fn confirm_email_change_internal(
                     ApiError::internal("Failed to delete verification code")
                 })?;
 
+            // Invalidate any pending reset/verify codes bound to the released address
+            // so they cannot rebind to a future account that registers old_email.
+            if old_email != new_email {
+                sqlx::query(
+                    "DELETE FROM email_verification_code WHERE realm_id = $1 AND email = $2",
+                )
+                .bind(current_realm_id)
+                .bind(&old_email)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| {
+                    tracing::error!("Failed to invalidate codes for released email: {}", e);
+                    ApiError::internal("Failed to invalidate verification codes")
+                })?;
+            }
+
             tx.commit().await.map_err(|e| {
                 tracing::error!("Failed to commit transaction: {}", e);
                 ApiError::internal("Failed to commit transaction")

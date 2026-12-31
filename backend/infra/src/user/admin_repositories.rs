@@ -135,7 +135,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             }
 
             param_count = param_count.saturating_add(1);
-            query.push_str(&format!(" WHERE id = ${}", param_count));
+            query.push_str(&format!(" WHERE id = ${} AND status <> 3", param_count));
 
             let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(query));
 
@@ -162,7 +162,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             sqlx::query(
                 r#"
                 INSERT INTO profile (id, realm_id, nickname, updated_at)
-                VALUES ($1, (SELECT realm_id FROM account WHERE id = $1), $2, NOW())
+                SELECT id, realm_id, $2, NOW() FROM account WHERE id = $1 AND status <> 3
                 ON CONFLICT (id, realm_id) DO UPDATE SET nickname = $2, updated_at = NOW()
                 "#,
             )

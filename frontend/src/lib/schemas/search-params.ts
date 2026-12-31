@@ -46,11 +46,15 @@ export const loginSearchSchema = baseLoginSearchSchema.extend({
  * `oauthClientId`/`redirectUri`/`state` identify the pending third-party
  * flow.
  */
-export const consentSearchSchema = baseLoginSearchSchema.omit({
-  redirect: true,
-  tempToken: true,
-  secondFactors: true,
-})
+export const consentSearchSchema = baseLoginSearchSchema
+  .omit({
+    redirect: true,
+    tempToken: true,
+    secondFactors: true,
+  })
+  .extend({
+    consentTicket: z.string().optional(),
+  })
 
 export const usersSearchSchema = z.object({
   page: z.number().int().min(0).optional(),

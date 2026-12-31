@@ -440,6 +440,10 @@ pub async fn handle_passkey_2fa_verify(
             })
             .into_response(),
             EnterpriseCompletion::Tokens(tokens) => Json(tokens).into_response(),
+            EnterpriseCompletion::DeferredConsent {
+                tokens,
+                redirect_url,
+            } => crate::oauth_oidc::deferred_consent_token_response(tokens, &redirect_url),
         });
     }
     let effective_auth_method = temp_session.auth_method.unwrap_or(AuthMethod::Password);
@@ -592,6 +596,59 @@ async fn finish_login(
             effective_auth_method,
         )
         .await?;
+
+        if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
+            state,
+            &login_state.realm_id,
+            user_id,
+            &client_app.client_id,
+            oauth_client_id,
+            redirect_uri,
+            state_param,
+        )
+        .await?
+        {
+            let tokens = state
+                .browser_token_service
+                .create_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    user_agent.clone(),
+                    Some(client_ip.clone()),
+                    effective_auth_method,
+                )
+                .await?;
+            if let Err(audit_err) = state
+                .audit_event_repository
+                .create(NewAuditEvent {
+                    realm_id: login_state.realm_id.clone(),
+                    category: AuditCategory::Auth,
+                    action: AuditAction::AuthLogin,
+                    actor_id: user_id.to_string(),
+                    actor_type: None,
+                    actor_name: Some(user.email.clone()),
+                    target_type: AuditTargetType::User,
+                    target_id: user_id.to_string(),
+                    target_name: Some(user.email.clone()),
+                    result: AuditResult::Success,
+                    details: Some(serde_json::json!({
+                        "method": "passkey",
+                        "oauth": true,
+                        "client_id": oauth_client_id,
+                    })),
+                    ip_address: Some(client_ip.clone()),
+                    user_agent: user_agent.clone(),
+                    trace_id: None,
+                })
+                .await
+            {
+                tracing::warn!(error = %audit_err, "Failed to record passkey login-success audit event");
+            }
+            return Ok(crate::oauth_oidc::deferred_consent_token_response(
+                tokens,
+                &consent_url,
+            ));
+        }
 
         let state_key = format!("oauth:state:{state_param}");
         let state_json: Option<String> = state

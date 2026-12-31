@@ -1150,7 +1150,7 @@ async fn test_scenario_cross_app_sso_reauth_across_consent_switch_device_and_2fa
         .get_user_by_id(user_id)
         .await
         .unwrap();
-    let fp_sms_token = ctx
+    let fp_sms_tokens = ctx
         ._app_state
         .browser_token_service
         .create_first_party_token_family_with_auth_method(
@@ -1161,8 +1161,9 @@ async fn test_scenario_cross_app_sso_reauth_across_consent_switch_device_and_2fa
             AuthMethod::SmsOtp,
         )
         .await
-        .unwrap()
-        .access_token;
+        .unwrap();
+    let fp_sms_token = fp_sms_tokens.access_token;
+    let fp_sms_refresh = fp_sms_tokens.refresh_token;
 
     let switch_blocked = app
         .clone()
@@ -1174,7 +1175,11 @@ async fn test_scenario_cross_app_sso_reauth_across_consent_switch_device_and_2fa
                 .header("x-forwarded-for", "10.1.0.5")
                 .header(header::AUTHORIZATION, format!("Bearer {fp_sms_token}"))
                 .body(Body::from(
-                    json!({ "targetClientId": "admin-web-console" }).to_string(),
+                    json!({
+                        "targetClientId": "admin-web-console",
+                        "refreshToken": fp_sms_refresh
+                    })
+                    .to_string(),
                 ))
                 .unwrap(),
         )
@@ -1208,6 +1213,7 @@ async fn test_scenario_cross_app_sso_reauth_across_consent_switch_device_and_2fa
                 .body(Body::from(
                     json!({
                         "targetClientId": "admin-web-console",
+                        "refreshToken": fp_sms_refresh,
                         "reauthToken": switch_reauth
                     })
                     .to_string(),

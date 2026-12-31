@@ -14,11 +14,11 @@ Realm Admin 可为本 Realm 配置自定义登录域名（如 `login.acme.com`�
 
 - **Realm 隔离**：自定义域名属于 Realm 级别，一个自定义域名关联唯一一个 Realm；不同 Realm 的配置相互独立
 - **域名全局唯一**：同一精确域名不可被多个 Realm 同时占用；后配置的 Realm 在保存时被拒绝并提示域名已被占用
-- **部署保留域名拒绝**：`localhost`、部署 `public_base_url` 主机与 Herald CNAME target 主机是平台基础设施名，租户 claim 这些域名时被拒绝（防止把平台宿主的 realm 解析/白标面/OIDC issuer 重定向到租户 realm）；部署 URL 配置畸形时 fail-closed 禁止全部 claim
+- **部署保留域名拒绝**：`localhost`、部署 `public_base_url` 主机与 Herald CNAME target 主机（以及可选环境变量 `RESERVED_CUSTOM_DOMAIN_HOSTS` 额外声明的保留主机）是平台基础设施名，租户 claim 这些域名时被拒绝（防止把平台宿主的 realm 解析/白标面/OIDC issuer 重定向到租户 realm）；部署 URL 配置畸形时 fail-closed 禁止全部 claim
 - **精确域名匹配**：仅支持精确域名（如 `login.acme.com`），不支持多级/通配域名
 - **域名规范化**：hostname 服务端强制小写化、去尾点、拒绝含协议/端口/路径/通配的输入，防止通过大小写或尾点绕过唯一约束；经国际化域名（IDNA）严格模式归一化后存储——Unicode 原文与 Punycode 拼写视为同一域名，跨 Realm 冲突判定按归一化后的值比较
 - **权限要求**：仅 Realm Admin（`settings.manage` 写 / `settings.view` 读）可查看和配置本 Realm 的自定义域名；Regular User 无配置入口
-- **生效模型**：保存自定义域名配置后立即生效（写入域名注册映射 + 配置项），无草稿/发布两步流程；清空 hostname 保存则移除映射，域名不再生效。配置错误时可直接清空 hostname 或填入正确域名重新保存，立即覆盖生效
+- **生效模型**：保存自定义域名配置后立即生效（写入域名注册映射 + 配置项），无草稿/发布两步流程；清空 hostname 保存则移除映射、域名不再生效。配置错误时可直接清空 hostname 或填入正确域名重新保存，立即覆盖生效
 
 ### 所有权验证与 TLS
 

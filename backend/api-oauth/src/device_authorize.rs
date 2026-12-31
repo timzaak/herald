@@ -5,7 +5,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use herald_api_base::application::http::auth::util::{ClientIp, rate_limit_hit};
+use herald_api_base::application::http::auth::util::{ClientIp, constant_time_eq, rate_limit_hit};
 use herald_api_base::application::http::common::public_helper::realm_public_url;
 use herald_api_base::application::http::server::api_entities::ApiError;
 use herald_api_base::application::http::state::AppState;
@@ -17,6 +17,8 @@ use herald_core::domain::security_constants::{
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct DeviceAuthorizationRequest {
     pub client_id: String,
+    #[serde(default)]
+    pub client_secret: Option<String>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -100,8 +102,8 @@ pub async fn device_authorize(
     )
     .await?;
 
-    let client_row = sqlx::query_as::<_, (bool, bool)>(
-        "SELECT enabled, device_code_grant_enabled FROM client_app WHERE realm_id = $1 AND client_id = $2",
+    let client_row = sqlx::query_as::<_, (bool, bool, Option<String>)>(
+        "SELECT enabled, device_code_grant_enabled, client_secret FROM client_app WHERE realm_id = $1 AND client_id = $2",
     )
     .bind(&realm_id)
     .bind(&payload.client_id)
@@ -117,7 +119,7 @@ pub async fn device_authorize(
         ApiError::internal("Database query failed".to_string())
     })?;
 
-    let Some((enabled, device_code_grant_enabled)) = client_row else {
+    let Some((enabled, device_code_grant_enabled, client_secret)) = client_row else {
         return Err(ApiError::with_json(
             axum::http::StatusCode::UNAUTHORIZED,
             DeviceAuthorizationErrorResponse {
@@ -129,6 +131,20 @@ pub async fn device_authorize(
             },
         ));
     };
+
+    // Confidential clients must authenticate with their client_secret (RFC 8628 §3.1).
+    if let Some(expected_secret) = client_secret.as_deref().filter(|s| !s.is_empty()) {
+        let provided = payload.client_secret.as_deref().unwrap_or("");
+        if provided.is_empty() || !constant_time_eq(provided, expected_secret) {
+            return Err(ApiError::with_json(
+                axum::http::StatusCode::UNAUTHORIZED,
+                DeviceAuthorizationErrorResponse {
+                    error: "invalid_client".to_string(),
+                    error_description: "Client authentication failed".to_string(),
+                },
+            ));
+        }
+    }
 
     if !enabled {
         return Err(ApiError::with_json(

@@ -502,6 +502,21 @@ fn assert_hostname_not_reserved(state: &AppState, hostname: &str) -> Result<(), 
             _ => {}
         }
     }
+    if let Ok(extra_reserved) = std::env::var("RESERVED_CUSTOM_DOMAIN_HOSTS") {
+        for entry in extra_reserved
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let reserved =
+                host_of_configured_url(entry).unwrap_or_else(|| entry.to_ascii_lowercase());
+            if claimed == reserved {
+                return Err(ApiError::bad_request(
+                    "This hostname is reserved by the deployment and cannot be claimed as a custom domain",
+                ));
+            }
+        }
+    }
     Ok(())
 }
 

@@ -2659,6 +2659,13 @@ mod tests {
             }
             Ok(())
         }
+        async fn revoke_user_families_except(
+            &self,
+            _user_id: &str,
+            _keep_family_id: Uuid,
+        ) -> Result<(), CoreError> {
+            self.revoke_user_families(_user_id).await
+        }
         async fn list_user_sessions(
             &self,
             _user_id: &str,

@@ -44,6 +44,30 @@ impl ReqwestHttpClient {
     }
 }
 
+/// Maps reqwest send errors by kind without calling `Display`, which embeds the
+/// full request URL (including query parameters such as WeChat `secret` and `access_token`).
+fn map_reqwest_send_error(e: reqwest::Error) -> HttpClientError {
+    if e.is_timeout() {
+        HttpClientError::Timeout
+    } else if e.is_builder() {
+        HttpClientError::InvalidUrl("Invalid request URL".to_string())
+    } else if e.is_connect() {
+        HttpClientError::Network("Failed to connect to remote host".to_string())
+    } else if e.is_request() {
+        HttpClientError::Network("HTTP request failed".to_string())
+    } else {
+        HttpClientError::Network("HTTP transport error".to_string())
+    }
+}
+
+fn map_reqwest_body_error(e: reqwest::Error) -> HttpClientError {
+    if e.is_timeout() {
+        HttpClientError::Timeout
+    } else {
+        HttpClientError::Network("Failed to read response body".to_string())
+    }
+}
+
 impl HttpClient for ReqwestHttpClient {
     // impl Future (not async fn): trait-object compatible.
     #[allow(clippy::manual_async_fn)]
@@ -57,16 +81,12 @@ impl HttpClient for ReqwestHttpClient {
             let timing = timed_external_http_span(&url, "GET");
             let _span_enter = timing.span().enter();
 
-            let response = self.client.get(&url).send().await.map_err(|e| {
-                let error_msg = e.to_string();
-                if error_msg.contains("timeout") || error_msg.contains("timed out") {
-                    HttpClientError::Timeout
-                } else if error_msg.contains("URL") || error_msg.contains("url") {
-                    HttpClientError::InvalidUrl(error_msg)
-                } else {
-                    HttpClientError::Network(error_msg)
-                }
-            })?;
+            let response = self
+                .client
+                .get(&url)
+                .send()
+                .await
+                .map_err(map_reqwest_send_error)?;
 
             let status_code = response.status().as_u16();
 
@@ -78,9 +98,7 @@ impl HttpClient for ReqwestHttpClient {
                 }
             }
 
-            let body = response.bytes().await.map_err(|e| {
-                HttpClientError::Network(format!("Failed to read response body: {}", e))
-            })?;
+            let body = response.bytes().await.map_err(map_reqwest_body_error)?;
 
             Ok(HttpClientResponse::new(status_code, body.to_vec()).with_headers(headers))
         }
@@ -105,16 +123,7 @@ impl HttpClient for ReqwestHttpClient {
                 .body(body)
                 .send()
                 .await
-                .map_err(|e| {
-                    let error_msg = e.to_string();
-                    if error_msg.contains("timeout") || error_msg.contains("timed out") {
-                        HttpClientError::Timeout
-                    } else if error_msg.contains("URL") || error_msg.contains("url") {
-                        HttpClientError::InvalidUrl(error_msg)
-                    } else {
-                        HttpClientError::Network(error_msg)
-                    }
-                })?;
+                .map_err(map_reqwest_send_error)?;
 
             let status_code = response.status().as_u16();
 
@@ -126,9 +135,7 @@ impl HttpClient for ReqwestHttpClient {
                 }
             }
 
-            let body = response.bytes().await.map_err(|e| {
-                HttpClientError::Network(format!("Failed to read response body: {}", e))
-            })?;
+            let body = response.bytes().await.map_err(map_reqwest_body_error)?;
 
             Ok(HttpClientResponse::new(status_code, body.to_vec()).with_headers(headers))
         }
@@ -180,16 +187,7 @@ impl HttpClient for ReqwestHttpClient {
             let timing = timed_external_http_span(&url, method_str);
             let _span_enter = timing.span().enter();
 
-            let response = reqwest_req.send().await.map_err(|e| {
-                let error_msg = e.to_string();
-                if error_msg.contains("timeout") || error_msg.contains("timed out") {
-                    HttpClientError::Timeout
-                } else if error_msg.contains("URL") || error_msg.contains("url") {
-                    HttpClientError::InvalidUrl(error_msg)
-                } else {
-                    HttpClientError::Network(error_msg)
-                }
-            })?;
+            let response = reqwest_req.send().await.map_err(map_reqwest_send_error)?;
 
             let status_code = response.status().as_u16();
 
@@ -201,9 +199,7 @@ impl HttpClient for ReqwestHttpClient {
                 }
             }
 
-            let body = response.bytes().await.map_err(|e| {
-                HttpClientError::Network(format!("Failed to read response body: {}", e))
-            })?;
+            let body = response.bytes().await.map_err(map_reqwest_body_error)?;
 
             Ok(HttpClientResponse::new(status_code, body.to_vec()).with_headers(headers))
         }

@@ -63,8 +63,8 @@ enum PreflightError {
     InsufficientScope(&'static str),
 }
 
-/// Admin tools and unknown names require no transport-level scope — their gate is the
-/// tool-layer RBAC check / rmcp's unknown-tool error.
+/// Every known tool requires its transport-level MCP scope; unknown names pass through to
+/// rmcp's unknown-tool error. Admin tools additionally require tool-layer RBAC.
 fn required_scope_for_tool(name: &str) -> Option<(&'static str, CredentialScope)> {
     match name {
         "get_my_profile" => Some(("get_my_profile", CredentialScope::McpProfileRead)),
@@ -77,6 +77,15 @@ fn required_scope_for_tool(name: &str) -> Option<(&'static str, CredentialScope)
             "list_my_subscriptions",
             CredentialScope::McpSubscriptionsRead,
         )),
+        "query_users" => Some(("query_users", CredentialScope::McpAdminRead)),
+        "get_points_balance" => Some(("get_points_balance", CredentialScope::McpAdminRead)),
+        "list_points_transactions" => {
+            Some(("list_points_transactions", CredentialScope::McpAdminRead))
+        }
+        "list_audit_logs" => Some(("list_audit_logs", CredentialScope::McpAdminRead)),
+        "get_realm_config_status" => {
+            Some(("get_realm_config_status", CredentialScope::McpAdminRead))
+        }
         _ => None,
     }
 }
@@ -558,11 +567,19 @@ mod tests {
         assert_eq!(marker.tool, "list_my_subscriptions");
     }
 
-    // Admin tools gate on tool-layer RBAC: a scope-less caller must reach the tool for agent-readable guidance.
+    // Admin tools require explicit mcp:admin:read scope (in addition to tool-layer RBAC);
+    // discovery methods remain reachable without scopes so clients can negotiate step-up.
     #[test]
-    fn preflight_leaves_admin_tools_and_discovery_alone() {
+    fn preflight_gates_admin_tools_on_admin_scope_and_leaves_discovery_alone() {
         let admin = br#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query_users","arguments":{}}}"#;
-        assert!(preflight(admin, &scopes(&[])).unwrap().is_none());
+        match preflight(admin, &scopes(&[])).unwrap_err() {
+            PreflightError::InsufficientScope("mcp:admin:read") => {}
+            other => panic!("expected insufficient_scope(mcp:admin:read), got {other:?}"),
+        }
+        let marker = preflight(admin, &scopes(&[CredentialScope::McpAdminRead]))
+            .unwrap()
+            .expect("marker required");
+        assert_eq!(marker.tool, "query_users");
 
         let initialize = br#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#;
         assert!(preflight(initialize, &scopes(&[])).unwrap().is_none());
