@@ -49,7 +49,7 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 `CacheBackend`（`infra/src/cache/mod.rs`）是全部缓存/令牌存储的统一入口，两个变体：
 
 - **`CacheBackend::Redis`（默认）** — 现有行为完全不变：原子性靠单条 Redis 命令或四个 Redis Function 库（`herald_rate_limit` / `herald_idempotency` / `herald_authentication` / `herald_device`，启动时 `FUNCTION LOAD REPLACE`）。
-- **`CacheBackend::Memory`** — 进程内 moka 存储（`MemoryCacheStore`，entry API 保证单键原子；多键条件读写用 store 内的 flow lock 串行化，即 Redis 单线程函数执行的进程内等价物）。browser-token 家族轮换 / reauth / 设备流状态机在 memory 侧是 Lua 逻辑的 Rust 镜像（`infra/src/authentication/mod.rs`、`api-oauth/src/device_functions.rs`），语义由双份测试锁定。
+- **`CacheBackend::Memory`** — 进程内 moka 存储（`MemoryCacheStore`，entry API 保证单键原子；多键条件读写用 store 内的 flow lock 串行化，即 Redis 单线程函数执行的进程内等价物）。browser-token 家族轮换 / reauth / 设备流状态机在 memory 侧是 Lua 逻辑的 Rust 镜像（`infra/src/authentication/mod.rs`、`api-oauth/src/device_functions.rs`），共享契约测试用相同断言分别验证两个后端。
 
 切换：配置文件加 `[cache] backend = "memory"`（缺省 `redis`；见 `api-base/src/config.rs::CacheConfig`）。memory 模式下不建立 Redis 连接、不加载 Function，`[redis]` 节可整个省略。
 
@@ -61,6 +61,18 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 
 1. **schema 场景测试** — `api/src/tests/scenarios/`：用 axum `oneshot` 直接打 HTTP 路由（Bearer/表单体），在 `SchemaTestContext` 的 schema 隔离库上断言状态码、权限、隔离等 API 契约。按用户故事命名并在头注释引用故事 ID（如 US-RU-016）。验证后端路由行为/权限/领域规则时写在这里。
 2. **SDK 集成测试** — `integration-tests/tests/sdk_*`：经 `herald_sdk::Client`（API Key 认证）打真实 API，验证 SDK 方法与 wire 契约。验证 SDK 暴露面（方法、参数、错误映射）时写在这里。
+
+### 缓存后端测试
+
+`api` 和 `test-support` 的 `SchemaTestContext` 默认每次 setup 随机选择一次 Redis 或 Memory（Moka），缓存、浏览器令牌和 reauth 使用同一后端。失败时在 `backend-test-output.log` 搜索 `SchemaTestContext test=`，同一行包含测试名、schema 和可直接用于复跑的 `TEST_CACHE_BACKEND=redis` 或 `TEST_CACHE_BACKEND=memory`。要查看成功用例的日志，追加 `--success-output immediate`。
+
+在仓库根目录运行以下命令。共享契约始终分别执行 Redis 和 Memory 两组断言，覆盖限流、积分幂等、设备授权、reauth 以及浏览器和 MCP 令牌。环境变量只控制场景测试的后端选择。
+
+```sh
+uv run scripts/backend-test.py -- -p herald-infra -p herald-test-support cache_contract
+TEST_CACHE_BACKEND=memory uv run scripts/backend-test.py -- test_scenario_device_verify_and_confirm_flow
+TEST_CACHE_BACKEND=redis uv run scripts/backend-test.py -- test_scenario_device_verify_and_confirm_flow
+```
 
 ## 其他入口
 

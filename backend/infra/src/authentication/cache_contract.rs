@@ -1,0 +1,169 @@
+use super::memory_backend_tests::{fixture_client_app, fixture_user};
+use super::*;
+
+#[tokio::test]
+async fn redis() {
+    check(BrowserTokenStore::Redis(
+        browser_token_tests::browser_token_service().await,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn memory() {
+    check(BrowserTokenStore::Memory(MemoryBrowserTokenService::new())).await;
+}
+
+async fn check(store: BrowserTokenStore) {
+    let user = fixture_user();
+    let client = fixture_client_app(true);
+    let issue = || store.create_first_party_token_family(&user, &client, None, None);
+    let tokens = issue().await.unwrap();
+    let access = store
+        .lookup_access_token(&tokens.access_token)
+        .await
+        .unwrap()
+        .unwrap();
+    store.revoke_family(access.family_id).await.unwrap();
+    assert!(
+        store
+            .lookup_access_token(&tokens.access_token)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.refresh(&tokens.refresh_token).await.unwrap_err(),
+        RefreshError::Invalid
+    );
+
+    // Concurrent use must produce one rotation and one replay. Even the winner's
+    // successor must be unusable once replay revokes the whole family.
+    let tokens = issue().await.unwrap();
+    let rotate = || store.refresh(&tokens.refresh_token);
+    let winner = match tokio::join!(rotate(), rotate()) {
+        (Ok(tokens), Err(RefreshError::ReuseDetected))
+        | (Err(RefreshError::ReuseDetected), Ok(tokens)) => tokens,
+        _ => panic!("expected one rotation and one replay"),
+    };
+    assert!(
+        store
+            .lookup_access_token(&winner.access_token)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.refresh(&winner.refresh_token).await.unwrap_err(),
+        RefreshError::Invalid
+    );
+
+    for external in [false, true] {
+        check_mcp(&store, &user, &client, external).await;
+    }
+}
+
+async fn check_mcp(store: &BrowserTokenStore, user: &User, client: &ClientApp, external: bool) {
+    let audience = "https://resource.example/mcp";
+    let token = if external {
+        store
+            .create_external_mcp_token_family(
+                user,
+                client.id,
+                None,
+                audience,
+                vec!["read".into()],
+                7,
+                Some(client.mcp_token_generation),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .refresh_token
+    } else {
+        store
+            .create_mcp_token_family(
+                user,
+                client,
+                audience,
+                HashSet::from([CredentialScope::McpProfileRead]),
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .refresh_token
+    };
+    assert_eq!(
+        store.refresh(&token).await.unwrap_err(),
+        RefreshError::Invalid
+    );
+    let current = store.lookup_refresh_context(&token).await.unwrap().unwrap();
+    let family = store
+        .lookup_refresh_family(current.family_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(family.external_family, external);
+    let binding = RefreshBinding {
+        realm_id: user.realm_id.clone(),
+        client_app_id: client.id,
+        audience: audience.into(),
+        mcp_token_generation: if external {
+            7
+        } else {
+            client.mcp_token_generation
+        },
+    };
+    let rotate = async |binding: &RefreshBinding| {
+        if external {
+            store
+                .refresh_external_mcp(&token, &current, &family, binding)
+                .await
+                .map(|s| s.refresh_token)
+        } else {
+            store
+                .refresh_mcp(&token, &current, &family, binding)
+                .await
+                .map(|s| s.refresh_token)
+        }
+    };
+    // Mismatched bindings must fail without burning the valid refresh token.
+    for wrong in [
+        RefreshBinding {
+            realm_id: "other".into(),
+            ..binding.clone()
+        },
+        RefreshBinding {
+            client_app_id: Uuid::now_v7(),
+            ..binding.clone()
+        },
+        RefreshBinding {
+            audience: "other".into(),
+            ..binding.clone()
+        },
+        RefreshBinding {
+            mcp_token_generation: binding.mcp_token_generation + 1,
+            ..binding.clone()
+        },
+    ] {
+        assert_eq!(rotate(&wrong).await.unwrap_err(), RefreshError::Invalid);
+    }
+    let next = rotate(&binding).await.unwrap();
+    let successor = store.lookup_refresh_context(&next).await.unwrap().unwrap();
+    assert_eq!(successor.family_id, current.family_id);
+    assert!(!successor.revoked);
+    assert_eq!(
+        rotate(&binding).await.unwrap_err(),
+        RefreshError::ReuseDetected
+    );
+    assert!(
+        store
+            .lookup_refresh_context(&next)
+            .await
+            .unwrap()
+            .unwrap()
+            .revoked
+    );
+}

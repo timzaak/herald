@@ -1768,6 +1768,17 @@ impl MemoryBrowserTokenService {
         }
     }
 
+    /// Test wiring: share one store with the surrounding `CacheBackend` so
+    /// harnesses that inspect `bt:*` keys through the cache keep working —
+    /// the in-process equivalent of the Redis backend's shared database.
+    pub fn with_cache(cache: crate::cache::MemoryCacheStore) -> Self {
+        Self {
+            cache,
+            user_epochs: std::sync::RwLock::new(std::collections::HashMap::new()),
+            client_epochs: std::sync::RwLock::new(std::collections::HashMap::new()),
+        }
+    }
+
     fn current_epochs(&self, user_id: &str, client_app_id: Uuid) -> (u64, u64) {
         let user_epoch = self
             .user_epochs
@@ -3685,7 +3696,7 @@ mod browser_token_tests {
     use super::*;
     use crate::redis::ManagerConfig;
 
-    async fn browser_token_service() -> RedisBrowserTokenService {
+    pub(super) async fn browser_token_service() -> RedisBrowserTokenService {
         let manager = RedisConnectionManager::new(ManagerConfig {
             url: std::env::var("TEST_REDIS_URL")
                 .unwrap_or_else(|_| "redis://127.0.0.1:6382/0".to_string()),
@@ -4320,7 +4331,7 @@ mod memory_backend_tests {
     use super::*;
     use herald_domain::user::entities::UserStatus;
 
-    fn fixture_user() -> User {
+    pub(super) fn fixture_user() -> User {
         User {
             id: Uuid::now_v7(),
             realm_id: "realm-1".to_string(),
@@ -4337,7 +4348,7 @@ mod memory_backend_tests {
         }
     }
 
-    fn fixture_client_app(is_first_party: bool) -> ClientApp {
+    pub(super) fn fixture_client_app(is_first_party: bool) -> ClientApp {
         ClientApp {
             id: Uuid::now_v7(),
             realm_id: "realm-1".to_string(),
@@ -4679,3 +4690,6 @@ mod memory_backend_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod cache_contract;

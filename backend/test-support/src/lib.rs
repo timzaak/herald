@@ -5,6 +5,7 @@ pub mod helpers;
 pub mod mock_oauth_urls;
 pub mod schema_test_context;
 pub mod shared;
+pub mod test_cache;
 
 pub const TEST_JWT_SECRET: &str = "test-jwt-secret-key-for-integration-tests-32b";
 
