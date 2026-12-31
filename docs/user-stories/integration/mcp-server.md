@@ -6,8 +6,6 @@
 
 ### 故事 1：把 Herald 接入 AI agent 客户端（浏览器授权） [US-MCP-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在我的 AI agent 客户端（如 Claude Code、Cursor、VS Code）中只填入 Herald MCP 服务地址即可发起连接，并经浏览器用我的 Herald 账号完成登录授权
@@ -21,8 +19,8 @@
 ```gherkin
 Given 我是一个 Herald 用户
 And 租户管理员已在 Client App 列表开启内置 MCP 客户端（默认停用，agent 接入需显式开启）
-And 我按官方接入文档在 agent 客户端中填入 Herald MCP 服务地址（无需预先创建任何凭证）
-And 我使用全新客户端配置，没有手工补填客户端身份信息
+And 我按官方接入文档在 agent 客户端中填入 Herald MCP 服务地址
+And 我使用全新客户端配置，未手工补填客户端身份或预置任何凭证
 When agent 客户端发起连接
 Then 客户端引导我到 Herald 浏览器页面完成登录
 And 我完成登录后授权即完成，连接成功
@@ -94,8 +92,6 @@ And 我获得的工具能力与经预置/手工注册客户端授权时一致
 
 ### 故事 2：通过 agent 查询用户 [US-MCP-002]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询我租户内的用户列表和指定用户的详情
@@ -149,8 +145,6 @@ Then 返回未找到错误
 
 ### 故事 3：通过 agent 查询积分余额 [US-MCP-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询本租户指定用户的积分余额
@@ -188,8 +182,6 @@ Then 返回未找到错误
 
 ### 故事 4：通过 agent 查询积分交易流水 [US-MCP-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询本租户指定用户的积分交易历史
@@ -224,8 +216,6 @@ Then 返回未找到错误
 ---
 
 ### 故事 5：通过 agent 查询审计日志 [US-MCP-005]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -264,8 +254,6 @@ And 租户 B 的任何审计数据不出现在结果中
 
 ### 故事 6：通过 agent 查询 Realm 配置状态 [US-MCP-006]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询本租户的配置状态概览（登录方式、安全能力等配置的启用情况）
@@ -292,8 +280,6 @@ And 提示需由管理员授予设置查看权限，不提示重新登录或扩�
 ---
 
 ### 故事 7：通过 agent 查询我的资料 [US-MCP-007]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -332,8 +318,6 @@ And 不返回任何资料数据
 
 ### 故事 8：通过 agent 查询我的积分余额 [US-MCP-008]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询我自己的积分余额
@@ -370,8 +354,6 @@ And 不返回任何他人余额数据
 ---
 
 ### 故事 9：通过 agent 查询我的积分交易流水 [US-MCP-009]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -421,8 +403,6 @@ And 不返回任何他人交易数据
 
 ### 故事 10：通过 agent 查询我的订阅 [US-MCP-010]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让 agent 查询我自己的订阅与权益状态
@@ -470,8 +450,6 @@ And 不返回任何他人订阅数据
 ---
 
 ### 故事 11：查看与关闭本租户 MCP 接入 [US-MCP-011]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -531,4 +509,4 @@ And agent 须重新完成浏览器授权才能继续查询
 
 - **PRD**: [docs/prd/integration/mcp-server.md](/docs/prd/integration/mcp-server.md)
 - **授权服务器基线**: [docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md)
-- **决策记录**: `docs/prd/integration/mcp-server.md` §7
+- **决策记录**: [docs/prd/integration/mcp-server.md](/docs/prd/integration/mcp-server.md)「业务规则与状态」

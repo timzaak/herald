@@ -2,15 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/auth/openid-connect.md](/docs/prd/auth/openid-connect.md)。
-
 **故事范围**: US-OC-001 ~ US-OC-004
 
 ---
 
 ## 故事 1：通过 issuer 自动发现 OIDC 配置 [US-OC-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -34,8 +30,6 @@ Then 发现失败并返回明确错误，不返回任何误导性的部分配置
 ```
 
 ## 故事 2：标准 OIDC 客户端完成登录并获得可本地验签的身份令牌 [US-OC-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（使用 Grafana、Vault 等现成标准 OIDC 客户端的集成方）
@@ -66,8 +60,6 @@ Then Herald 拒绝该次授权，不进入登录流程（沿用既有白名单�
 ```
 
 ## 故事 3：获取已登录用户的身份资料 [US-OC-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者
@@ -105,8 +97,6 @@ Then 邮箱验证状态如实显示为未验证，不会虚报为已验证
 ```
 
 ## 故事 4：签名公钥轮换对客户端透明 [US-OC-004]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者

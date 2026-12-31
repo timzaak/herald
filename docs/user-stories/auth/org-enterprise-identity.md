@@ -8,8 +8,6 @@
 
 ### 故事 1：配置组织身份连接 [US-ESI-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为指定应用的组织配置登录与同步
@@ -47,8 +45,6 @@ Then 我看到结果未知和查询当前状态的入口，非敏感修改保留
 
 ### 故事 2：从应用直达组织单点登录 [US-ESI-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：从工作应用进入本组织的身份提供方
@@ -79,8 +75,6 @@ Then 我看不到组织配置或登录方式，无法继续该次登录，可返
 ```
 
 ### 故事 3：验证首登身份 [US-ESI-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -119,8 +113,6 @@ Then 我用原账号返回原应用完成授权，再次登录沿用该账号，
 
 ### 故事 4：轮换与吊销同步凭证 [US-ESI-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：控制目录凭证的使用期
@@ -150,8 +142,6 @@ Then 我只能看到凭证状态，可再轮换取得新凭证，无法查看旧
 ```
 
 ### 故事 5：同步组织用户和组 [US-ESI-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -183,8 +173,6 @@ Then 请求被拒绝，无数据变更或乙组织资料返回，可改用本目
 
 ### 故事 6：停用和恢复企业身份 [US-ESI-006]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在人员离职及返岗时调整访问
@@ -214,8 +202,6 @@ Then 我在暂停前查不到该目录用户，暂停后仍无法获得该员工
 ```
 
 ### 故事 7：暂停或移除组织目录 [US-ESI-007]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -247,8 +233,6 @@ Then 我看到目录未删除及先移交的提示，移交后可重试
 
 ### 故事 8：切换至组织 LDAP 登录 [US-ESI-008]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：让指定组织使用自己的企业目录
@@ -271,8 +255,6 @@ Then 我看到须先停用 SAML，原选择不变，可取消或先停用再重�
 ```
 
 ### 故事 9：用组织目录登录 [US-ESI-009]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

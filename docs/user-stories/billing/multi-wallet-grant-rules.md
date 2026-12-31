@@ -2,13 +2,11 @@
 
 > 角色定义以 [统一角色定义](/docs/user-stories/_roles.md) 为准。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/multi-wallet-grant-rules.md](/docs/prd/billing/multi-wallet-grant-rules.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/multi-wallet-grant-rules.md](/docs/prd/billing/multi-wallet-grant-rules.md)。
 
 ## 用户故事
 
 ### 故事 1：为一个购买配置多条积分分发规则 [US-MWGR-001]
-
-**优先级**: P0
 
 **作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：为同一个可购买对象配置多条积分分发规则，并让每条规则选择自己的目标积分账户  
@@ -56,8 +54,6 @@ And 页面不提供管理员主动发放、SDK 主动发放或退款回收作为
 
 ### 故事 2：为注册配置多条积分分发规则 [US-MWGR-002]
 
-**优先级**: P0
-
 **作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：为新用户注册配置多条一次性或免费周期积分规则，并为每条规则选择目标积分账户  
 **从而**：新用户注册后可以同时获得面向不同应用或业务线的积分
@@ -91,8 +87,6 @@ And 管理员能够看到需要修正规则目标的诊断
 ```
 
 ### 故事 3：一次业务事件完整执行多条积分规则 [US-MWGR-003]
-
-**优先级**: P0
 
 **作为**：Herald 系统（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：对同一购买、续费或注册事件完整且幂等地执行全部启用的积分规则  
@@ -144,8 +138,6 @@ And 系统不执行购买、订阅或注册分发规则
 ```
 
 ### 故事 4：查看和停用积分分发规则 [US-MWGR-004]
-
-**优先级**: P1
 
 **作为**：Realm Admin（详见 [统一角色定义](/docs/user-stories/_roles.md)）  
 **我希望**：查看每个购买或注册配置下的全部积分规则，并单独停用不再需要的规则  

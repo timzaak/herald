@@ -6,8 +6,6 @@
 
 ### 故事 1：登记外部 MCP server 的授权白名单 [US-MSA-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在管理台为本租户登记可信的外部 MCP server（资源地址及其许可范围列表），并可随时维护
@@ -63,8 +61,6 @@ And 修改前已完成的授权不立即失效，最迟在下一次凭证续期�
 
 ### 故事 2：启用与停用外部 MCP server 接入 [US-MSA-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：按条目粒度启用、停用或删除外部 MCP server 的授权接入
@@ -112,8 +108,6 @@ And 该条目保持原有状态，授权流程不受影响
 ---
 
 ### 故事 3：在 AI 客户端中经 Herald 授权外部 MCP server [US-MSA-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -188,8 +182,6 @@ And 不签发任何凭证
 ---
 
 ### 故事 4：把我的 MCP server 的用户授权交给 Herald [US-MSA-004]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者（外部 MCP server 运营方，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

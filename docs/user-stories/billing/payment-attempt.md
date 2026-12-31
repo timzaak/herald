@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则按接入渠道分属以下 PRD 的 §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)、[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)、[docs/prd/billing/support-googlepay-applepay.md](/docs/prd/billing/support-googlepay-applepay.md)（US-PA-001～004），[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)（US-PA-005、US-PA-006）。
+> 业务规则按接入渠道分属以下 PRD 的「业务规则与状态」：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)、[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)、[docs/prd/billing/support-googlepay-applepay.md](/docs/prd/billing/support-googlepay-applepay.md)（US-PA-001～004），[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)（US-PA-005、US-PA-006）。
 
 ## 用户故事
 
 ### 故事 1：创建支付尝试（订阅或积分包） [US-PA-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -76,8 +74,6 @@ And 每个支付尝试有独立的过期时间
 ---
 
 ### 故事 2：查询支付尝试状态 [US-PA-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统
@@ -157,8 +153,6 @@ And 前端继续引导用户完成渠道侧操作并轮询
 
 ### 故事 3：处理支付成功后的履约 [US-PA-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统
 **我希望**：根据支付尝试的购买对象执行不同的履约逻辑
@@ -231,8 +225,6 @@ And 积分无过期时间（长期有效）
 
 ### 故事 4：关闭过期的支付尝试 [US-PA-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Herald 系统
 **我希望**：自动关闭过期的支付尝试
@@ -281,8 +273,6 @@ And 前端提供"重新支付"按钮
 
 ### 故事 5：用户自助取消支付尝试 [US-PA-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在放弃支付时主动取消我的待支付尝试
@@ -317,8 +307,6 @@ And 尝试状态保持不变
 ---
 
 ### 故事 6：管理员查看支付订单对账页 [US-PA-006]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -369,16 +357,6 @@ Given 我是仅持有 users.view 的管理员
 Then 侧边栏不显示 Payment Orders 入口
 And 直接访问订单页面被拒绝
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 3 | 创建支付尝试、查询支付尝试状态、处理支付成功后的履约 |
-| P1 | 3 | 关闭过期的支付尝试、用户自助取消支付尝试、管理员查看支付订单对账页 |
-| P2 | 0 | - |
 
 ---
 

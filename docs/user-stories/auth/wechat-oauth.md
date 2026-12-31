@@ -6,8 +6,6 @@
 
 ### 故事 1：WeChat OAuth Provider 配置 [US-WO-001]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：配置 WeChat OAuth Provider（网站应用微信登录），以便用户可以使用微信扫码登录
@@ -92,8 +90,6 @@ And Scope 字段自动恢复为 snsapi_login
 
 ### 故事 2：WeChat Mini Program Provider 配置 [US-WO-002]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：配置 WeChat Mini Program Provider，以便小程序用户可以登录
@@ -132,8 +128,6 @@ Then WeChat Mini Program Provider 状态变为 "Enabled"
 ## 租户用户故事
 
 ### 故事 3：微信网站应用登录 [US-WO-003]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -217,8 +211,6 @@ And 已存在账号的用户登录不受注册开关影响
 ---
 
 ### 故事 4：微信小程序登录 [US-WO-004]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：小程序用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

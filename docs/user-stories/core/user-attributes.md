@@ -1,13 +1,11 @@
 # 用户属性（User Attributes）用户故事
 
 > 角色定义以 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) 为准。
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/user-attributes.md](/docs/prd/core/user-attributes.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/user-attributes.md](/docs/prd/core/user-attributes.md)。
 
 ## 用户故事
 
 ### 故事 1：Realm 管理员声明自定义用户属性 [US-UA-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -46,8 +44,6 @@ Then 保存被拒绝，提示存在不满足新校验的存量值及其数量
 
 ### 故事 2：管理员为用户维护属性值 [US-UA-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在管理后台编辑用户时，按本 Realm 的属性声明填写该用户的属性值
@@ -78,8 +74,6 @@ Then 写入被拒绝，错误信息指明属性名 department 未声明，需先
 ```
 
 ### 故事 3：第三方后端通过 SDK 读写用户属性 [US-UA-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -113,8 +107,6 @@ Then 写入被拒绝，错误信息指明属性名 internal_score 未声明；�
 
 ### 故事 4：第三方应用从登录凭证获取可见属性 [US-UA-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：用户完成 OIDC 登录后，从身份令牌或用户信息端点拿到标记为第三方可见的属性
@@ -137,8 +129,6 @@ Then 任何返回中都不出现 internal_score
 ```
 
 ### 故事 5：用户自助编辑属性 [US-UA-005]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -170,8 +160,6 @@ Then internal_score 不出现在任何展示与返回中
 
 ### 故事 6：通过 agent 查询用户属性 [US-UA-006]
 
-**优先级**: P2
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 AI agent（MCP）查询用户时能看到该用户的属性值
@@ -194,7 +182,7 @@ Then 查询被拒绝，不返回目标用户任何属性
 ```
 
 **【备注】**
-- 各故事的权限、可见性与声明生命周期规则见 PRD [docs/prd/core/user-attributes.md](/docs/prd/core/user-attributes.md) §4。
+- 各故事的权限、可见性与声明生命周期规则见 PRD [docs/prd/core/user-attributes.md](/docs/prd/core/user-attributes.md)「业务规则与状态」。
 - 用户自助编辑的安全等级与昵称编辑一致（不要求 reauth）；如后续将属性用于高敏场景，可单独收紧。
 - 自建用户 UI（custom-user-ui）直接调用用户侧属性端点，同样适用故事 5 的可见性语义（由服务端强制）；官方浏览器 SDK 不新增属性方法。
 - 持用户查看权限的 SDK ext API 与 MCP 用户查询返回全部已声明属性（含「第三方可见 ✗」），见故事 3 场景 1 与故事 6；令牌与用户信息的收口见故事 4。

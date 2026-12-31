@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/email-enhance.md](/docs/prd/core/email-enhance.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/email-enhance.md](/docs/prd/core/email-enhance.md)。
 
 ## 用户故事
 
 ### 故事 1：认证邮件跟随界面语言 [US-EE-001]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -60,8 +58,6 @@ Then 发往新地址的确认邮件与发往旧地址的变更通知邮件均为
 ---
 
 ### 故事 2：自助开通邮件跟随界面语言 [US-EE-002]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：SaaS 自助注册访客（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) persona 别名表）

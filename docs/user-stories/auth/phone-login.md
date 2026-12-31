@@ -8,8 +8,6 @@
 
 ### 故事 1：用户自助绑定手机号 [US-PL-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（Regular User，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在账户 Security 设置中为我的账号绑定手机号，并通过短信验证码证明这是我的手机
@@ -75,8 +73,6 @@ And 账号仍可用邮箱/用户名加密码登录
 ---
 
 ### 故事 2：用户用短信验证码登录已有账号 [US-PL-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（Regular User，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -149,8 +145,6 @@ And 已绑定用户仍可使用密码 / TOTP / Passkey 登录
 
 ### 故事 3：用户在密码登录中使用手机号作为登录标识 [US-PL-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：普通用户（Regular User，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在密码登录框直接输入手机号和密码登录
@@ -185,8 +179,6 @@ And 不额外暴露该手机号是否曾经注册
 ---
 
 ### 故事 4：Realm 管理员配置短信通道与手机号登录开关 [US-PL-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm 管理员（Realm Admin，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -250,8 +242,6 @@ Then 系统提示权限不足并拒绝访问
 
 ### 故事 5：Realm 管理员处置用户手机号 [US-PL-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm 管理员（Realm Admin，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在用户管理中查看（脱敏）、搜索、解绑与换绑用户的手机号
@@ -292,12 +282,6 @@ Given 管理员属于 realm-1
 When 尝试对 realm-2 的用户执行手机号查看、搜索、解绑或换绑
 Then 系统提示权限不足并拒绝访问
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/auth/phone-login.md](/docs/prd/auth/phone-login.md)。本文场景中的数值口径（验证码有效期、发送频率与尝试次数上限）以技术设计锚定为准，不属于 PRD 契约。
 
 ---
 

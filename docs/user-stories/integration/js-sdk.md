@@ -3,13 +3,11 @@
 > 角色定义参考 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)。
 >
 > 本组故事表达「集成方前端开发者通过官方浏览器 SDK 接入 Herald 认证生命周期」这一**开发者体验维度**。
-> 故事只验收 SDK 作为接入工具的目标行为；背后的业务能力验收仍归属既有用户故事（ principally [docs/user-stories/integration/custom-user-ui.md](/docs/user-stories/integration/custom-user-ui.md) 的 US-CUI 组），本组在相关故事中显式引用，不复制其验收文本。
+> 故事只验收 SDK 作为接入工具的目标行为；背后的业务能力验收仍归属既有用户故事（主要为 [docs/user-stories/integration/custom-user-ui.md](/docs/user-stories/integration/custom-user-ui.md) 的 US-CUI 组），本组在相关故事中显式引用，不复制其验收文本。
 
 ## 用户故事
 
 ### 故事 1：初始化与跨域接入 [US-JS-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（集成方前端开发者，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -53,8 +51,6 @@ Then SDK 报错并明确提示需注入存储适配器，而不是静默崩溃�
 
 ### 故事 2：注册与邮箱验证 [US-JS-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 提供注册与邮箱验证方法，由 SDK 处理 Client App 上下文与验证结果回跳
@@ -90,8 +86,6 @@ Then SDK 返回可区分的校验错误，便于开发者向终端用户展示�
 
 ### 故事 3：找回与重置密码 [US-JS-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 发起找回密码并提交重置，由 SDK 处理 Client App 上下文与重置页回跳
@@ -126,8 +120,6 @@ Then SDK 返回可区分的错误，便于引导终端用户重新发起找回
 ---
 
 ### 故事 4：登录与多因素编排 [US-JS-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -189,8 +181,6 @@ Then SDK 返回可区分的错误类型，便于开发者向终端用户展示�
 
 ### 故事 5：自动静默刷新 [US-JS-005]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：登录后由 SDK 自动刷新过期的访问凭证，开发者无需编写任何刷新逻辑
@@ -231,8 +221,6 @@ Then SDK 清除当前会话并发出需要重新登录的明确信号，开发�
 
 ### 故事 6：会话状态与登出 [US-JS-006]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 查询当前登录状态并执行登出
@@ -260,8 +248,6 @@ And 随后的认证请求处于未登录状态
 ---
 
 ### 故事 7：可配置凭证存储 [US-JS-007]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -294,8 +280,6 @@ Then 刷新凭证不被保留，终端用户需重新登录
 ---
 
 ### 故事 8：可区分的错误反馈 [US-JS-008]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -332,4 +316,4 @@ Then 可通过稳定的错误类别（而非解析文案）进行分支处理
 - **JS 浏览器 SDK PRD**：[docs/prd/integration/js-sdk.md](/docs/prd/integration/js-sdk.md)
 - **业务能力来源**：[docs/user-stories/integration/custom-user-ui.md](/docs/user-stories/integration/custom-user-ui.md)（US-CUI-001/002/003/006）
 - **相关 PRD**：[docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md)
-- **决策记录**：`docs/prd/integration/js-sdk.md` §7
+- **决策记录**：[docs/prd/integration/js-sdk.md](/docs/prd/integration/js-sdk.md)「业务规则与状态」

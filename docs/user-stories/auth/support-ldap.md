@@ -6,8 +6,6 @@
 
 ### 故事 1：用企业账号（LDAP）登录 [US-LD-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在登录页选择"企业账号登录"，输入我的企业目录用户名和密码完成登录
@@ -59,8 +57,6 @@ And 直接向该 Realm 提交企业账号登录请求被拒绝，不创建任何
 ---
 
 ### 故事 2：首次企业账号登录自动创建账号 [US-LD-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -116,8 +112,6 @@ And 同意记录与协议版本绑定，可被审计
 ---
 
 ### 故事 3：Realm 管理员配置和管理本 Realm 的 LDAP 目录 [US-LD-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -175,8 +169,6 @@ Then 管理员可在审计日志中查到该次登录事件，认证方式标记
 
 ### 故事 4：企业账号登录与其他登录及安全能力共存 [US-LD-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：用企业账号登录时，与其他登录方式和账户安全能力（二因素验证、第三方应用授权）保持一致体验
@@ -209,10 +201,6 @@ And 用户仍可通过"企业账号登录"入口正常登录
 ---
 
 ## 备注
-
-### 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（租户隔离与每 Realm 单一目录配置、凭据信道加密、search-then-bind 认证、用户匹配策略、JIT 建号授权、登录管线继承与共存原则）：[docs/prd/auth/support-ldap.md](/docs/prd/auth/support-ldap.md)。本文场景中的数值口径以 PRD 为准。
 
 ### 与现有用户故事的关系
 

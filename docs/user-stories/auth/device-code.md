@@ -6,8 +6,6 @@
 
 ### 故事 1：CLI 工具发起设备授权 [US-DC-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用（CLI 工具）（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 Device Authorization Grant 向 Herald 请求设备授权码
@@ -55,8 +53,6 @@ Then 系统提示"设备码已过期"，CLI 工具应引导用户重新发起授
 ---
 
 ### 故事 2：用户在验证页面完成授权 [US-DC-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -110,8 +106,6 @@ And CLI 工具轮询时收到"授权被拒绝"的提示
 
 ### 故事 3：CLI 工具轮询获取令牌 [US-DC-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用（CLI 工具）（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：按照协议规定间隔轮询，直到用户完成授权
@@ -161,8 +155,6 @@ Then 系统提示"授权被拒绝"，CLI 应提示用户授权被拒绝
 
 ### 故事 4：Realm Admin 配置 Device Code Grant [US-DC-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为 Client App 启用或禁用 Device Code Grant
@@ -197,8 +189,6 @@ Then 默认为"禁用"状态，需手动启用
 
 ### 故事 5：自定义设备码验证体验 [US-DC-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在自己的应用中构建自定义的设备码验证和授权确认流程
@@ -229,12 +219,6 @@ Given 用户码不存在或已过期
 When 第三方应用尝试验证
 Then 系统返回验证失败提示
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（设备授权流程、user_code 生成规则、API 能力边界与限流、防钓鱼、登录同意闸门、device_code 生命周期与轮询错误码）：[docs/prd/auth/device-code.md](/docs/prd/auth/device-code.md)。本文场景中的数值口径（有效期、轮询间隔、限流阈值）以 PRD 为准。
 
 ---
 

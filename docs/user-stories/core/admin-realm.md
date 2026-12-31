@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm.md](/docs/prd/core/realm.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/realm.md](/docs/prd/core/realm.md)。
 
 ## 用户故事
 
 ### 故事 1：创建 Realm [US-AR-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -73,8 +71,6 @@ Then 系统显示验证错误："Password must be at least 8 characters"
 
 ### 故事 2：查看 Realm 列表 [US-AR-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看所有 Realm，以便管理系统中的组织
@@ -137,8 +133,6 @@ And 我可以跳转到指定页码
 
 ### 故事 3：查看 Realm 详情 [US-AR-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看 Realm 详情，以便了解 Realm 的配置信息
@@ -164,8 +158,6 @@ And 页面显示以下信息：
 ---
 
 ### 故事 4：Realm 创建权限控制 [US-AR-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -212,8 +204,6 @@ Then 系统返回权限不足提示或重定向到无权限页面
 ---
 
 ### 故事 5：访问新创建的 Realm [US-AR-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

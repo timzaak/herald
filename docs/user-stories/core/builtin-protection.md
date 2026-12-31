@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/auth/permissions.md](/docs/prd/auth/permissions.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/auth/permissions.md](/docs/prd/auth/permissions.md)。
 
 ## 用户故事
 
 ### 故事 1：内置角色和权限保护 [US-BP-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

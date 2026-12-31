@@ -8,13 +8,11 @@
 > - Entitlement 映射：`docs/user-stories/billing/entitlement-mapping.md`
 > 本文件仅承载 IAP 渠道独有的场景：客户端凭证提交履约（主路径）、Apple 通知驱动生命周期与兜底、Google 定时轮询驱动生命周期、权益查询、定时拉取对账。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/support-iap.md](/docs/prd/billing/support-iap.md)。
 
 ## 用户故事
 
 ### 故事 1：配置 IAP 支付渠道凭证 [US-IAP-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -70,8 +68,6 @@ And 提示活跃订阅数量，引导我先处理订阅
 
 ### 故事 2：建立 IAP 商品与权益的映射 [US-IAP-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：把 App Store Connect / Google Play Console 中的 IAP 商品 ID 映射到 Herald 的 entitlement_key，并指定商品类型（订阅 / 消耗型积分包）与积分策略
@@ -117,8 +113,6 @@ And 提示该商品 ID 已有启用映射
 
 ### 故事 3：客户端提交凭证触发履约（主路径） [US-IAP-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：移动 App 在用户完成 IAP 购买后，把 Apple `jwsRepresentation` 或 Google `purchaseToken` 通过既有 api-billing 浏览器路由提交给 Herald，触发即时校验与履约
@@ -143,7 +137,7 @@ And 持有有效的 purchaseToken
 When App 通过既有 api-billing 浏览器路由提交该凭证
 Then Herald 调 Google 服务端 API 回查真实状态
 And 校验通过且状态为已购买后按商品类型履约
-And 订阅 acknowledge（订阅）/ consume（消耗型）在履约事务前执行（ack-first，3 天内完成；顺序取舍与 consume 后履约失败的死区恢复见 PRD §4.1 确认截止规则）
+And 订阅 acknowledge（订阅）/ consume（消耗型）在履约事务前执行（ack-first，3 天内完成；顺序取舍与 consume 后履约失败的死区恢复见 PRD「业务规则与状态」的确认（acknowledge）截止规则）
 And 返回该 attempt 的当前状态给 App
 ```
 
@@ -167,8 +161,6 @@ And 返回当前状态给 App
 ---
 
 ### 故事 4：Apple 服务端通知驱动生命周期与兜底 [US-IAP-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（System Actor，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -223,8 +215,6 @@ And 后续漏发的生命周期事件由定时拉取（US-IAP-006）在下个周
 
 ### 故事 5：查询 IAP 订阅与权益状态 [US-IAP-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过既有 SDK / api-billing 浏览器路由查询用户当前通过 IAP 获得的订阅状态与 entitlement_key
@@ -252,8 +242,6 @@ And 历史订阅保留在订阅变更历史中
 ---
 
 ### 故事 6：定时拉取对账（Google 生命周期主驱动 / Apple 补偿）[US-IAP-006]
-
-**优先级**: P0（Google 侧无服务端通知，轮询是其生命周期唯一驱动）
 
 **【用户故事】**
 **作为**：Herald 系统（System Actor，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

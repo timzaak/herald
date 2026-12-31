@@ -6,8 +6,6 @@
 
 ### 故事 1：配置 Client App 跳转地址白名单 [US-TP-008]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为 Client App 配置登录/注册成功后的跳转地址白名单
@@ -68,8 +66,6 @@ Then 系统检测到地址不在白名单中，拒绝跳转并提示"无效的�
 
 ### 故事 2：管理 Client App 图标 [US-TP-009]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为 Client App 配置和管理图标（通过图标 URL，系统不提供图标文件上传存储）
@@ -97,8 +93,6 @@ Then 系统移除图标配置
 
 ### 故事 3：启用/禁用 Client App [US-TP-010]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够启用或禁用 Client App
@@ -125,8 +119,6 @@ Then 系统重新启用该 Client App，用户可以正常登录
 ---
 
 ### 故事 4：配置浏览器 token 生命周期策略 [US-TP-011]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -173,12 +165,6 @@ Given 管理员在 Client App 设置页面
 When 管理员输入小于 1 天或大于 90 天的绝对上限值并保存
 Then 系统提示配置无效且不保存
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（redirect_uris 白名单验证、浏览器 token 生命周期与旋转、Client App 禁用安全、Realm 隔离边界）：[docs/prd/integration/client-app.md](/docs/prd/integration/client-app.md)（OAuth 授权时的 redirect_uri 白名单精确匹配见 [docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md) §4.1）。本文场景中的数值口径（refresh 绝对有效期上限的默认值与合法区间）以 PRD 为准。
 
 ---
 

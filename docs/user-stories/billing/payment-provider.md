@@ -6,9 +6,6 @@
 
 ### 故事 1：配置支付平台 [US-PV-001]
 
-**优先级**: P0
-
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：配置支付平台（Creem/Stripe）
@@ -97,8 +94,6 @@ And 配置创建失败
 
 ### 故事 2：查看支付平台配置 [US-PV-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：查看支付平台配置和状态
@@ -150,9 +145,6 @@ And 页面显示：
 ---
 
 ### 故事 3：编辑支付平台配置 [US-PV-003]
-
-**优先级**: P1
-
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -231,8 +223,6 @@ And 原有配置保持不变
 
 ### 故事 4：删除支付平台配置 [US-PV-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：删除支付平台配置
@@ -277,9 +267,7 @@ Then 配置被删除
 
 ### 故事 5：查看支付平台使用统计 [US-PV-005]
 
-**优先级**: P2
-
-> **延后项**：Active Subs、Avg Payment Time 指标不随首版交付（见 [billing-statistics PRD](/docs/prd/billing/billing-statistics.md) §2.2 已知差异）。
+> **延后项**：Active Subs、Avg Payment Time 指标不随首版交付（见 [billing-statistics PRD](/docs/prd/billing/billing-statistics.md)「概述与范围」的范围外说明）。
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -311,16 +299,6 @@ When 我查看统计页的按渠道分组统计
 Then 我看到各渠道各自的成败笔数与按币种金额
 And 我可以据此决定优先使用的平台
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 2 | US-PV-001: 配置支付平台, US-PV-002: 查看支付平台配置 |
-| P1 | 2 | US-PV-003: 编辑配置, US-PV-004: 删除配置 |
-| P2 | 1 | US-PV-005: 查看平台使用统计 |
 
 ---
 

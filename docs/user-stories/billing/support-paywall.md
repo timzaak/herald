@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/support-paywall.md](/docs/prd/billing/support-paywall.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/support-paywall.md](/docs/prd/billing/support-paywall.md)。
 
 ## 用户故事
 
 ### 故事 1：配置 entitlement 映射的 role 授予维度 [US-PW-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -50,8 +48,6 @@ And 反之，清空 role 授予保留积分策略，商品变为「纯积分包�
 
 ### 故事 2：一次性纯权益购买成功且不报错 [US-PW-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：付费终端用户（Regular User）
 **我希望**：购买一个「不配积分、只授 role」的一次性商品时支付能成功完成，而不是系统报错
@@ -78,8 +74,6 @@ Then 两者履约行为一致：都不因缺积分策略报错，都记录支付
 ---
 
 ### 故事 3：支付成功自动授予 role [US-PW-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：付费终端用户（Regular User）
@@ -117,8 +111,6 @@ And 权限来源（支付/手工）可被追溯查询
 
 ### 故事 4：一次性永久权益一人一次防重复购买 [US-PW-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：付费终端用户（Regular User）
 **我希望**：对「一次性永久解锁」类商品，系统在购买前阻止我重复购买
@@ -150,8 +142,6 @@ Then 至多只有一个请求成功（防并发双购）
 ---
 
 ### 故事 5：支付事件触发 role 撤销 [US-PW-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（系统代为执行）
@@ -200,8 +190,6 @@ And 未达全额的部分退款（无论金额比例与笔数）保留该永久 
 ---
 
 ### 故事 6：第三方应用凭 role 一行判断解锁功能 [US-PW-006]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：接入 Herald 的第三方应用开发者（Third-party App）

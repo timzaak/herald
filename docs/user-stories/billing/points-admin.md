@@ -8,8 +8,6 @@
 
 ### 故事 1：配置 Entitlement 积分策略 [US-PO-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：配置每个 Entitlement Mapping 的积分发放规则（每期积分、订阅时是否发放）
@@ -96,8 +94,6 @@ Then 后续订阅事件恢复积分策略执行
 
 ### 故事 2：查看所有用户积分账户 [US-PO-002]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看租户内所有用户的积分账户列表（包括分类余额）
@@ -172,8 +168,6 @@ And 我可以点击查看某笔积分的完整消费分摊记录
 
 ### 故事 3：查看用户积分交易历史 [US-PO-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看任意用户的积分交易历史
@@ -244,8 +238,6 @@ And 页面显示总交易数和当前页码
 
 ### 故事 4：管理 Entitlement 积分策略 [US-PO-004]
 
-**优先级**: P2
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：批量管理多个 Entitlement Mapping 的积分策略
@@ -300,8 +292,6 @@ And 系统提示："10 active subscriptions affected"
 
 ### 故事 5：查看 Entitlement 充值引导 [US-PO-005]
 
-**优先级**: P2
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看 Entitlement 的积分策略信息
@@ -341,8 +331,6 @@ Then 我看到所有 Entitlement 的积分规则对比：
 ---
 
 ### 故事 6：配置 Realm 默认积分策略 [US-PO-006]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -446,9 +434,7 @@ And 我可以看到谁在何时修改了配置
 
 ### 故事 7：查看免费用户积分统计 [US-PO-007]
 
-**优先级**: P1
-
-> **延后项**：本故事主体（免费用户发放 / 转化漏斗指标）不随首版交付（见 [billing-statistics PRD](/docs/prd/billing/billing-statistics.md) §2.2 已知差异）。
+> **延后项**：本故事主体（免费用户发放 / 转化漏斗指标）不随首版交付（见 [billing-statistics PRD](/docs/prd/billing/billing-statistics.md)「概述与范围」的范围外说明）。
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -557,8 +543,6 @@ And 我看到该用户是否已升级为付费用户
 
 ### 故事 8：主动发放积分 [US-PO-008]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：主动向指定用户发放积分，并可设置有效期和发放原因
@@ -638,8 +622,6 @@ And 发放操作未执行
 
 > 本故事承载订阅/免费周期积分的「多时间窗滚动配额」配置形态，与故事 1（US-PO-001）和故事 6（US-PO-006）配合使用。
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为订阅（Entitlement Mapping）和免费周期（Realm 默认配置）配置多时间窗滚动配额（如 5 小时窗、周窗、月窗及各自上限）
@@ -698,16 +680,6 @@ And 已有订阅用户当前周期的既有权益不受本次修改影响
 
 ---
 
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 4 | US-PO-001: 配置 Entitlement 积分策略, US-PO-006: 配置 Realm 默认积分策略, US-PO-008: 主动发放积分, US-PO-009: 配置多时间窗滚动配额 |
-| P1 | 3 | US-PO-002: 查看所有用户积分账户, US-PO-003: 查看用户积分交易历史, US-PO-007: 查看免费用户积分统计 |
-| P2 | 2 | US-PO-004: 管理 Entitlement 积分策略, US-PO-005: 查看 Entitlement 充值引导 |
-
----
-
 ## 相关文档
 
 - **PRD**: [docs/prd/billing/points.md](/docs/prd/billing/points.md) - 积分系统产品需求文档（含积分发放）
@@ -715,4 +687,3 @@ And 已有订阅用户当前周期的既有权益不受本次修改影响
 - **用户故事**: [docs/user-stories/billing/points-user.md](/docs/user-stories/billing/points-user.md) - 用户积分查询用户故事
 - **用户故事**: [docs/user-stories/billing/points-free-user.md](/docs/user-stories/billing/points-free-user.md) - 免费用户积分用户故事
 - **依赖 PRD**: [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md) - Billing 订阅计费产品需求文档
-- **依赖 PRD**: [docs/prd/billing/points.md](/docs/prd/billing/points.md) - 积分系统产品需求文档

@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/audit.md](/docs/prd/core/audit.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/audit.md](/docs/prd/core/audit.md)。
 
 ## 用户故事
 
 ### 故事 1：查看 Realm 审计日志 [US-AU-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -48,8 +46,6 @@ Then 系统显示"暂无审计日志"的空状态提示
 ---
 
 ### 故事 2：按条件筛选审计日志 [US-AU-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -95,8 +91,6 @@ Then 系统显示"无匹配的审计日志"的空状态提示
 
 ### 故事 3：查看审计日志详情 [US-AU-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看某条审计日志的详细信息
@@ -127,8 +121,6 @@ Then 管理员能看到变更的关键信息（如角色名称变更、权限授
 
 ### 故事 4：查看 Admin Realm 审计日志 [US-AU-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在管理后台查看 Admin Realm 下的审计日志
@@ -157,8 +149,6 @@ And 无法看到其他 Realm 的审计记录
 ---
 
 ### 故事 5：系统自动记录核心操作 [US-AU-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

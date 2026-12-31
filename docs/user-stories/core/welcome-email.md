@@ -3,13 +3,11 @@
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 > 与既有 `US-SR-001`~`US-SR-005`（[core/realm-create.md](realm-create.md)）的关系见本文末“与既有故事的关系”。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/realm-settings.md](/docs/prd/core/realm-settings.md)。
 
 ## 用户故事
 
 ### 故事 1：自助开通成功后收到可回复的 welcome 邮件 [US-WE-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：刚通过自助开通注册的新 realm-admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) persona 别名表）
@@ -19,7 +17,7 @@
 **【验收标准】**
 
 > 验收标准只描述用户动作与可见结果，不写 API 路径、数据表、字段变更、技术实现步骤。
-> 开关、回复邮箱与发送规则的唯一定义点见 PRD `docs/prd/core/realm-settings.md` §4.1「自助开通 welcome 邮件」。
+> 开关、回复邮箱与发送规则的唯一定义点见 PRD `docs/prd/core/realm-settings.md`「业务规则与状态」中「自助开通 welcome 邮件」小节。
 
 **场景 1：开关开启且已配置回复邮箱时收到可回复的 welcome 邮件**
 ```gherkin
@@ -36,7 +34,7 @@ And 邮件的 Reply-To 为运营者回复邮箱，正文也给出该联系邮箱
 Given 平台自助开通开关已开启
 And welcome 邮件开关已关闭
 When 我作为未登录访客成功开通 realm
-Then 我立即进入新 realm 的管理控制台，开通体验与平时完全一致
+Then 我立即进入新 realm 的管理控制台，开通流程不因 welcome 邮件开关关闭而出现额外步骤或错误
 And 我的注册邮箱不会收到 welcome 邮件
 ```
 
@@ -61,8 +59,6 @@ And 邮件不带 Reply-To 头
 ---
 
 ### 故事 2：管理员配置 welcome 邮件开关与回复邮箱 [US-WE-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -126,4 +122,4 @@ And 原有配置保持不变
 
 - **承接 `US-SR-001` / `US-SR-002`（自助开通）**：US-WE-001 只在「开通成功」之后增加一封 best-effort 的邮件，不改变开通与直达控制台的行为本身。
 - **与 `US-SR-004`（平台自助开通开关控制）并列**：welcome 邮件开关与平台自助开通开关同在 admin realm 的平台设置页签，相互独立；US-WE-002 的范围仅限 welcome 邮件配置。
-- **与 `US-RA-013` / `US-RA-015`（邮件服务配置与前置验证）的关系**：welcome 邮件复用 admin realm 的邮件服务配置；welcome 开关的开启不以邮件服务已配置为前提（见 PRD `docs/prd/core/realm-settings.md` §4.1）。
+- **与 `US-RA-013` / `US-RA-015`（邮件服务配置与前置验证）的关系**：welcome 邮件复用 admin realm 的邮件服务配置；welcome 开关的开启不以邮件服务已配置为前提（见 PRD `docs/prd/core/realm-settings.md`「业务规则与状态」）。

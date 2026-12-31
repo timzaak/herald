@@ -6,8 +6,6 @@
 
 ### 故事 1：账号注册 [US-RU-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够在开启注册的 Realm 中注册账号
@@ -32,9 +30,7 @@ And 页面跳转到 Dashboard 或 redirect 页面
 ```gherkin
 Given Realm realm-1 已开启用户自注册功能
 And 该 Realm 要求邮箱验证
-When 用户访问注册页面
-And 输入邮箱、昵称（必填，最长 50 字符）、密码（符合密码策略）、确认密码
-And 完成人机验证（若启用）
+When 用户按场景 1 填写有效信息并提交
 Then 注册成功，但账号需要邮箱验证后才能使用
 And 系统发送验证邮件到用户邮箱
 And 页面跳转到邮箱验证页面
@@ -133,8 +129,6 @@ And 注册请求未发出
 
 ### 故事 2：账号登录 [US-RU-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够使用邮箱和密码登录系统
@@ -172,7 +166,7 @@ Then 系统提示"邮箱或密码错误"
 Given 用户账号已被管理员禁用
 When 用户尝试登录
 Then 登录被拒绝
-And 系统采用与密码错误/邮箱不存在相同的防枚举统一文案（"email not verified or account not active"），不区分禁用/未验证等原因（见 [docs/prd/core/users.md](/docs/prd/core/users.md) §4.1）
+And 系统采用与密码错误/邮箱不存在相同的防枚举统一文案（"email not verified or account not active"），不区分禁用/未验证等原因（见 [docs/prd/core/users.md](/docs/prd/core/users.md)「业务规则与状态」）
 ```
 
 **场景 5：人机验证失败**
@@ -185,8 +179,6 @@ Then 系统提示"请完成人机验证"
 ---
 
 ### 故事 3：OAuth 第三方登录 [US-RU-003]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -238,8 +230,6 @@ Then 系统自动关联到已有用户账号
 
 ### 故事 4：修改个人密码 [US-RU-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够修改自己的登录密码
@@ -285,8 +275,6 @@ Then 系统提示"两次新密码不一致"
 
 ### 故事 5：查看个人资料 [US-RU-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够查看自己的个人资料
@@ -312,8 +300,6 @@ Then 邮箱字段为只读，不可修改
 ---
 
 ### 故事 6：修改个人昵称 [US-RU-006]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -351,8 +337,6 @@ Then 系统提示"昵称最多 50 个字符"
 
 ### 故事 7：退出登录 [US-RU-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够安全退出登录
@@ -379,8 +363,6 @@ Then 系统重定向到登录页面
 ---
 
 ### 故事 8：访问第三方应用 [US-RU-008]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -412,12 +394,10 @@ Then 第三方应用将用户重定向到 Herald 登录页面
 
 ### 故事 9：认证重定向流程 [US-RU-009]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：所有用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
-**我希望**：系统能够根据我的认证状态和权限智能重定向到适当的页面
-**从而**：获得流畅的用户体验
+**我希望**：系统能根据我的认证状态和权限重定向到确定的页面
+**从而**：无需手动寻找入口即可到达正确的页面
 
 **【验收标准】**
 
@@ -465,13 +445,11 @@ When 用户点击退出登录按钮
 Then 系统清除登录状态并重定向到登录页面
 ```
 
-> **业务规则**：唯一定义点是 PRD §4（根路径重定向、登录后按权限路由）：[docs/prd/core/users.md](/docs/prd/core/users.md)。本文场景中的数值口径以 PRD 为准。
+> **业务规则**：唯一定义点是 PRD「业务规则与状态」（根路径重定向、登录后按权限路由）：[docs/prd/core/users.md](/docs/prd/core/users.md)。本文场景中的数值口径以 PRD 为准。
 
 ---
 
 ### 故事 10：从第三方 Web 应用跳转登录 [US-RU-010]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -520,8 +498,6 @@ And 不静默降级为普通登录
 ---
 
 ### 故事 16：修改邮箱（自助更换登录邮箱） [US-RU-016]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -612,6 +588,6 @@ Then 系统提示会话已过期、需重新登录后再发起绑定，流程无
 
 **【备注（可选）】**
 
-- 业务规则以 `docs/prd/core/users.md` §4.1「邮箱管理」为准：管理端不提供改邮箱；确认链接内验证码一次性消费并受 TTL 与限流约束；仅用户本人第一方浏览器会话可发起；变更成功后向旧邮箱发送变更通知（尽力送达，通知失败不回滚变更）；未配置邮件通道的 Realm 后端明确拒绝发起且前端不展示入口。
-- 占位邮箱账户（社交登录未返回邮箱建号、无任何身份重新验证方式）绑定首个真实邮箱走免 reauth 例外：以新鲜登录会话为补偿控制，规则见 `docs/prd/core/users.md` §4.1「邮箱管理」占位邮箱账户例外；场景测试 `backend/api/src/tests/scenarios/placeholder_email_bind_scenarios.rs`。
-- 前端交互入口见 Users PRD §6「个人资料页面」（Email 旁"修改邮箱"入口，reauth + 新邮箱确认链接确认的独立流程）。
+- 业务规则以 `docs/prd/core/users.md`「业务规则与状态」的「邮箱管理」为准：管理端不提供改邮箱；确认链接内验证码一次性消费并受 TTL 与限流约束；仅用户本人第一方浏览器会话可发起；变更成功后向旧邮箱发送变更通知（尽力送达，通知失败不回滚变更）；未配置邮件通道的 Realm 后端明确拒绝发起且前端不展示入口。
+- 占位邮箱账户（社交登录未返回邮箱建号、无任何身份重新验证方式）绑定首个真实邮箱走免 reauth 例外：以新鲜登录会话为补偿控制，规则见 `docs/prd/core/users.md`「业务规则与状态」的「邮箱管理」占位邮箱账户例外；场景测试 `backend/api/src/tests/scenarios/placeholder_email_bind_scenarios.rs`。
+- 前端交互入口见 Users PRD「业务规则与状态」（个人资料页面边界约束：Email 旁"修改邮箱"入口，reauth + 新邮箱确认链接确认的独立流程）。

@@ -6,8 +6,6 @@
 
 ### 故事 1：查看 Provider Entitlement 映射 [US-EM-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看支付方产品/价格到 Herald Entitlement 的映射列表
@@ -55,8 +53,6 @@ And 显示引导操作："Sync provider products to see available mappings"
 
 ### 故事 2：触发 Provider 产品同步 [US-EM-002]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：手动触发支付方产品的全量同步
@@ -102,8 +98,6 @@ Then 系统提示："No payment providers configured. Please configure a payment
 ---
 
 ### 故事 3：Webhook 通过 Metadata 映射订阅 [US-EM-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：System
@@ -158,8 +152,6 @@ And 订阅投影状态不变
 
 ### 故事 4：基于 Entitlement 应用积分策略 [US-EM-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：System
 **我希望**：在订阅事件发生时基于 entitlement_key 查询和应用积分策略
@@ -208,8 +200,6 @@ And 积分回收记录与 entitlement_key "pro-plan" 关联
 
 ### 故事 5：SDK 查询用户订阅 [US-EM-005]
 
-**优先级**: P0
-
 **作为** Realm 管理员，我希望通过获授权的服务端集成查询指定用户的订阅，以便核对权益与账单。
 
 **场景 1：同一商品有多个购买者**
@@ -238,8 +228,6 @@ Then Herald 从本地投影返回结果，无需调用 Stripe
 ---
 
 ### 故事 6：查看订阅投影列表 [US-EM-006]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -291,8 +279,6 @@ And 每条变更记录显示：
 
 ### 故事 7：同步并配置一个产品的多个价格 [US-EM-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：当支付方一个产品存在多个价格（如月付与年付，或 recurring 与 one-time）时，能为每个价格分别配置计费类型、计费周期与积分策略
@@ -339,8 +325,6 @@ Then 只为该产品生成一条映射
 
 ### 故事 8：Webhook 在一产品多价格时正确解析订阅归属 [US-EM-008]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：System
 **我希望**：当一个产品存在多个价格映射时，webhook 能识别订阅实际归属哪个价格/entitlement
@@ -383,8 +367,6 @@ And 记录诊断并让错误对管理员可见
 
 ### 故事 9：用户购买多价格产品的指定价格 [US-EM-009]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在购买一个有多价格的产品时，能选择具体价格（如月付或年付）并按所选价格完成购买
@@ -413,8 +395,6 @@ Then 该价格不可购买或被禁用，并给出明确提示
 ---
 
 ### 故事 10：同步时携带 Stripe 商户自定义 metadata，并在管理端可见 [US-BL-SYNC-001]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -463,8 +443,6 @@ Then mapping 详情里看到的 metadata 变为 tier=team
 
 ### 故事 11：在 mapping 列表里看到产品名，便于识别 [US-BL-SYNC-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Admin Realm 管理员
 **我希望**：在 entitlement mappings 列表（尤其是按产品分组后的卡片/行）里直接看到从 provider 同步过来的产品名，而不只看到一串外部 id
@@ -489,8 +467,6 @@ Then 列表只保留产品名或外部 id 命中 "Pro" 的分组
 ---
 
 ### 故事 12：产品价格按 provider 单位正确展示，不混淆 Stripe 与 Creem [US-BL-SYNC-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员
@@ -518,8 +494,6 @@ Then 展示为 9.99，不会因为同步路径混用而被二次缩放
 ### 故事 13：计费周期以 Stripe 为准、只读且不被人工覆盖 [US-BL-SYNC-004]
 
 > Creem `billing_period` 取值形如 `every-month` / `every-year`，前端做文案映射，缺失时显示原文；Stripe `Price.recurring.interval` 为原始语义来源。
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员
@@ -555,14 +529,7 @@ And 若该 Creem 产品响应不含 billing_period 字段，则按空（"—"）
 
 ---
 
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（Provider Ownership 边界与编目边界、Metadata 契约、Entitlement 映射规则、订阅投影规则、积分策略规则、多价格规则、产品同步展示规则）：[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)。本文场景中的数值口径以 PRD 为准。
-
----
-
 ## 相关文档
 
-- **PRD**: [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md) - 订阅计费 PRD（含 Entitlement 映射、Metadata 契约）
+- **PRD**: [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md) - 订阅计费 PRD（含 Entitlement 映射、Metadata 契约、多价格、产品同步、产品名/价格单位/metadata/计费周期）
 - **PRD**: [docs/prd/billing/points.md](/docs/prd/billing/points.md) - 积分系统 PRD
-- **PRD**: [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md) - 订阅计费 PRD（含多价格、产品同步、产品名/价格单位/metadata/计费周期）

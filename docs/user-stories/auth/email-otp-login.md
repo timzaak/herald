@@ -8,8 +8,6 @@
 
 ### 故事 1：用户用邮箱验证码登录已有账号 [US-EO-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（Regular User，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在 ai-agent-app 手机端用邮箱收到的验证码登录，而不必记忆或输入密码
@@ -76,8 +74,6 @@ And 登录不成功，需要重新发送验证码
 
 ### 故事 2：未注册邮箱验证成功后自动注册 [US-EO-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：首次进入 ai-agent-app 的手机用户（Regular User，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：用邮箱验证码一次操作完成登录和注册
@@ -123,8 +119,6 @@ And 账户身份与自动注册时一致
 ---
 
 ### 故事 3：Realm 管理员配置邮箱验证码登录与自动注册 [US-EO-003]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm 管理员（Realm Admin，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -173,12 +167,6 @@ And 直接调用 API 启用被拒绝并提示"需先配置邮件服务"
 When 管理员关闭该功能或仅预设"未注册邮箱自动注册"
 Then 不受邮件服务配置限制，操作成功
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（首期范围、邮箱身份与自动注册、同意模型、凭证定位与认证方式共存、per-Realm 开关、防滥用与防枚举、关键状态与异常）：[docs/prd/auth/email-otp-login.md](/docs/prd/auth/email-otp-login.md)。本文场景中的数值口径（验证码有效期、发送频率与尝试次数上限）以 PRD 为准。
 
 ---
 

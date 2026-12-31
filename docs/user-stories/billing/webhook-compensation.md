@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)。
 
 ## 用户故事
 
 ### 故事 1：定时检测并补偿缺失的 Webhook 事件 [US-WC-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -79,8 +77,6 @@ And 补偿 Job 继续处理后续事件
 
 ### 故事 2：补偿处理保持幂等性 [US-WC-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：补偿处理与 webhook 处理共享相同的幂等保证
@@ -125,16 +121,6 @@ Then 系统识别该事件在本 Realm 永远无法成功（Forbidden / NotFound
 And 系统将该事件标记为已处理（墓碑化）并计入成功数
 And 后续清扫不再重试该事件
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 2 | 定时检测并补偿缺失事件、补偿处理保持幂等性 |
-| P1 | 0 | - |
-| P2 | 0 | - |
 
 ---
 

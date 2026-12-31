@@ -57,7 +57,7 @@ Herald 系统（System Actor，非角色）
 **初始化账号**：`admin@cas.com`（在 admin realm 中）
 **权限范围**：平台级别（Realm管理）+ Admin Realm内部资源访问
 
-**权限清单**：见 `docs/prd/auth/permissions.md` §4.1「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）；Admin Realm 管理员额外持有 admin realm 独有的 `realm.view` / `realm.manage`（同文档「Admin Realm 额外权限」表）。
+**权限清单**：见 `docs/prd/auth/permissions.md`「业务规则与状态」的「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）；Admin Realm 管理员额外持有 admin realm 独有的 `realm.view` / `realm.manage`（同文档「Admin Realm 额外权限」表）。
 
 **边界约束**：
 - ❌ 不能访问其他 Realm 内部资源（用户、角色、配置、客户端应用）
@@ -74,12 +74,12 @@ Herald 系统（System Actor，非角色）
 **技术标识**：`realm-admin`
 **权限范围**：仅限所属 Realm
 
-**权限清单**：与 `realm-admin` 内置角色的默认清单一致，见 `docs/prd/auth/permissions.md` §4.1「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）。
+**权限清单**：与 `realm-admin` 内置角色的默认清单一致，见 `docs/prd/auth/permissions.md`「业务规则与状态」的「realm-admin 权限清单（所有 Realm）」（唯一权威源，本文档不复述）。
 
 > **与 Admin Realm 管理员的差异**：Realm Admin 缺少 `realm.view` 和 `realm.manage` 权限（这些仅在 admin realm 中存在），其余权限相同。
 
 **边界约束**：
-- 无法创建 `resource: "All"` 通配策略（保留字通配符由共享卫兵拒绝，规则见 `docs/prd/auth/permissions.md` §4.1 权限格式规则）
+- 无法创建 `resource: "All"` 通配策略（保留字通配符由共享卫兵拒绝，规则见 `docs/prd/auth/permissions.md`「业务规则与状态」的「权限格式与层级」）
 - 无法跨 Realm 查看或操作
 - 仅能管理本 Realm 的资源和用户
 
@@ -90,7 +90,7 @@ Herald 系统（System Actor，非角色）
 **技术标识**：`user`
 **认证方式**：邮箱密码 / OAuth/OIDC
 
-**权限清单**：无默认 RBAC 权限（本人资料、密码与积分自查走 `/api/user/*` 与业务层鉴权）；权威说明见 `docs/prd/auth/permissions.md` §4.1「user 权限清单」。
+**权限清单**：无默认 RBAC 权限（本人资料、密码与积分自查走 `/api/user/*` 与业务层鉴权）；权威说明见 `docs/prd/auth/permissions.md`「业务规则与状态」的「user 权限清单」。
 
 **能力清单**（业务逻辑层处理，无需权限检查）：
 
@@ -195,7 +195,7 @@ API Key 还携带 Client App 作用域：
 
 ## 权限层级
 
-运行时 action 层级匹配（`manage` 向下隐含 `create`/`view` 等）的唯一权威定义见 `docs/prd/auth/permissions.md` §4.1「权限层级规则」，本文档不复述。
+运行时 action 层级匹配（`manage` 向下隐含 `create`/`view` 等）的唯一权威定义见 `docs/prd/auth/permissions.md`「业务规则与状态」的「权限格式与层级」，本文档不复述。
 
 示例：`realm-admin` 同时拥有 `users.view` 和 `users.manage`，即使层级规则使 `users.manage` 隐含 `users.view`，两者在 RBAC 元数据层都会被创建和存储。
 

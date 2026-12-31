@@ -6,8 +6,6 @@
 
 ### 故事 1：Realm 管理员启用/禁用 TOTP 功能 [US-TO-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够为本 Realm 启用或禁用 TOTP 二次认证功能
@@ -50,8 +48,6 @@ Then 系统提示"权限不足"并拒绝访问
 ---
 
 ### 故事 2：用户启用 TOTP 二次认证 [US-TO-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -116,8 +112,6 @@ Then 显示"Disable TOTP"按钮而非"Enable TOTP"
 ---
 
 ### 故事 3：用户使用 TOTP 登录 [US-TO-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -184,8 +178,6 @@ Then 直接登录成功，无需 TOTP 验证
 
 ### 故事 4：用户禁用 TOTP [US-TO-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够禁用我的 TOTP 二次认证
@@ -224,8 +216,6 @@ And TOTP 保持启用状态
 ---
 
 ### 故事 5：用户重新生成 TOTP 密钥 [US-TO-005]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -268,8 +258,6 @@ And 验证失败时保留旧密钥（回滚机制）
 
 ### 故事 6：Realm 管理员强制启用 TOTP [US-TO-006]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够设置本 Realm 强制启用 TOTP
@@ -308,8 +296,6 @@ And 显示 TOTP 启用率
 
 ### 故事 7：用户查看 TOTP 使用情况 [US-TO-007]
 
-**优先级**: P2
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够查看我的 TOTP 设置和使用情况
@@ -343,12 +329,6 @@ When 用户访问"Security"页面
 Then 显示"启用 TOTP 可提升账户安全性"提示
 And 显示"Enable TOTP"按钮
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（验证码规则、备份恢复码、强制 TOTP 模式、安全与 reauth 规则、速率限制与平滑降级）：[docs/prd/auth/totp.md](/docs/prd/auth/totp.md)。本文场景中的数值口径（验证码窗口、锁定阈值、备份码数量）以 PRD 为准。
 
 ---
 

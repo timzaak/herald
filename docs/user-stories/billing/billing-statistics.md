@@ -2,15 +2,13 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/billing-statistics.md](/docs/prd/billing/billing-statistics.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/billing-statistics.md](/docs/prd/billing/billing-statistics.md)。
 
 与既有故事的关系：US-BS-001 覆盖 US-PV-005（支付平台使用统计）中"笔数/成功率/金额"的平台汇总视角（位于统一统计页）；US-BS-002 覆盖 US-PO-007（免费用户积分统计）未覆盖的通用积分**消耗**视角。US-PV-005 的 Active Subs / Avg Payment Time 与 US-PO-007 的发放/转化统计不在本文件范围。
 
 ## 用户故事
 
 ### 故事 1：查看支付统计总览 [US-BS-001]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -62,8 +60,6 @@ And A 看不到任何支付统计数据
 ---
 
 ### 故事 2：查看积分消耗统计 [US-BS-002]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

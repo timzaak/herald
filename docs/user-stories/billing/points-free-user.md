@@ -6,8 +6,6 @@
 
 ### 故事 1：注册时获得初始积分 [US-FU-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：注册时自动获得初始积分
@@ -62,8 +60,6 @@ And 消费分配记录显示：
 ---
 
 ### 故事 2：定期自动获得免费积分 [US-FU-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -180,8 +176,6 @@ And 前端显示本地时间："2026-03-25 07:30 (Asia/Shanghai)"
 
 ### 故事 3：升级到付费套餐时保留注册初始积分 [US-FU-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：升级到付费套餐时保留我的注册初始积分
@@ -259,8 +253,6 @@ And 系统立即发放付费积分
 
 > 免费周期积分模型为懒发放、滚动窗口：不累积、随窗口释放。
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：我的免费周期额度按滚动时间窗口实时可用（注册即得、用不完不累积、超额可继续用我的注册或充值余额），升级付费后免费额度立即停止
@@ -316,18 +308,8 @@ And 我开始享受付费套餐的额度
 
 ---
 
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 3 | US-FU-001: 注册时获得初始积分, US-FU-002: 定期自动获得免费积分, US-FU-005: 免费周期积分改为滚动窗口配额 |
-| P1 | 1 | US-FU-003: 升级到付费套餐时保留注册初始积分 |
-
----
-
 ## 相关文档
 
 - **PRD**: [docs/prd/billing/points.md](/docs/prd/billing/points.md) - 积分系统产品需求文档（含免费用户积分）
-- **PRD**: [docs/prd/billing/points.md](/docs/prd/billing/points.md) - 积分系统产品需求文档
 - **用户故事**: [docs/user-stories/billing/points-admin.md](/docs/user-stories/billing/points-admin.md) - 积分管理用户故事
 - **用户故事**: [docs/user-stories/billing/points-user.md](/docs/user-stories/billing/points-user.md) - 用户积分查询用户故事

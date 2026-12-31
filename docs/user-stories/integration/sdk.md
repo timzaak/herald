@@ -6,8 +6,6 @@
 
 ### 故事 1：通过 SDK 管理 Realm [US-TP-012]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 编程式管理 Realm（创建、查询列表、查询详情）
@@ -57,8 +55,6 @@ Then 返回未找到错误
 ---
 
 ### 故事 2：通过 SDK 管理用户 [US-TP-013]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -117,8 +113,6 @@ Then 返回权限不足错误
 
 ### 故事 3：通过 SDK 管理 Client App [US-TP-014]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 在指定 Realm 中管理 Client App（创建、查询列表、查询详情）
@@ -175,8 +169,6 @@ Then 返回权限不足错误
 ---
 
 ### 故事 4：通过 SDK 发放积分 [US-TP-017]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

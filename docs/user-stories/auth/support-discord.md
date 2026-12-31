@@ -7,8 +7,6 @@
 
 ### 故事 1：Discord OAuth Provider 配置 [US-SD-001]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为本 Realm 配置并启用 Discord OAuth Provider
@@ -70,8 +68,6 @@ And 列表不再显示该 Provider
 ## 租户用户故事
 
 ### 故事 2：使用 Discord 账号登录 [US-SD-002]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

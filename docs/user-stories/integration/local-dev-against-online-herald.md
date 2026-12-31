@@ -8,8 +8,6 @@
 
 ### 故事 1：在生产 Herald 中配置本地回调地址并完成 OAuth 登录联调 [US-LDI-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（含兼具 Realm 管理员权限的租户开发者，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在线上 HTTPS Herald 的 Client App 中登记本地开发/测试回调地址（如 `http://localhost:5173/callback` 或 `http://127.0.0.1:3000/callback`），并完成完整的授权码登录回跳
@@ -47,8 +45,6 @@ And 第三方 Client App 已登记的本地回调流程不受影响
 
 ### 故事 2：本地浏览器应用跨域对接线上 Herald（自建 UI / JS SDK） [US-LDI-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在本地 `http://localhost:<port>`、`http://127.0.0.1:<port>` 或 `http://[::1]:<port>` 启动前端页面时，只需在线上 Herald 的 Client App 允许来源中登记该本地地址，即可通过浏览器 SDK 或自建 UI 调用认证与用户自服务能力
@@ -81,8 +77,6 @@ Then 浏览器拒绝跨域响应，开发者可依据错误提示排查来源配
 
 ### 故事 3：本地后端应用通过 API Key 与 Server SDK 调用线上 Herald [US-LDI-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为本地开发/测试环境创建独立的 Client App 与绑定该 Client App 的 API Key，在本地后端通过官方 Server SDK 调用线上 Herald 的权限检查、用户、订阅与积分能力
@@ -107,8 +101,6 @@ Then 本地后端继续使用旧凭证发起的请求立即被拒绝，不影响
 ---
 
 ### 故事 4：明确线上 Herald 对接本地环境的能力边界与受限提示 [US-LDI-004]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -140,4 +132,4 @@ Then 本地注册的 Passkey 不会在线上域名出现或被复用，两者凭
 
 ---
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/integration/local-dev-against-online-herald.md](/docs/prd/integration/local-dev-against-online-herald.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/integration/local-dev-against-online-herald.md](/docs/prd/integration/local-dev-against-online-herald.md)。

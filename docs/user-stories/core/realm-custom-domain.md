@@ -6,8 +6,6 @@
 
 ### 故事 1：为本 Realm 配置自定义登录域名 [US-CD-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在管理后台为本 Realm 配置一个自定义登录域名（如 `login.acme.com`），并按系统指引将该域名 CNAME 到 Herald 指定的 hostname
@@ -54,8 +52,6 @@ And 我看不到该配置入口
 
 ### 故事 2：自定义域名配置保存即生效 [US-CD-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：自定义域名配置保存后立即生效（写入域名注册映射，授权签发证书），无需单独的发布步骤
@@ -95,8 +91,6 @@ And 域名注册映射中不再包含该 Realm 的条目
 
 ### 故事 3：未授权域名访问的拒绝 [US-CD-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：访问一个未在任何 Realm 注册的自定义域名时，Herald 不会为该域名授权签发证书
@@ -132,7 +126,7 @@ And 不泄露该域名关联的 Realm 身份或其他信息
 
 ## 自定义域名入口的当前能力
 
-域名绑定解析与前端 SPA 托管机制见 [docs/prd/core/realm-custom-domain.md](/docs/prd/core/realm-custom-domain.md) §2.3 与 [docs/prd/core/frontend-realm-isolation.md](/docs/prd/core/frontend-realm-isolation.md)：
+域名绑定解析与前端 SPA 托管机制见 [docs/prd/core/realm-custom-domain.md](/docs/prd/core/realm-custom-domain.md)「概述与范围」与 [docs/prd/core/frontend-realm-isolation.md](/docs/prd/core/frontend-realm-isolation.md)：
 
 - **终端用户在自定义域名下完成 auth 流**：终端用户可在租户的自定义域名（如 `login.acme.com`）下完成登录/注册及其他 auth 流，URL 保持该自有品牌域名，收到的邮件链接也指向该自定义域名。
 - **自定义域名与 path-based canonical 域名并存**：配置自定义域名后，原有 `herald.com/{realmId}` 路径入口仍可用，两条入口同时可用，不强制切换；两种入口的确定规则与标签级会话隔离见 frontend-realm-isolation PRD。

@@ -3,7 +3,7 @@
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 > 与既有 `US-AR-001`（手动内部开通，actor：Admin Realm 管理员）的边界说明见本文末“与既有故事的关系”。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm-create.md](/docs/prd/core/realm-create.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/realm-create.md](/docs/prd/core/realm-create.md)。
 
 ## 角色说明
 
@@ -16,8 +16,6 @@
 ## 用户故事
 
 ### 故事 1：自助注册开通新 Realm [US-SR-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：SaaS 自助注册访客
@@ -75,8 +73,6 @@ Then 注册被拒绝，并提示需完成人机验证
 
 ### 故事 2：开通后立即管理新 Realm [US-SR-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：刚通过自助注册开通 realm 的用户（新 realm-admin）
 **我希望**：注册成功后能立即登录并进入我新 realm 的管理界面
@@ -104,8 +100,6 @@ Then 访问被拒绝，因为我仅被授权 realm A
 
 ### 故事 3：Admin Realm 管理员查看自助开通的 Realm [US-SR-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过自助注册开通的 realm 出现在既有 Realm 管理列表中，与手动创建的 realm 一致
@@ -125,8 +119,6 @@ And 它与手动创建的 realm 在可见字段上一致
 ---
 
 ### 故事 4：平台自助开通开关控制 [US-SR-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -153,8 +145,6 @@ Then 注册页面可用，访客可完成注册并开通 realm
 
 ### 故事 5：自助开通邮箱验证 [US-SR-005]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Admin Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：当我为 admin realm 开启了"注册需邮箱验证"时，自助开通 realm 的访客也必须先验证邮箱所有权才能开通
@@ -162,7 +152,7 @@ Then 注册页面可用，访客可完成注册并开通 realm
 
 **【验收标准】**
 
-> 验证要求复用 admin realm 的注册邮箱验证配置：开启且平台邮件服务可用时才强制（详细规则见 PRD `docs/prd/core/realm-create.md` §4.1）。
+> 验证要求复用 admin realm 的注册邮箱验证配置：开启且平台邮件服务可用时才强制（详细规则见 PRD `docs/prd/core/realm-create.md`「业务规则与状态」）。
 
 **场景 1：开启邮箱验证后需先验证邮箱**
 ```gherkin
@@ -222,4 +212,4 @@ Then 注册页面不出现邮箱验证步骤，行为与故事 1 一致
 ## 与既有故事的关系
 
 - **不复用 `US-AR-001`（创建 Realm）**：`US-AR-001` 的 actor 是已登录的 Admin Realm 管理员，入口是管理后台“Create Realm”对话框，前置权限为 `realm.manage`；本组故事的 actor 是未登录访客，入口是公开注册页面，无需平台权限。两者 actor、入口与前置条件不同，故新建独立故事（见 DEC-realm-create-005）。
-- **复用既有 realm 初始化规则**：新 realm 的自动初始化（默认 RBAC、`admin-web-console`、`admin-api-client`、`registration.enabled=false`、Normal 管理员）遵循 `docs/prd/core/realm.md` §4.1，不在本故事中重复定义（见 DEC-realm-create-003）。
+- **复用既有 realm 初始化规则**：新 realm 的自动初始化（默认 RBAC、`admin-web-console`、`admin-api-client`、`registration.enabled=false`、Normal 管理员）遵循 `docs/prd/core/realm.md`「业务规则与状态」，不在本故事中重复定义（见 DEC-realm-create-003）。

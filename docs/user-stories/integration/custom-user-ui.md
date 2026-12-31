@@ -14,8 +14,6 @@
 
 ## 故事 1：集成方前端完成注册与邮箱验证 [US-CUI-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在自家前端（无自家后端）直接完成用户注册和邮箱验证流程
@@ -51,7 +49,7 @@ Then 账户立即激活，用户可前往集成方登录入口登录
 ```gherkin
 Given 同一来源频繁提交注册
 When 触发限流或人机验证不通过
-Then Herald 拒绝注册请求并返回相应提示
+Then Herald 拒绝注册请求并返回可区分的拒绝原因（限流或人机验证未通过）
 ```
 
 **场景 5：任意回跳地址被拒绝（失败场景）**
@@ -65,8 +63,6 @@ And 不向邮件写入请求提供的任意 URL
 ---
 
 ## 故事 2：集成方前端完成登录获得浏览器 token [US-CUI-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -97,7 +93,7 @@ Given 用户持有短时效 access token 和配套 refresh token
 When access token 接近到期
 Then 前端用 refresh token 换发新 access token
 And Herald 同时换发新 refresh token，旧的 refresh token 作废
-And 用户不感知这次刷新
+And 刷新全程无需用户交互或重新登录
 ```
 
 **场景 4：refresh token 到达绝对上限后需重新登录**
@@ -119,7 +115,7 @@ And 用户需重新登录
 ```gherkin
 Given 用户提交错误的密码或人机验证不通过
 When 集成方前端提交登录
-Then Herald 拒绝登录并返回相应提示
+Then Herald 拒绝登录并返回可区分的拒绝原因（密码错误或人机验证未通过）
 ```
 
 **场景 7：Client App 禁用后凭证失效（失败场景）**
@@ -133,8 +129,6 @@ And 其他 Client App 的正常会话不受影响
 ---
 
 ## 故事 3：集成方前端完成找回/重置密码 [US-CUI-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -177,8 +171,6 @@ And 请求提供的任意外部回跳地址不生效
 
 ## 故事 4：集成方前端查看资料并修改昵称 [US-CUI-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：登录后的用户能在集成方前端查看自己的资料并修改昵称
@@ -219,8 +211,6 @@ Then Herald 拒绝并提示未授权
 ---
 
 ## 故事 5：集成方前端完成高危安全操作（改密码 / 二因素 / 注销账号） [US-CUI-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -291,8 +281,6 @@ And 当前 RP 没有可用 credential 时允许回退到既有密码或 TOTP 流
 
 ## 故事 6：集成方前端完成登出 [US-CUI-006]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：用户能在集成方前端登出，吊销当前浏览器 token
@@ -318,8 +306,6 @@ Then Herald 拒绝并提示未授权
 ---
 
 ## 故事 7：集成方前端完成积分与交易查看 [US-CUI-007]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -352,8 +338,6 @@ Then Herald 拒绝，只能访问当前登录用户自己的数据
 ---
 
 ## 故事 8：集成方前端完成充值/购买 [US-CUI-008]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -390,8 +374,6 @@ Then Herald 返回当前支付状态
 
 ## 故事 9：集成方前端完成发票与订阅查看 [US-CUI-009]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：登录后的用户能在集成方前端查看发票、申请开票、查看订阅并自助取消订阅
@@ -425,7 +407,7 @@ Then Herald 返回当前登录用户的订阅信息
 Given 用户已登录并持有 CustomUserUi 浏览器 token，且存在生效中的订阅
 When 用户在集成方前端对某笔订阅发起取消
 Then Herald 受理取消并调用 Provider 取消接口，本地订阅状态经 webhook 回调更新
-And 管理端不直接执行取消（与 PRD §2.1 口径一致）
+And 管理端不直接执行取消（见 docs/prd/integration/custom-user-ui.md「概述与范围」）
 ```
 
 ---
@@ -445,4 +427,4 @@ And 管理端不直接执行取消（与 PRD §2.1 口径一致）
 ### 相关文档
 - PRD：[docs/prd/integration/custom-user-ui.md](/docs/prd/integration/custom-user-ui.md)
 - 边界约定用户故事：[docs/user-stories/auth/third-party-app.md](/docs/user-stories/auth/third-party-app.md)（US-TP-015/016）
-- 边界约定 PRD：[docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md)（§2.2 Token 撤销）
+- 边界约定 PRD：[docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md)（见「概述与范围」Token 撤销）

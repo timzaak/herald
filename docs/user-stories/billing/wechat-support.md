@@ -6,13 +6,11 @@
 > - 通用支付尝试生命周期：`docs/user-stories/billing/payment-attempt.md`（US-PA-001~004）
 > 本文件仅承载 WeChat Pay 渠道特有的场景：商户凭据配置、PC 扫码 Native 支付、微信内 JSAPI 唤起支付、回调验签解密与幂等履约、平台证书自动维护。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/wechat-support.md](/docs/prd/billing/wechat-support.md)。
 
 ## 用户故事
 
 ### 故事 1：配置 WeChat Pay 凭据 [US-WP-001]
-
-**优先级**: P0
 
 > 与 US-PV-001/US-PV-002 同属"配置支付平台"旅程的 WeChat 场景；本故事聚焦 WeChat 特有商户凭据（商户私钥 PEM、APIv3 Key、证书序列号）的配置与保护。微信平台证书的自动获取与刷新见 [US-WP-005]。
 
@@ -58,8 +56,6 @@ And 配置保持不变
 ---
 
 ### 故事 2：PC 扫码 Native 支付 [US-WP-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -114,8 +110,6 @@ And 我可再次发起 WeChat Pay 购买以续期
 
 ### 故事 3：微信内 JSAPI 唤起支付 [US-WP-003]
 
-**优先级**: P1
-
 > JSAPI 所需的 openid 由调用方通过既有微信登录链路（见 `docs/prd/auth/wechat-oauth.md`）取得并随下单请求传入；登录态获取不在本故事范围。
 
 **【用户故事】**
@@ -157,8 +151,6 @@ And 不发放任何权益
 ---
 
 ### 故事 4：WeChat 回调验签、解密与幂等履约 [US-WP-004]
-
-**优先级**: P0
 
 > 与 US-PA-003（处理支付成功后的履约）同属履约旅程；本故事聚焦 WeChat 回调特有的验签/解密与平台证书维护。
 
@@ -209,8 +201,6 @@ And 不重复改变支付状态、订阅或积分
 
 ### 故事 5：平台证书自动获取与刷新 [US-WP-005]
 
-**优先级**: P0
-
 > 平台证书用于 WeChat 回调验签，由系统运行时维护，无需管理员手工预置。验签失败处理见 [US-WP-004]。
 
 **【用户故事】**
@@ -237,16 +227,6 @@ When 系统检测到证书接近有效期终点
 Then 系统自动重新下载并替换缓存的平台证书
 And 回调验签不中断
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 4 | US-WP-001 配置 WeChat Pay 凭据、US-WP-002 PC 扫码 Native 支付、US-WP-004 回调验签解密与幂等履约、US-WP-005 平台证书自动获取与刷新 |
-| P1 | 1 | US-WP-003 微信内 JSAPI 唤起支付 |
-| P2 | 0 | - |
 
 ---
 

@@ -1,124 +1,54 @@
-# API Key 角色绑定产品需求文档 (PRD)
+# API Key 角色绑定
 
-**创建时间**: 2026-05-23
-**优先级**: P0
+## 概述与范围
 
----
+Realm Admin 在管理台为 API Key 分配自定义角色，使第三方服务端凭 API Key 调用外部 API 时具备所需权限：API Key 列表展示角色与所属 Client App，支持创建时绑定角色与 Client App，角色管理对话框即时生效。API Key 角色分配复用用户角色分配的同一权限模型与交互模式（组件与交互一致）。
 
-## 1. 相关用户故事
+每个 Realm 拥有一个内置 API Key Client App（`admin-api-client`），其播种与默认启停遵循 Realm 初始化的内置客户端基线（唯一权威定义见 `docs/prd/core/realm.md`「业务规则与状态」）。
 
-> 详细故事与验收标准请查看 `docs/user-stories/` 中对应文档。
+范围外：API Key 粒度的 scope/permission 直接绑定（一律走 RBAC 角色中转）、SDK 变更、新的数据存储结构。
 
-| US-ID | 标题 | 优先级 | 来源 |
-|-------|------|--------|------|
-| US-RA-016 | API Key 角色管理 | P0 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-017 | 创建 API Key 时绑定角色 | P0 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-018 | API Key 按 Client App 隔离 | P0 | `docs/user-stories/core/realm-admin.md` |
-| US-RA-006 | 用户角色分配（API Key 角色分配复用同一权限模型和交互模式） | P0 | `docs/user-stories/core/realm-admin.md` |
-| US-TP-012 | 通过 SDK 管理 Realm（API Key 需具备 `realm.manage` 权限） | P1 | `docs/user-stories/integration/sdk.md` |
-| US-TP-013 | 通过 SDK 管理用户（API Key 需具备 `users.manage`/`users.view` 权限） | P0 | `docs/user-stories/integration/sdk.md` |
-| US-TP-014 | 通过 SDK 管理 Client App（API Key 需具备 `clients.manage`/`clients.view` 权限） | P1 | `docs/user-stories/integration/sdk.md` |
+前提依赖：RBAC 角色体系（见 `docs/prd/auth/permissions.md`）；Client App 体系（见 `docs/prd/integration/client-app.md`）；用户角色分配的既有权限模型与前端组件。
 
----
+## 业务规则与状态
 
-## 2. 范围界定
+### 角色分配
 
-### 2.1 包含功能
+- 分配与替换角色需 `roles.manage` 权限（与用户角色分配一致）；查看角色需 `api_keys.view` 权限
+- 授予人权限层级守卫（防提权，与用户角色分配同一约束）：经管理端为 API Key 分配/替换角色时，授予人必须持有目标角色的全部权限（逐条 role policy 校验），否则拒绝——持 `roles.manage` 但不持目标角色权限的调用方无法借 API Key 角色替换提权
+- API Key 不允许绑定内置角色，仅可绑定自定义角色
+- 创建 API Key 时可通过 `role_ids` 绑定角色（上限 20 个，超出校验失败），创建成功后自动绑定所选角色
+- 角色替换采用 last-write-wins 语义（与用户角色分配一致）；不使用乐观锁，前端通过 invalidate 缓存保证 UI 最终一致
+- 角色变更后权限缓存立即失效，外部 API 权限即时生效
 
-- API Key 列表页显示角色 badge（每行显示已分配角色，超过 2 个折叠为「+N more」）
-- API Key 列表页增加「Roles」操作按钮（打开角色管理对话框）
-- API Key 角色管理对话框（查看、分配、清除角色，即时保存）
-- 创建 API Key 表单增加可选角色选择器（创建成功后自动绑定）
-- 创建 API Key 表单增加 Client App 选择器；**必选**——创建请求必须显式指定 `clientAppId`，省略时拒绝（历史遗留的 NULL Client App 绑定 key 在认证语义上视为 Realm 级作用域，仅兼容存量数据，新建不可产生 NULL 绑定）
-- API Key 列表展示绑定的 Client App 名称；绑定的 Client App 被禁用时列表行内显示醒目告警（该 Key 无法认证）
-- 每个 Realm 拥有一个内置 API Key Client App（`client_id = 'admin-api-client'`）；其播种与默认启停遵循 realm 初始化的内置客户端基线（唯一权威定义：`docs/prd/core/realm.md` §4.1）
-- API Key 认证路径受关联 Client App 的 `enabled` 状态影响（Client App 禁用时其下所有 API Key 均不可用）
-- ext API 对非 `admin-api-client` 的 API Key 执行 Client App 作用域隔离
-- API Key 更新（名称、启用状态、过期时间）、删除、密钥轮换（轮换生成新密钥，旧密钥失效，新明文仅返回一次）。旧密钥失效的精确语义：轮换在数据库换绑前后各执行一次缓存驱逐，正常情况下旧密钥立即失效；缓存驱逐为 best-effort——驱逐失败（如缓存短暂不可用）时轮换仍成功返回（新明文仅返回一次，不能因驱逐失败而 500 弃单），旧密钥最长残留一个 300s 的缓存 TTL 窗口后自然失效
+### Client App 绑定
 
-### 2.2 不包含功能 (Out of Scope)
+- 创建 API Key 必须显式指定所属 Client App，省略时请求被拒绝；指向本 Realm 不存在的 Client App 时同样拒绝。未绑定 Client App 的存量 Key 在认证语义上视为 Realm 级作用域，仅兼容历史数据，新建不可产生此类绑定
+- 绑定内置 `admin-api-client` 的 API Key 保持 Realm 级外部 API 访问范围；内置 `admin-api-client` 在 Realm 播种时默认停用（opt-in），管理员显式开启后其名下 Key 方可认证
+- 绑定普通 Client App 的 API Key 只能访问该 Client App 的订阅、套餐分配、积分消费和权限检查上下文，访问其他 Client App 资源时返回权限不足；该绑定同时收窄外部 API 的 Client App 列表可见性——即便持有 `clients.view`，列表也只返回其绑定的 App（未绑定或绑定内置 `admin-api-client` 的 Key 返回全量列表）
+- API Key 认证路径受关联 Client App 启用状态影响：Client App 禁用时其下所有 API Key 均不可用；禁用单个 API Key 只更新该 Key 自身状态，不影响内置 Client App
 
-- API Key 粒度的 scope/permission 直接绑定（走 RBAC 角色中转）
-- SDK 变更
-- 新的数据存储结构
+### 关键状态与异常
 
-### 2.3 依赖项
+- 创建 API Key 时角色绑定失败不回滚创建：仍展示明文 Key，提示用户稍后手动管理角色
+- 无 `roles.manage` 权限时角色管理入口隐藏，角色 badge 仍可见（由 `api_keys.view` 控制）；创建表单的角色选择区同样仅对持 `roles.manage` 的用户显示，创建 API Key 本身仍由 `api_keys.manage` 控制
 
-- 角色选择器组件 -- 前端 `RoleSelector` 组件可复用
+## 功能与验收
 
----
+- API Key 列表每行显示已分配角色 badge（超过 2 个折叠为「+N more」）与绑定的 Client App 名称；「Roles」操作按钮打开角色管理对话框（查看、分配、清除角色，即时保存、无确认按钮），交互模式与用户角色分配一致
+- 创建 API Key 表单提供 Client App 选择器（必选）与可选角色选择器，创建成功后自动绑定所选角色；绑定的 Client App 被禁用时列表行内显示醒目告警（该 Key 无法认证）
+- API Key 更新（名称、启用状态、过期时间）、删除、密钥轮换可用：轮换生成新密钥、旧密钥随即失效，新明文仅返回一次
+- 角色变更后外部 API 权限立即生效
+- 绑定普通 Client App 的 API Key 不能访问其他 Client App 的订阅、套餐分配、积分消费和权限检查上下文
+- 现有用户角色分配功能不受影响；现有 API Key 列表的分页和筛选行为不受影响
 
-## 4. 业务规则与状态
+## API 相关约束
 
-### 4.1 业务规则
+- 角色查询与替换使用管理后台的第一方浏览器 token 凭证（`admin-web-console`），不接受 API Key 认证；读操作检查 `api_keys.view`，写操作检查 `roles.manage`
+- Realm 隔离：只能操作当前 Realm 下的 API Key；创建时提供的 Client App 必须属于当前 Realm
+- 外部 API 对绑定普通 Client App 的 API Key 强制目标 Client App 等于其绑定 Client App；Client App 列表可见性按绑定收窄（见上文「Client App 绑定」）
 
-- API Key 角色管理需 `roles.manage` 权限（与用户角色分配一致）
-- 授予人权限层级守卫（防提权，与用户角色分配同一约束）：经管理端为 API Key 分配/替换角色时，授予人必须持有目标角色的全部权限（逐条 role policy 校验），否则 403 拒绝（"Cannot assign a role granting a permission you do not hold"）——持有 `roles.manage` 但不持目标角色权限的调用方无法借 API Key 角色替换提权
-- API Key 角色查看需 `api_keys.view` 权限
-- API Key 不允许绑定内置角色（`is_builtin=true`），仅可绑定自定义角色
-- 创建 API Key 时支持通过 `role_ids` 字段绑定角色（上限 20 个，超出校验失败），创建成功后自动绑定所选角色
-- 角色变更后权限缓存立即失效
-- API Key 必须绑定到本 Realm 下存在的 Client App（`clientAppId` 必填，指向本 Realm 不存在的 App 时 400 拒绝）
-- 绑定 `admin-api-client` 的 API Key 保持 Realm 级 ext API 访问范围
-- 绑定普通 Client App 的 API Key 只能访问该 Client App 的订阅、套餐分配、积分消费和权限检查上下文；该绑定同样收窄 ext API 的 Client App 列表可见性——绑定普通 Client App 的 Key 即便持有 `clients.view`，`GET /api/ext/realms/{realmId}/client-apps` 也只返回其绑定的 App（未绑定或绑定内置 `admin-api-client` 的 Key 返回全量列表）
-- 禁用单个 API Key 只更新该 Key 自身的 `enabled` 状态，不影响内置 Client App
-- 角色替换采用 last-write-wins 语义（与用户角色分配一致）
-- 并发策略不使用乐观锁，前端通过 invalidate 缓存保证 UI 最终一致
+## 参考资料
 
-### 4.2 关键状态与异常
-
-- 角色绑定失败时不回滚 API Key 创建，仍展示明文 Key，toast 提示用户稍后手动管理角色
-- Client App 被禁用时，其下所有 API Key 认证均不可用
-- 普通 Client App API Key 访问其他 Client App 资源时返回权限不足
-- 无 `roles.manage` 权限时「Roles」按钮隐藏，角色 badge 仍可见（由 `api_keys.view` 控制）
-
----
-
-## 5. 验收目标
-
-- US-RA-016 全部验收场景通过
-- US-RA-017 全部验收场景通过
-- API Key 角色变更后 ext API 权限立即生效
-- API Key 绑定普通 Client App 后，不能访问其他 Client App 的订阅、套餐分配、积分消费和权限检查上下文
-- 现有用户角色分配功能不受影响
-- 现有 API Key 列表的分页和筛选行为不受影响
-
----
-
-## 6. 边界与约束
-
-**适用性**: 适用（API 与前端/交互边界合并陈述）
-
-**API / 集成边界:**
-- API Key 角色查询和替换使用管理后台的 FirstParty 浏览器 token 凭证（`admin-web-console`），非 API Key 认证
-- 读取操作检查 `api_keys.view` 权限，写操作检查 `roles.manage` 权限
-- Realm 隔离：只能操作当前 Realm 下的 API Key
-- Client App 隔离：创建 API Key 时提供的 Client App 必须属于当前 Realm；ext API 对普通 Client App API Key 强制目标 Client App 等于绑定 Client App
-
-**前端 / 交互边界:**
-- API Key 列表页每行新增角色 badge 列和「Roles」操作按钮
-- API Key 列表页显示 Client App 列；创建页在名称后显示 Client App 选择器
-- 角色对话框复用 RoleSelector 组件，交互模式与用户角色分配一致（即时保存，无确认按钮）
-- 创建 API Key 表单中角色选择区仅对具备 `roles.manage` 权限的用户显示
-- 角色绑定失败时 toast 提示，不阻断明文 Key 展示
-- 无 `roles.manage` 权限时「Roles」按钮隐藏，角色 badge 仍可见（由 `api_keys.view` 控制）
-
----
-
-## 7. 已确认决策
-
-- **Repo 扩展方式**：新增独立的 `replace_api_key_roles` / `get_api_key_roles` 方法，不修改现有 `replace_user_roles` 签名
-- **内置角色判断**：按角色 `is_builtin` 字段判断，不按角色名称判断
-- **创建时绑定失败策略**：不回滚 API Key 创建，保留明文 Key 展示，toast 提示用户稍后手动管理角色
-- **创建表单权限门控**：无 `roles.manage` 权限时不显示角色选择区，创建 API Key 仍由 `api_keys.manage` 控制
-- **超级范围判断**：仅 `client_id = 'admin-api-client'` 的绑定视为 Realm 级 API Key；其他 Client App 均按自身作用域隔离
-- **显式绑定 + 内置 App 默认停用**（user，2026-10-09）：创建 API Key 的 `clientAppId` 必填，移除"省略时默认绑定 admin-api-client"的隐式行为（省略 → 请求校验拒绝；指向本 Realm 不存在的 App → 400）；内置 `admin-api-client` 的 realm 种子默认 `enabled=false`（与 herald-mcp 同一 opt-in 策略），管理员显式开启后其名下 Key 方可认证。存量已启用行不加迁移、保持原状。落点：§2.1、§4.1、§4.2
-
----
-
-## 8. 参考资料
-
-- 相关 PRD：`docs/prd/auth/permissions.md`（权限管理）
-- 相关 PRD：`docs/prd/integration/sdk.md`（SDK 资源管理）
-- 相关 PRD：`docs/prd/integration/client-app.md`（Client App 管理）
-- 用户故事来源见 §1 表格
+- 用户故事：US-RA-006、US-RA-016～018（`docs/user-stories/core/realm-admin.md`）；US-TP-012～014（`docs/user-stories/integration/sdk.md`）
+- 相关 PRD：`docs/prd/auth/permissions.md`（权限管理）、`docs/prd/integration/sdk.md`（SDK 资源管理）、`docs/prd/integration/client-app.md`（Client App 管理）、`docs/prd/core/realm.md`（内置客户端基线）

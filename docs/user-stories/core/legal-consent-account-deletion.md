@@ -2,7 +2,7 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)。
 
 > 适用范围：US-RU-011 / US-RU-012 / US-RU-015 描述的同意交互仅在本 Realm 的协议同意开关**开启**时适用；开关关闭（内部部署模式，见 US-RA-022 / PRD「租户级开关规则」）时，这些交互不出现且闸门不生效。
 
@@ -11,8 +11,6 @@
 ## 普通用户（Regular User）
 
 ### 故事 11：注册时同意用户协议与隐私政策 [US-RU-011]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -50,8 +48,6 @@ Then 在新页面或弹层展示所属 Realm 当前生效的协议全文
 ---
 
 ### 故事 12：协议更新后重新同意 [US-RU-012]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -105,8 +101,6 @@ And 用户当前进行中的非核心操作不被强制中断
 
 ### 故事 13：查看当前生效的用户协议与隐私政策 [US-RU-013]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：随时查看所属 Realm 当前生效的用户协议与隐私政策，并能识别其版本
@@ -147,8 +141,6 @@ And 展示该版本的版本标识与生效日期
 
 ### 故事 14：自助注销账户（软删除） [US-RU-014]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够自助注销我的账户，且注销后我的个人身份信息不再被识别
@@ -181,7 +173,7 @@ Then 系统要求完成确认，阻止误操作
 Given 用户账户已注销
 When 用户使用原邮箱与密码尝试登录
 Then 登录被拒绝
-And 系统采用与密码错误/账号禁用相同的防枚举统一文案（"email not verified or account not active"），不单独暴露注销态（见 [docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md) §4.1、[docs/prd/core/users.md](/docs/prd/core/users.md) §4.1）
+And 系统采用与密码错误/账号禁用相同的防枚举统一文案（"email not verified or account not active"），不单独暴露注销态（见 [docs/prd/core/legal-consent-account-deletion.md](/docs/prd/core/legal-consent-account-deletion.md)「业务规则与状态」、[docs/prd/core/users.md](/docs/prd/core/users.md)「业务规则与状态」）
 ```
 
 **场景 4：注销不可逆**
@@ -199,8 +191,6 @@ Then 系统不支持自助恢复（无宽限期）
 ---
 
 ### 故事 15：登录时确认同意用户协议与隐私政策 [US-RU-015]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -266,8 +256,6 @@ And 仅通过 SCIM 预创建账号或未完成验证时不产生同意记录
 ## 域管理员（Realm Admin）
 
 ### 故事 19：管理本 Realm 的用户协议与隐私政策 [US-RA-019]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：域管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -342,8 +330,6 @@ And 模式切换构成版本变更并触发重新同意，发布沿用版本同�
 ```
 
 ### 故事 22：内部部署——关闭与重新开启协议同意 [US-RA-022]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：域管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

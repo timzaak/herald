@@ -2,13 +2,11 @@
 
 > 角色定义以 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) 为准。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/credit-bucket.md](/docs/prd/billing/credit-bucket.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/credit-bucket.md](/docs/prd/billing/credit-bucket.md)。
 
 ## 用户故事
 
 ### 故事 1：管理积分账户目录 US-CB-001
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -38,8 +36,6 @@ And 已持有该积分账户的用户仍可消费其剩余积分
 
 ### 故事 2：为积分账户绑定 Client App 覆盖集 US-CB-002
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为每个积分账户指定它覆盖的 Client App 集合
@@ -64,8 +60,6 @@ And 管理员为其配置覆盖集后，仅被覆盖的应用可消费该账户�
 ```
 
 ### 故事 3：为套餐/积分包配置积分分发规则 US-CB-003
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -92,8 +86,6 @@ And 该次购买不发放积分（无积分规则即无积分入账），商品�
 
 ### 故事 4：购买积分账户套餐/积分包 US-CB-004
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：购买某个积分账户对应的套餐或积分包，积分进入该积分账户
@@ -119,8 +111,6 @@ And 两个账户的余额互相独立、互不影响
 
 ### 故事 5：查看按账户分组的积分余额 US-CB-005
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在积分页面看到我持有的每个积分账户的独立余额，以及跨全部积分账户的合计
@@ -145,8 +135,6 @@ Then 该积分账户的余额与其他积分账户一并分组展示
 
 ### 故事 6：查看积分账户维度的交易历史 US-CB-006
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在交易历史中看到每笔交易所属的积分账户，并能按积分账户筛选
@@ -163,8 +151,6 @@ And 用户可按积分账户筛选交易记录
 ```
 
 ### 故事 7：SDK 按 Client App 跨积分账户消费 US-CB-007
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Third-Party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -197,8 +183,6 @@ Then 系统拒绝消费，该账户池不被扣减
 ### 故事 8：订阅生命周期按规则路由发放与回收 US-CB-008
 
 > 订阅/免费周期积分的回收语义为"撤销配额权益"：已消费量随窗口滚动自然释放、不反向调整。订阅不绑定单一积分账户：首次发放按购买时捕获的规则快照路由，续费/升级按事件时点套餐当前启用规则集合路由（各期积分可能落入不同账户池）。
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

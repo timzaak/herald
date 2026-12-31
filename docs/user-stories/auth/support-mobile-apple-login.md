@@ -6,8 +6,6 @@
 
 ### 故事 1：在 iOS App 内使用 Apple 账号一键登录 [US-AL-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在接入 Herald 的 iOS App 内，通过苹果系统弹窗完成 Apple 登录，无需跳转浏览器或输入密码
@@ -57,8 +55,6 @@ And 不创建任何账号或会话
 ---
 
 ### 故事 2：接入方在 iOS App 中集成 Apple native 登录 [US-AL-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -122,8 +118,6 @@ And 不创建任何会话或用户
 
 ### 故事 3：Apple native 登录与已有账号关联 [US-AL-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在 iOS App 内用 Apple 登录时，系统能识别我已有的 Herald 账号（即使之前通过 Apple web 登录或其他方式注册）
@@ -162,10 +156,6 @@ And 用户登录成功，不因邮箱缺失而被拒绝
 ---
 
 ## 备注
-
-### 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（触发位置与 Provider 启用条件、凭证校验严格性、用户匹配策略、注册政策门控、邮箱处理规则、两种会话建立模式、同意闸门）：[docs/prd/auth/support-mobile-apple-login.md](/docs/prd/auth/support-mobile-apple-login.md)。本文场景中的数值口径以 PRD 为准。
 
 ### 与现有用户故事的关系
 

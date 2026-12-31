@@ -8,8 +8,6 @@
 
 ### 故事 1：Realm 管理员启用/禁用 Passkey 功能 [US-PK-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够为本 Realm 启用或禁用 Passkey 认证功能
@@ -53,8 +51,6 @@ Then 系统提示"权限不足"并拒绝访问
 
 ### 故事 2：Realm 管理员强制启用 Passkey [US-PK-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够设置本 Realm 强制使用 Passkey
@@ -83,8 +79,6 @@ And 已注册 Passkey 的用户仍可继续使用
 
 ### 故事 3：Realm 管理员配置 Passkey 安全策略 [US-PK-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够配置本 Realm 的 Passkey 安全策略
@@ -110,8 +104,6 @@ Then 注册流程按该配置接受或拒绝对应的 authenticator 类型
 ---
 
 ### 故事 4：用户注册 Passkey [US-PK-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -169,8 +161,6 @@ And 两个 Passkey 都可用于登录
 
 ### 故事 5：用户使用 Passkey 直接登录 [US-PK-005]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够使用 Passkey 直接登录，无需输入密码
@@ -219,8 +209,6 @@ And 用户可重试或切换回密码登录
 
 ### 故事 6：用户在密码登录后使用 Passkey 作为第二因素 [US-PK-006]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在输入密码登录后，可以使用 Passkey 完成二次验证
@@ -258,8 +246,6 @@ And 按现有流程完成登录（可能进入 TOTP 或直接登录）
 
 ### 故事 7：用户查看和重命名已注册 Passkey [US-PK-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够查看和重命名我注册的所有 Passkey
@@ -287,8 +273,6 @@ Then 该 Passkey 的显示名称更新为新名称
 ---
 
 ### 故事 8：用户在无法使用 Passkey 时回退到密码/TOTP [US-PK-008]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -325,8 +309,6 @@ And 不显示 Passkey 登录选项
 
 ### 故事 9：用户删除 Passkey [US-PK-009]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：普通用户（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够删除我不再使用的 Passkey
@@ -355,8 +337,6 @@ And 用户确认后才执行删除
 
 ### 故事 10：Realm 管理员查看 Passkey 使用情况统计 [US-PK-010]
 
-**优先级**: P2
-
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够查看本 Realm 的 Passkey 使用情况统计
@@ -378,12 +358,6 @@ Given Realm 管理员在"Settings" -> "Security"页面
 Then 显示最近 N 天内使用 Passkey 登录的次数
 And 显示使用密码登录的次数
 ```
-
----
-
-## 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（Realm 开关与强制模式、多设备与设备命名、删除与回退规则、Challenge 与速率限制、用户验证与跨平台 authenticator 策略、安全存储与审计、关键状态与异常）：[docs/prd/auth/passkey.md](/docs/prd/auth/passkey.md)。本文场景中的数值口径（challenge 有效期、失败锁定阈值等）以 PRD 为准。
 
 ---
 

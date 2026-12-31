@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/points.md](/docs/prd/billing/points.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/points.md](/docs/prd/billing/points.md)。
 
 ## 用户故事
 
 ### 故事 1：配置异步支付积分发放策略 [US-AP-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -61,8 +59,6 @@ Then 系统不显示"异步支付策略"配置项
 
 ### 故事 2：积极策略下异步支付立即发放积分 [US-AP-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在积极策略下，异步支付发起后立即发放积分
@@ -111,8 +107,6 @@ And 用户积分余额不变
 ---
 
 ### 故事 3：异步支付失败后回收积分 [US-AP-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -168,8 +162,6 @@ And 不执行积分回收（因为未发放过积分）
 
 ### 故事 4：回收时余额不足的处理 [US-AP-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在积分回收时如果用户余额不足，记录负债并限制后续使用
@@ -205,16 +197,6 @@ When 系统执行积分回收
 Then 用户余额保持为 0
 And 系统记录 500 的未回收负债
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 3 | 配置策略、立即发放、失败回收 |
-| P1 | 1 | 余额不足回收处理 |
-| P2 | 0 | - |
 
 ---
 

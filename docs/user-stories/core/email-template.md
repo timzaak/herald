@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/email-template.md](/docs/prd/core/email-template.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/email-template.md](/docs/prd/core/email-template.md)。
 
 ## 用户故事
 
 ### 故事 1：查看租户邮件模板与生效来源 [US-ET-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -47,8 +45,6 @@ Then 页面不出现自助开通注册验证码与欢迎邮件类型
 
 ### 故事 2：自定义租户邮件模板并保存校验 [US-ET-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：为本租户的某类邮件（含指定语言变体）编辑主题、纯文本与 HTML 正文并在保存时获得变量合法性校验
@@ -84,8 +80,6 @@ And 不泄露租户 B 的任何模板内容
 
 ### 故事 3：删除自定义模板回落默认 [US-ET-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：删除某类（或某语言变体）的自定义模板并清楚看到回退后果
@@ -113,8 +107,6 @@ And 邮件正常发出，不报错
 
 ### 故事 4：预览渲染编辑中的模板 [US-ET-004]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：编辑模板时用示例变量预览渲染效果
@@ -141,6 +133,6 @@ Then 预览明确提示不合法的内容与原因，而不是把变量渲染成
 
 ## 与既有故事的关系
 
-- 本组故事为 [email-enhance](/docs/user-stories/core/email-enhance.md) §2.2 预留的「租户邮件模板管理界面」后续阶段，不改变既有发信触发与语言选择语义。
+- 本组故事为 [email-enhance](/docs/user-stories/core/email-enhance.md)「概述与范围」预留的「租户邮件模板管理界面」后续阶段，不改变既有发信触发与语言选择语义。
 - 自定义模板生效后，`US-EE-001`（认证邮件跟随界面语言）场景中该租户的邮件内容以自定义模板为准，语言选择与查找优先级规则不变。
 - 管理入口毗邻 `US-RA-013`（配置 Realm 邮件服务）与 `US-RA-014`（发送测试邮件）所在的 Realm Settings 邮件区域；现有「发送测试邮件」仍仅验证通道，与本特性的预览渲染互不替代。

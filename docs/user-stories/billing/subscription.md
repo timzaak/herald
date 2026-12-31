@@ -6,8 +6,6 @@
 
 ### 故事 6：查看订阅列表 [US-BI-006]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：查看订阅投影列表，以便了解订阅情况
@@ -78,8 +76,6 @@ And 页面显示：
 
 ### 故事 7：第三方应用查询订阅状态（SDK 集成） [US-BI-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Third-party App（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：通过 SDK 查询用户的订阅状态
@@ -137,8 +133,6 @@ Then 系统拒绝（403），普通应用绑定密钥不可读取计费数据
 
 
 ### 故事 8：查看订阅变更历史 [US-BI-008]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -214,8 +208,6 @@ And 对话框显示：
 
 
 ### 故事 9：查看自己的订阅变更历史 [US-BI-009]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -297,15 +289,6 @@ Then 我只能查看自己的订阅历史
 And 我无法查看其他用户的订阅历史记录
 ```
 
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 2 | 查看订阅列表、第三方应用查询订阅状态（SDK） |
-| P1 | 2 | 查看订阅变更历史（Realm Admin）、查看自己的订阅变更历史（Regular User） |
-
----
 
 ## 相关文档
 

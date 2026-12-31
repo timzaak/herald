@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/ui-custom.md](/docs/prd/core/ui-custom.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/ui-custom.md](/docs/prd/core/ui-custom.md)。
 
 ## 用户故事
 
 ### 故事 1：配置 Realm 品牌资产 [US-WL-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -61,8 +59,6 @@ Then 品牌呈现回退到发布前的上一版配置
 
 ### 故事 2：终端用户看到品牌化 auth 流页面 [US-WL-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在不同 Realm 的登录、注册及其他 auth 流页面看到该 Realm 配置的品牌呈现（logo、主色、背景、页脚、标题/副标题文案）
@@ -104,8 +100,6 @@ And 其余品牌资产仍正常呈现
 
 ### 故事 3：主色对比度安全提示 [US-WL-003]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在配置主色时，若该色导致按钮文字对比度低于 WCAG AA 标准，系统提示我但不阻止保存
@@ -135,8 +129,6 @@ And 保存成功后该主色按配置应用于终端用户页面
 ---
 
 ### 故事 4：资产 URL 引用与租户自备图床 [US-WL-004]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

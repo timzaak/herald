@@ -8,8 +8,6 @@
 
 ## 故事 1：OAuth 授权码登录（Authorization Code + PKCE） [US-TP-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够使用 Authorization Code + PKCE 流程验证用户身份
@@ -91,8 +89,6 @@ Then Herald 拒绝授权请求（白名单精确匹配，不允许前缀绕过�
 
 ## 故事 2：验证用户登录状态 [US-TP-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够验证用户的登录状态和身份
@@ -131,8 +127,6 @@ Then 系统返回未授权，提示令牌已过期
 ---
 
 ## 故事 3：检查用户权限 [US-TP-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -173,8 +167,6 @@ Then 系统返回全部允许，附带用户标识
 
 ## 故事 4：获取用户信息 [US-TP-004]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够获取已登录用户的基本信息
@@ -206,8 +198,6 @@ Then 系统返回未授权错误，提示令牌已过期
 ---
 
 ## 故事 5：Client App 配置管理 [US-TP-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm 管理员（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -255,8 +245,6 @@ Then 系统返回错误，提示 Client App 已禁用
 
 ## 故事 6：处理异常情况 [US-TP-006]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：能够正确处理各种异常情况
@@ -282,7 +270,7 @@ Then 第三方应用显示"服务暂时不可用，请稍后重试"
 ```gherkin
 Given Herald 服务宕机或网络中断
 When 第三方应用尝试调用 Herald 服务
-Then 第三方应用显示友好错误页面
+Then 第三方应用显示明确的错误页面（提示服务暂时不可用），而非空白页或未处理的异常信息
 ```
 
 **场景 4：重复提交授权码（失败场景）**
@@ -295,8 +283,6 @@ Then 系统返回错误，提示授权码无效
 ---
 
 ## 故事 7：会话管理 [US-TP-007]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -336,8 +322,6 @@ Then 提示用户重新登录以获取新令牌
 ---
 
 ## 故事 8：第三方 Web SPA 发起 SSO 登录 [US-TP-015]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -389,8 +373,6 @@ Then SPA 拒绝接受该授权码，提示可能的安全风险
 
 ## 故事 9：第三方后端用授权码换取令牌 [US-TP-016]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：第三方应用开发者（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：后端使用授权码和 PKCE code_verifier 向 Herald 换取 access_token
@@ -434,14 +416,6 @@ Then Herald 返回错误，提示授权码无效
 ```
 
 > **与自建用户 UI 的关系**：本故事描述的是"后端用授权码换令牌、token 不经过用户浏览器"的经典 OAuth 后端换码场景。另存在一条**集成方自建 UI 的浏览器 token 路线**——集成方前端经 `/login` 直接获得进入用户浏览器的 `CustomUserUi` token，用于跨域自建个人中心；该路线不经过授权码换令牌链路。两条路线并存，互不取代。详见 [自建用户 UI PRD](/docs/prd/integration/custom-user-ui.md) 与 [自建用户 UI 用户故事](/docs/user-stories/integration/custom-user-ui.md)。
-
----
-
-## 备注
-
-### 业务规则
-
-> 业务规则的唯一定义点是 PRD §4（OAuth 授权流程与凭证安全、redirect_uris 白名单、第三方 API 接入与 API Key、Client App 会话 Cookie 配置、Realm 隔离边界）：[docs/prd/auth/oauth.md](/docs/prd/auth/oauth.md)（OAuth 授权与第三方 API）、[docs/prd/integration/client-app.md](/docs/prd/integration/client-app.md)（Client App 配置与会话）、[docs/prd/integration/api-key-roles.md](/docs/prd/integration/api-key-roles.md)（API Key 角色绑定与作用域）。本文场景中的数值口径以 PRD 为准。
 
 ---
 

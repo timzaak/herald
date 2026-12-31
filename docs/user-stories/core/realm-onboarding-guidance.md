@@ -3,13 +3,11 @@
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 > 与既有 `US-SR-001`~`US-SR-004`（[core/realm-create.md](realm-create.md)）的关系：本组故事只覆盖「入口曝光」与「首登引导」两层体验，不重复定义自助开通能力本身。
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/core/realm-onboarding-guidance.md](/docs/prd/core/realm-onboarding-guidance.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/core/realm-onboarding-guidance.md](/docs/prd/core/realm-onboarding-guidance.md)。
 
 ## 用户故事
 
 ### 故事 1：访客在平台门面登录页看到自助开通强指引 [US-OG-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：SaaS 自助注册访客（未登录访客，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) persona 别名表）
@@ -68,8 +66,6 @@ And 品牌化登录页的其余功能不受影响
 
 ### 故事 2：新 realm 管理员首登获得价值引导 [US-OG-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：刚通过自助开通注册的新 realm-admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md) persona 别名表）
 **我希望**：注册成功直达我的 realm 管理控制台时，系统用营销式新手引导向我说明核心功能与价值，并给我一份可随时回到的新手任务清单
@@ -111,8 +107,6 @@ And 我可以立即关闭它并继续正常使用控制台
 ---
 
 ### 故事 3：既有 realm 管理员首次进入控制台获得同等引导 [US-OG-003]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

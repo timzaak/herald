@@ -7,8 +7,6 @@
 
 ### 故事 1：配置 Webhook 事件订阅 [US-WEP-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在本 Realm 登记一个或多个事件回调地址，并为每个订阅勾选要接收的事件类型类别，还能停用、恢复或删除订阅、轮换签名密钥
@@ -48,8 +46,6 @@ Then 管理入口不可见，直接调用管理能力被拒绝
 事件类型类别以 PRD 事件目录（用户生命周期 / 角色授予与撤销 / 订阅生命周期）为边界；密钥不回显，重新生成后旧密钥不再用于新事件签名。
 
 ### 故事 2：状态变更生成并投递签名事件 [US-WEP-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（System Actor，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -95,8 +91,6 @@ Then Realm A 的订阅不收到任何与 Realm B 相关的事件
 
 ### 故事 3：投递失败重试与持续失败自动暂停 [US-WEP-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统（System Actor，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：投递失败时按指数退避自动重试，持续失败时仅暂停该订阅并通知 Realm Admin
@@ -129,8 +123,6 @@ Then 暂停期间的事件不被投递也不被补发，恢复后仅投递恢复
 退避曲线、持续失败判定阈值、投递并发上限为运行参数，不在用户故事与 PRD 中承诺数值。
 
 ### 故事 4：接入方验签后幂等消费事件 [US-WEP-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：第三方应用开发者（Third-Party App，详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

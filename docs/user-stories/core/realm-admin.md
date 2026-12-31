@@ -6,8 +6,6 @@
 
 ### 故事 1：Realm 隔离访问 [US-RA-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：只能访问自己 Realm 的资源
@@ -37,8 +35,6 @@ And 不出现区分"无权限"与"不存在"的错误消息
 ---
 
 ### 故事 2：角色定义管理 [US-RA-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -112,8 +108,6 @@ And 列表不再显示该角色
 
 ### 故事 3：权限定义管理 [US-RA-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：管理权限定义，以便定义系统权限
@@ -163,8 +157,6 @@ Then 系统拒绝创建并提示不允许通配符权限
 ---
 
 ### 故事 4：为角色分配权限 [US-RA-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -246,14 +238,12 @@ And 我无法通过授权操作获得自身不持有的内置平台资源权限�
 Given 我是 realm-1 的管理员 A，持有 permissions.manage 但不持有自定义权限 "reports.export"
 And "reports.export" 的资源不属于内置平台资源清单
 When 我为 "finance" 角色分配 "reports.export" 权限
-Then 系统允许该操作——自定义权限在首次授予前无人可能自持，授予以 permissions.manage 为门控豁免自持（规则见 Permissions PRD §4.1 规则 5）
+Then 系统允许该操作——自定义权限在首次授予前无人可能自持，授予以 permissions.manage 为门控豁免自持（规则见 Permissions PRD「业务规则与状态」规则 5）
 ```
 
 ---
 
 ### 故事 5：查看角色权限 [US-RA-005]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -284,8 +274,6 @@ And 我可以点击角色查看详细权限
 ---
 
 ### 故事 6：用户角色分配 [US-RA-006]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -342,8 +330,6 @@ And 角色列表显示角色名称和分配时间
 
 ### 故事 7：权限策略管理 [US-RA-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：管理权限策略，以便定义资源访问规则
@@ -390,9 +376,7 @@ And 拥有 "user-admin" 角色的用户无法再管理用户资源
 
 ### 故事 8：订阅套餐管理 [US-RA-008]
 
-**优先级**: P0
-
-> **边界说明（按 [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md) §4.1 编目边界）**：商品与价格生命周期由支付平台管理；Herald **不维护本地 Product/Plan**，不提供本地创建套餐（Create Plan）、套餐删除、升降级或 Client App 套餐分配能力。套餐选项 = Provider 商品同步 + Herald 侧 Entitlement 映射配置。
+> **边界说明（按 [docs/prd/billing/subscription.md](/docs/prd/billing/subscription.md)「业务规则与状态」编目边界）**：商品与价格生命周期由支付平台管理；Herald **不维护本地 Product/Plan**，不提供本地创建套餐（Create Plan）、套餐删除、升降级或 Client App 套餐分配能力。套餐选项 = Provider 商品同步 + Herald 侧 Entitlement 映射配置。
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -433,8 +417,6 @@ And 列表包含用户、套餐、状态、计费周期等信息
 ---
 
 ### 故事 9：权限层级验证 [US-RA-009]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -478,8 +460,6 @@ Then 只有查看操作能正常执行
 
 ### 故事 10：查看 Dashboard 用户活跃概览 [US-RA-010]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在 Admin Dashboard 首屏看到本 Realm 的用户核心指标（总用户数、新增用户数、活跃用户数）
@@ -509,8 +489,6 @@ Then 3 张指标卡片均显示数值 0
 ---
 
 ### 故事 11：查看 Dashboard 认证趋势图 [US-RA-011]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -542,8 +520,6 @@ Then 趋势图区域显示"暂无数据"提示
 ---
 
 ### 故事 12：查看 Dashboard 最近动态 [US-RA-012]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -582,8 +558,6 @@ Then 最近积分动态表不展示
 
 ### 故事 13：配置 Realm 邮件服务 [US-RA-013]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在 Settings 页面的 Email Tab 中配置本 Realm 的邮件发送方式
@@ -609,9 +583,7 @@ And 页面显示 "Email is configured" 状态
 ```gherkin
 Given 我是 realm-1 的管理员
 And realm-1 尚未配置邮件服务
-When 我选择 provider 为 "SMTP"
-And 我填写 SMTP 主机、端口、加密方式、用户名和密码
-And 我点击 "Save"
+When 我按场景 1 的流程选择 provider 为 "SMTP"，填写 SMTP 主机、端口、加密方式、用户名和密码并保存
 Then 邮件配置保存成功
 And 页面显示 "Email is configured" 状态
 ```
@@ -638,8 +610,6 @@ And SMTP 相关字段显示为空
 ---
 
 ### 故事 14：发送测试邮件 [US-RA-014]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -683,8 +653,6 @@ And 页面显示错误信息
 
 ### 故事 15：邮件依赖的功能开关前置验证 [US-RA-015]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在未配置邮件服务时无法开启邮件依赖功能（如邮箱验证、密码重置邮件）
@@ -724,8 +692,6 @@ And 后续用户注册不再要求邮箱验证
 ---
 
 ### 故事 16：API Key 角色管理 [US-RA-016]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -797,8 +763,6 @@ Then 权限检查立即反映新角色
 
 ### 故事 17：创建 API Key 时绑定角色 [US-RA-017]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在创建 API Key 时可选地为其分配角色
@@ -851,8 +815,6 @@ And 我仍可正常创建 API Key
 ---
 
 ### 故事 18：API Key 按 Client App 隔离 [US-RA-018]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -922,8 +884,6 @@ And 系统返回 Client App 已禁用的错误
 
 ### 故事 19：查看并撤销指定用户的活跃会话 [US-RA-020]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在用户管理页面查看某个用户当前所有活跃会话，并可以选择性地撤销其中一个会话，或一键撤销该用户的全部活跃会话
@@ -977,8 +937,6 @@ Then 会话管理入口和撤销操作按钮不可见或不可用
 ---
 
 ### 故事 20：禁用用户时即时撤销其全部活跃会话 [US-RA-021]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

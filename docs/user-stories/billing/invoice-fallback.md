@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/invoice.md](/docs/prd/billing/invoice.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/invoice.md](/docs/prd/billing/invoice.md)。
 
 ## 用户故事
 
 ### 故事 1：配置发票策略 [US-IF-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -67,8 +65,6 @@ Then 微信支付平台不展示外部发票能力开关
 ---
 
 ### 故事 2：系统同步 Stripe 发票 [US-IF-002]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -149,8 +145,6 @@ And 提示该交易已有外部发票
 
 ### 故事 3：系统同步 Creem 交易税务数据 [US-IF-003]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统
 **我希望**：同步 Creem MoR 交易的税务数据到 Herald
@@ -187,8 +181,6 @@ And 提示该交易的发票由 Creem 管理
 ---
 
 ### 故事 4：查看外部 Provider 发票（管理员） [US-IF-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -234,8 +226,6 @@ Then 列表只显示 Stripe 同步的发票
 
 ### 故事 5：查看外部 Provider 发票（普通用户） [US-IF-005]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User
 **我希望**：在"我的发票"中查看外部 provider 同步的发票
@@ -272,8 +262,6 @@ And 申请入口不可用
 ---
 
 ### 故事 6：下载外部发票 PDF 或查看 Provider 页面 [US-IF-006]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin / Regular User
@@ -317,8 +305,6 @@ Then 系统使用 Herald 内置 PDF 生成器生成并下载
 ---
 
 ### 故事 7：系统同步 Stripe Credit Note [US-IF-007]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -394,8 +380,6 @@ And 不影响任何发票记录
 
 ### 故事 8：管理员查看发票退款信息与 Credit Note 列表 [US-IF-008]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在发票详情中查看累计退款金额、剩余应付与 Credit Note 列表
@@ -462,8 +446,6 @@ And 不展示"已退款 / 剩余应付"维度
 
 ### 故事 9：普通用户查看退款标注 [US-IF-009]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在"我的发票"中看到自己已退款发票的退款标注与剩余应付
@@ -506,8 +488,6 @@ And 不显示"已退款 / 剩余应付"维度
 ---
 
 ### 故事 10：管理员记录自研发票的线下退款 [US-IF-010]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -580,8 +560,6 @@ And 提示 "Only paid invoices support refund recording"
 
 ### 故事 11：系统处理 Stripe Credit Note 作废 [US-IF-011]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：在 Stripe Credit Note 被作废时同步作废状态，并恢复关联发票的剩余应付
@@ -621,17 +599,6 @@ And 返回错误以触发 Stripe 重投递
 
 ---
 
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|-------------|---------|
-| P0 | 8 | 配置发票策略、同步 Stripe 发票、同步 Creem 税务、管理员查看外部发票、同步 Stripe Credit Note、管理员查看发票退款信息、管理员记录自研发票线下退款、处理 Stripe Credit Note 作废 |
-| P1 | 3 | 用户查看外部发票、下载外部 PDF、用户查看退款标注 |
-| P2 | 0 | - |
-
----
-
 ## 相关文档
 
-- **PRD**: `docs/prd/billing/invoice.md` - Invoice 发票管理 PRD（含 Provider 发票同步）
-- **PRD**: `docs/prd/billing/invoice.md` - Invoice PRD（含 Provider Fallback 与 Credit Note）
+- **PRD**: `docs/prd/billing/invoice.md` - Invoice 发票管理 PRD（含 Provider 发票同步、Provider Fallback 与 Credit Note）

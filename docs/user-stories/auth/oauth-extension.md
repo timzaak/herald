@@ -6,8 +6,6 @@
 
 ### 故事 1：OAuth Provider 配置管理 [US-OE-001]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：管理 OAuth Provider 配置（Google、GitHub、Facebook、Apple），以便用户可以使用第三方登录

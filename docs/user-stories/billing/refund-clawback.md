@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/refund-clawback.md](/docs/prd/billing/refund-clawback.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/refund-clawback.md](/docs/prd/billing/refund-clawback.md)。
 
 ## 用户故事
 
 ### 故事 1：多次部分退款按每笔增量回收积分 [US-RC-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -50,8 +48,6 @@ Then 系统回收该来源全部剩余积分，余额为 0
 ---
 
 ### 故事 2：部分退款保留一次性购买角色 [US-RC-002]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）

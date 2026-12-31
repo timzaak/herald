@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/points.md](/docs/prd/billing/points.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/points.md](/docs/prd/billing/points.md)。
 
 ## 用户故事
 
 ### 故事 1：购买积分包 [US-PU-006]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -125,8 +123,6 @@ And 系统提示 "该产品暂无可用支付方式"
 
 ### 故事 2：查看积分包购买记录 [US-PU-007]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User
 **我希望**：查看我的积分包购买记录
@@ -186,8 +182,6 @@ And 范围外的记录不显示
 
 ### 故事 3：理解积分包与订阅购买的区别 [US-PU-008]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Regular User
 **我希望**：理解积分包购买和订阅购买的区别
@@ -234,16 +228,6 @@ Then 我看到成功消息：
 And 我的会员积分余额增加
 And 系统显示订阅信息和下次续费时间
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事 |
-|--------|------------|---------|
-| P0 | 1 | 购买积分包 |
-| P1 | 2 | 查看积分包购买记录, 理解积分包与订阅区别 |
-| P2 | 0 | - |
 
 ---
 

@@ -2,13 +2,11 @@
 
 > 角色定义见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)
 
-> 业务规则的唯一定义点是 PRD §4：[docs/prd/billing/invoice.md](/docs/prd/billing/invoice.md)。
+> 业务规则的唯一定义点是 PRD「业务规则与状态」：[docs/prd/billing/invoice.md](/docs/prd/billing/invoice.md)。
 
 ## 用户故事
 
 ### 故事 1：创建发票 [US-IV-001]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -71,8 +69,6 @@ And 该关联不影响订阅或支付的状态
 
 ### 故事 2：编辑发票草稿 [US-IV-002]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：编辑草稿状态的发票（修改行项目、费用和双方信息）
@@ -101,8 +97,6 @@ And 我无法修改发票内容
 ---
 
 ### 故事 3：查看发票列表 [US-IV-003]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -144,8 +138,6 @@ Then 系统拒绝访问
 ---
 
 ### 故事 4：查看发票详情 [US-IV-004]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -197,8 +189,6 @@ Then 系统拒绝访问
 
 ### 故事 5：开具发票 [US-IV-005]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：将草稿发票正式开具
@@ -228,8 +218,6 @@ Then 系统提示 "Invoice must have at least one line item"
 ---
 
 ### 故事 6：作废发票 [US-IV-006]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -266,8 +254,6 @@ Then 系统提示 "Paid invoices cannot be voided"
 
 ### 故事 7：标记发票已付 [US-IV-007]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：手动将发票标记为已付款
@@ -301,8 +287,6 @@ Then 系统提示 "Only issued or overdue invoices can be marked as paid"
 ---
 
 ### 故事 8：查看我的发票 [US-IV-008]
-
-**优先级**: P1
 
 **【用户故事】**
 **作为**：Regular User（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
@@ -347,8 +331,6 @@ Then 系统拒绝访问
 
 ### 故事 9：系统标记逾期发票 [US-IV-009]
 
-**优先级**: P1
-
 **【用户故事】**
 **作为**：Herald 系统（详见 [docs/user-stories/_roles.md](/docs/user-stories/_roles.md)）
 **我希望**：自动将超过到期日未支付的发票标记为逾期
@@ -376,8 +358,6 @@ Then 这些发票状态不变
 ---
 
 ### 故事 10：配置销售方信息 [US-IV-010]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Realm Admin
@@ -424,8 +404,6 @@ And 申请无法提交
 ---
 
 ### 故事 11：申请发票 [US-IV-011]
-
-**优先级**: P0
 
 **【用户故事】**
 **作为**：Regular User
@@ -501,8 +479,6 @@ Then 系统拒绝操作
 
 ### 故事 12：审核并开具用户申请的发票 [US-IV-012]
 
-**优先级**: P0
-
 **【用户故事】**
 **作为**：Realm Admin
 **我希望**：审核用户申请的发票并开具
@@ -546,16 +522,6 @@ And 我编辑发票内容（因为是 draft 状态）
 And 我保存并开具
 Then 发票更新并开具成功
 ```
-
----
-
-## 用户故事优先级汇总
-
-| 优先级 | 用户故事数量 | 关键故事                                                                                   |
-| ------ | ------------ | ------------------------------------------------------------------------------------------ |
-| P0     | 9            | 创建发票、编辑草稿、查看列表、查看详情、开具发票、标记已付、配置销售方、申请发票、审核开具 |
-| P1     | 3            | 作废发票、查看我的发票、系统标记逾期                                                       |
-| P2     | 0            | -                                                                                          |
 
 ---
 
