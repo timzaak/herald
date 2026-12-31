@@ -39,6 +39,6 @@ Open the [admin console](http://localhost:3000). See the [getting started guide]
 
 ## Docs and support
 
-- [Website](https://www.fornetcode.com) · [API reference](docs-web/openapi.json) · [Browser SDK](sdk/web/README.md) · [Node.js SDK](sdk/node/README.md) · [Rust SDK](sdk/rust/README.md)
+- [Website](https://www.fornetcode.com) · [API reference](https://www.fornetcode.com/docs/openapi) · [Browser SDK](sdk/web/README.md) · [Node.js SDK](sdk/node/README.md) · [Rust SDK](sdk/rust/README.md)
 - For AI coding tools, see the [LLM docs](https://www.fornetcode.com/llms.txt) and [MCP integration guide](https://www.fornetcode.com/en/docs/integration/mcp).
 - [Open an issue](https://github.com/timzaak/herald/issues) · [Email us](mailto:zsy.evan@gmail.com)

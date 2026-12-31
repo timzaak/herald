@@ -39,6 +39,6 @@ uv run scripts/demo-start.py
 
 ## 文档与支持
 
-- [官网](https://www.fornetcode.com/zh) · [API 参考](docs-web/openapi.json) · [浏览器 SDK](sdk/web/README.md) · [Node.js SDK](sdk/node/README.md) · [Rust SDK](sdk/rust/README.md)
+- [官网](https://www.fornetcode.com/zh) · [API 参考](https://www.fornetcode.com/docs/openapi) · [浏览器 SDK](sdk/web/README.md) · [Node.js SDK](sdk/node/README.md) · [Rust SDK](sdk/rust/README.md)
 - AI 编程工具可使用 [LLM 文档](https://www.fornetcode.com/llms.txt)和 [MCP 接入指南](https://www.fornetcode.com/zh/docs/integration/mcp)。
 - [提交问题](https://github.com/timzaak/herald/issues) · [邮件联系](mailto:zsy.evan@gmail.com)
