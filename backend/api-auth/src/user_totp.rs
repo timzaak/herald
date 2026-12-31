@@ -116,11 +116,6 @@ pub async fn handle_enable_totp(
     // password reauthentication.
     let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
     let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
-    let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
-        .iter()
-        .map(|code| UserTotpService::hash_backup_code(code))
-        .collect();
-    let backup_codes_hashes = backup_codes_hashes?;
 
     // Consume the single-use reauth ticket only after prerequisites validate, just before the state mutation.
     consume_reauth(
@@ -131,6 +126,14 @@ pub async fn handle_enable_totp(
         TargetOperation::BindAuthenticator,
     )
     .await?;
+
+    // Ten synchronous bcrypt hashes only after the ceremony passed: requests
+    // with a bogus ticket must not burn worker threads on hashing.
+    let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
+        .iter()
+        .map(|code| UserTotpService::hash_backup_code(code))
+        .collect();
+    let backup_codes_hashes = backup_codes_hashes?;
 
     if existing_config.is_some() {
         totp_repo.delete_config(user_id).await?;
@@ -516,11 +519,6 @@ pub async fn handle_regenerate_totp(
     // the single-use reauth ticket so a keystore/KEK failure does not burn it.
     let dek = crate::totp_secret_keys::ensure_realm_dek(&state, &user.realm_id).await?;
     let secret_hash = UserTotpService::encrypt_secret(&secret, &dek.key)?;
-    let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
-        .iter()
-        .map(|code| UserTotpService::hash_backup_code(code))
-        .collect();
-    let backup_codes_hashes = backup_codes_hashes?;
 
     consume_reauth(
         &state,
@@ -530,6 +528,14 @@ pub async fn handle_regenerate_totp(
         TargetOperation::BindAuthenticator,
     )
     .await?;
+
+    // Ten synchronous bcrypt hashes only after the ceremony passed: requests
+    // with a bogus ticket must not burn worker threads on hashing.
+    let backup_codes_hashes: Result<Vec<String>, _> = backup_codes
+        .iter()
+        .map(|code| UserTotpService::hash_backup_code(code))
+        .collect();
+    let backup_codes_hashes = backup_codes_hashes?;
 
     let temp_token = format!("totp_regen_{}", Uuid::now_v7());
     let temp_key = format!("totp:setup:temp:{}", temp_token);
