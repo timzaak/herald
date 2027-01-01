@@ -168,6 +168,9 @@ export function OAuthConsentPage() {
           oauthClientId: oauthParams.oauthClientId,
           redirectUri: oauthParams.redirectUri,
           state: oauthParams.state,
+          // Roots the __root guard's authenticated-bounce exemption: a
+          // restored same-realm session must still reach this login form.
+          ...(ticketFailed ? { consentTicketFailed: '1' } : {}),
         },
       })
     }

@@ -1460,6 +1460,98 @@ mod tests {
         );
     }
 
+    // The same collision class as the transition test above, on the refund axis:
+    // payment_event dedup keys on external_event_id alone, and successive
+    // partial refunds for one transaction raise the cumulative refundedAmount
+    // — a bare `:refund.created` id would tombstone the transaction after the
+    // FIRST partial refund, so the later remainder (cumulative − recorded)
+    // could never be compensated. The synthetic id must embed the cumulative
+    // figure so each observation level dedupes only against itself.
+    #[test_context(CompensationTestContext)]
+    #[tokio::test]
+    async fn test_creem_refund_event_ids_embed_cumulative_refunded(
+        ctx: &mut CompensationTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        let pool = &ctx._app_state.pool;
+
+        let mock_server = MockServer::start().await;
+        insert_realm_creem_config(pool, &realm_id, "ck_test_refund_cumulative").await;
+        insert_realm_base_url(pool, &realm_id, "creem", &mock_server.uri()).await;
+
+        let empty_subscriptions = || {
+            Mock::given(method("GET"))
+                .and(path("/v1/subscriptions/search"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "data": [], "pagination": { "total_records": 0, "total_pages": 0, "current_page": 1, "next_page": null, "prev_page": null }
+                })))
+        };
+
+        let tx_page = |refunded_amount: i64| {
+            serde_json::json!({
+                "data": [
+                    {
+                        "id": "tx_refund_partial_001",
+                        "mode": "test",
+                        "object": "transaction",
+                        "amount": 5000,
+                        "currency": "USD",
+                        "type": "payment",
+                        "status": "paid",
+                        "created_at": chrono::Utc::now().timestamp(),
+                        "amount_paid": 5000,
+                        "refunded_amount": refunded_amount,
+                        "order": { "order_id": "order_rr_1" },
+                        "subscription": { "subscription_id": "sub_rr_1" },
+                        "customer": { "customer_id": "cust_rr_1" }
+                    }
+                ],
+                "pagination": { "total_records": 1, "total_pages": 1, "current_page": 1, "next_page": null, "prev_page": null }
+            })
+        };
+
+        Mock::given(method("GET"))
+            .and(path("/v1/transactions/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tx_page(100)))
+            .mount(&mock_server)
+            .await;
+        empty_subscriptions().mount(&mock_server).await;
+
+        let processor = MockProcessor::new();
+        let call_log = processor.call_log();
+        let job = build_job(ctx, &processor);
+        job.run().await.expect("first sweep");
+
+        let calls = get_calls(&call_log);
+        let refund = calls
+            .iter()
+            .find(|c| c.event_type == "refund.created")
+            .expect("a refunded transaction must derive refund.created");
+        assert_eq!(
+            refund.payload["id"],
+            serde_json::json!("tx_refund_partial_001:refund.created:100"),
+            "the synthetic refund id must embed the cumulative refundedAmount observed"
+        );
+
+        mock_server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/transactions/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tx_page(250)))
+            .mount(&mock_server)
+            .await;
+        empty_subscriptions().mount(&mock_server).await;
+        job.run().await.expect("second sweep");
+
+        let calls = get_calls(&call_log);
+        let later_refund = calls.iter().any(|c| {
+            c.payload["id"] == serde_json::json!("tx_refund_partial_001:refund.created:250")
+        });
+        assert!(
+            later_refund,
+            "a later partial refund (larger cumulative) must dispatch under its own synthetic id"
+        );
+    }
+
     /// 回归（审计 run-2：creem-compensation-refund-dispute-payload-unprocessable）：
     /// 补偿任务为 refunded_amount>0 与 status=chargeback 交易派生
     /// refund.created / dispute.created。合成的嵌套订阅对象同时携带

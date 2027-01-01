@@ -372,7 +372,20 @@ impl WebhookCompensationJob {
                 // Synthetic event id embeds the transition discriminator: payment_event dedup is
                 // keyed on external_event_id alone, so a bare object id would permanently suppress
                 // later state transitions (audit run-1: creem-object-id-compensation-dedup-collision).
-                let event_id = format!("{}:{}", tx.id, event_type);
+                // A refund.created id also embeds the cumulative refundedAmount: successive partial
+                // refunds raise the figure, and a bare `:refund.created` id would tombstone the
+                // transaction after the first partial refund — the later remainder (cumulative −
+                // recorded) must stay reachable for compensation.
+                let event_id = if event_type == "refund.created" {
+                    format!(
+                        "{}:{}:{}",
+                        tx.id,
+                        event_type,
+                        tx.refunded_amount.unwrap_or(0)
+                    )
+                } else {
+                    format!("{}:{}", tx.id, event_type)
+                };
 
                 // camelCase keys for the handler. The nested subscription carries BOTH spellings:
                 // lifecycle parsers read `subscriptionId`, the dispute parser reads `subscription.id`

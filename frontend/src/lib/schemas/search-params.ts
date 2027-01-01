@@ -36,6 +36,13 @@ export const loginSearchSchema = baseLoginSearchSchema.extend({
   code_challenge_method: z.string().optional(),
   scope: z.string().optional(),
   nonce: z.string().optional(),
+  /**
+   * Failed consent-ticket handoff marker (set by the OAuth consent page): the
+   * restored same-realm session cannot drive the pending OAuth flow, so the
+   * root guard must let an authenticated visitor reach this login form for a
+   * fresh login with the continuation params preserved.
+   */
+  consentTicketFailed: z.string().optional(),
 })
 
 /**
