@@ -30,6 +30,7 @@ pub struct GoogleIdTokenClaims {
     pub iss: String,
     pub aud: String,
     pub exp: u64,
+    pub nonce: Option<String>,
     pub email: Option<String>,
     pub email_verified: Option<StringOrBool>,
     pub name: Option<String>,

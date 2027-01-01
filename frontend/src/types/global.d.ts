@@ -44,6 +44,7 @@ declare global {
   interface GoogleAccountsId {
     initialize(config: {
       client_id: string
+      nonce: string
       callback: (response: GoogleCredentialResponse) => void
       auto_select?: boolean
       cancel_on_tap_outside?: boolean

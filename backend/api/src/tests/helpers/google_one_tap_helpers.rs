@@ -82,6 +82,8 @@ pub struct MintIdTokenOpts<'a> {
     pub sub: String,
     pub aud: String,
     pub iss: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<String>,
     pub exp: u64,
     pub iat: u64,
     pub email: String,
@@ -106,6 +108,7 @@ impl<'a> Default for MintIdTokenOpts<'a> {
             sub: uuid::Uuid::now_v7().to_string(),
             aud: "google-test-client-id".to_string(),
             iss: "https://accounts.google.com".to_string(),
+            nonce: Some("gis-attempt".into()),
             exp: now + 3600,
             iat: now,
             email: format!("ot-{}@test.com", uuid::Uuid::now_v7()),

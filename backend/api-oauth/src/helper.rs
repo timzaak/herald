@@ -1206,6 +1206,17 @@ pub async fn handle_oauth_callback_error(
     .map(Some)
 }
 
+pub(crate) fn sha256_hex(input: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let digest = Sha256::digest(input);
+    let mut hex = String::with_capacity(digest.len().saturating_mul(2));
+    for byte in digest {
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    hex
+}
+
 #[cfg(test)]
 mod downstream_redirect_tests {
     use super::*;
