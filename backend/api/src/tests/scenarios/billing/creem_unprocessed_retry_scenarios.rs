@@ -118,6 +118,7 @@ mod tests {
             Arc::new(WebhookEventProcessorImpl::new((*ctx.app_state).clone())),
             50,
             60,
+            10,
         );
         let stats = job.run().await.expect("retry job should succeed");
         assert!(

@@ -133,6 +133,7 @@ async fn main() -> Result<()> {
         event_processor.clone(),
         100,
         300,
+        10,
     ));
 
     // [US-PA-004]: closes pending attempts whose expires_at has passed (e.g. unscanned WeChat QR orders).

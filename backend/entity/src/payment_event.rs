@@ -22,6 +22,8 @@ pub struct Model {
     /// Backoff retry time for the processed=false sweep (PaymentEventRetryJob); NULL = eligible for immediate retry
     #[sea_orm(nullable)]
     pub next_retry_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(default_value = "0")]
+    pub retry_count: i32,
     pub created_at: DateTimeWithTimeZone,
 }
 

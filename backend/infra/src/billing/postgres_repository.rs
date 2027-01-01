@@ -1403,6 +1403,7 @@ impl BillingRepository for PostgresBillingRepository {
                 .processing_started_at
                 .map(sea_orm::prelude::DateTimeWithTimeZone::from)),
             next_retry_at: Set(None),
+            retry_count: Default::default(),
             created_at: Set(sea_orm::prelude::DateTimeWithTimeZone::from(
                 event.created_at,
             )),

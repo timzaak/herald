@@ -405,7 +405,7 @@ async fn execute_sql_batch_with_do_blocks(
             current_statement.push_str(line);
             current_statement.push('\n');
 
-            if trimmed.contains("$$") && trimmed.contains("END") {
+            if trimmed.ends_with("$$;") {
                 in_do_block = false;
                 execute_statement(conn, &current_statement).await;
                 current_statement.clear();
