@@ -219,31 +219,18 @@ pub async fn change_password(
             ApiError::internal("Failed to update password")
         })?;
 
-    // Revoke every other session (the current one is preserved); best-effort —
-    // the password is already changed, so a revocation failure must not block the response.
+    // Revoke every other session (preserving the current one) so concurrent
+    // old-password logins cannot survive rotation; best-effort — the password
+    // is already changed, so a revocation failure must not block the response.
     let token_service = &state.browser_token_service;
-    let current_family_id = context.family_id;
-    match token_service.list_user_sessions(&identity.user_id()).await {
-        Ok(sessions) => {
-            for session in sessions {
-                if session.family_id == current_family_id {
-                    continue;
-                }
-                if let Err(e) = token_service.revoke_family(session.family_id).await {
-                    tracing::warn!(
-                        error = %e,
-                        family_id = %session.family_id,
-                        "change_password: failed to revoke other session"
-                    );
-                }
-            }
-        }
-        Err(e) => {
-            tracing::warn!(
-                error = %e,
-                "change_password: failed to list sessions for revocation"
-            );
-        }
+    if let Err(e) = token_service
+        .revoke_user_families_except(&identity.user_id(), context.family_id)
+        .await
+    {
+        tracing::warn!(
+            error = %e,
+            "change_password: failed to revoke other sessions"
+        );
     }
 
     Ok(ApiResult::ok(

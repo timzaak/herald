@@ -190,7 +190,9 @@ async fn oidc_login_to_code(
         "OIDC authorize must still redirect to the login page"
     );
 
-    let login_response = login_with_oauth(
+    // Deferred consent: an unremembered third-party client gets the session
+    // plus the consent page at login; complete the consent to mint the code.
+    crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         realm_id,
         email,
@@ -199,18 +201,7 @@ async fn oidc_login_to_code(
         redirect_uri,
         state,
     )
-    .await;
-    assert_eq!(
-        login_response.status(),
-        StatusCode::OK,
-        "OIDC login must succeed"
-    );
-    let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("OIDC login must return redirectTo with the authorization code");
-    extract_auth_code_from_redirect(redirect_to)
-        .expect("redirectTo must carry the authorization code")
+    .await
 }
 
 /// Exchanges a code at /token asserting success; id_token/access_token extraction stays at call sites for specific failure messages.
@@ -328,6 +319,7 @@ async fn test_scenario_oidc_discovery_returns_standard_configuration(ctx: &mut S
     assert_eq!(
         discovery["scopes_supported"],
         serde_json::json!([
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
@@ -627,6 +619,16 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         .await
         .expect("Failed to disable user");
 
+    // The deferred-consent login already minted the session family the
+    // consent page rides on; the pinned invariant is that the rejected
+    // exchange mints nothing new for the disabled user.
+    let conn = &ctx._app_state.cache;
+    let mut families_before: Vec<String> = conn
+        .smembers(&format!("bt:user_fams:{user_id}"))
+        .await
+        .expect("SMEMBERS on the user family index must succeed");
+    families_before.sort();
+
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -651,14 +653,14 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         "no tokens of any kind may be issued; got {error_json}"
     );
 
-    let conn = &ctx._app_state.cache;
-    let families: Vec<String> = conn
+    let mut families_after: Vec<String> = conn
         .smembers(&format!("bt:user_fams:{user_id}"))
         .await
         .expect("SMEMBERS on the user family index must succeed");
-    assert!(
-        families.is_empty(),
-        "a rejected exchange must not leave a browser token family behind; got {families:?}"
+    families_after.sort();
+    assert_eq!(
+        families_after, families_before,
+        "a rejected exchange must not mint any new browser token family; got {families_after:?}"
     );
 }
 
@@ -902,12 +904,22 @@ async fn passkey_oidc_login_to_code(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    // Deferred consent: the passkey entrance hands back the session plus
+    // the consent page; approve the consent with that session to mint the
+    // code.
     let verify_body: Value = response_json(response).await;
-    let redirect_to = verify_body["redirectTo"]
+    let verify_session = verify_body["accessToken"]
         .as_str()
-        .expect("passkey login with OAuth context must return redirectTo");
-    extract_auth_code_from_redirect(redirect_to)
-        .expect("redirectTo must carry the authorization code")
+        .expect("passkey completion carries the deferred-consent session");
+    crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        realm_id,
+        verify_session,
+        client_id,
+        redirect_uri,
+        state,
+    )
+    .await
 }
 
 #[test_context(SchemaTestContext)]
@@ -1300,6 +1312,9 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     );
     assert_consent_required_and_recover(ctx, &login_json).await;
 
+    // Deferred consent: legal consent recovered, but the client grant is
+    // not yet remembered — the login returns the session plus the consent
+    // page; approve the consent with that session to mint the code.
     let login_response = login_with_oauth(
         ctx,
         &realm_id,
@@ -1312,11 +1327,18 @@ async fn test_scenario_oidc_consent_gate_blocks_id_token_until_consent_recorded(
     .await;
     assert_eq!(login_response.status(), StatusCode::OK);
     let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
+    let login_session = login_json["accessToken"]
         .as_str()
-        .expect("consented login must issue the authorization code");
-    let auth_code = extract_auth_code_from_redirect(redirect_to)
-        .expect("redirectTo must carry the authorization code");
+        .expect("consented login carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        login_session,
+        "oidc-consent-app",
+        redirect_uri,
+        &state,
+    )
+    .await;
 
     let token_json: Value = oidc_exchange_tokens(
         ctx,
@@ -1434,12 +1456,21 @@ async fn test_scenario_oidc_totp_flow_propagates_scope_and_nonce(ctx: &mut Schem
 
     let verify_response = verify_totp_with_oauth(ctx, &realm_id, temp_token, &totp_code).await;
     assert_eq!(verify_response.status(), StatusCode::OK);
+    // Deferred consent: TOTP completion hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
     let verify_json: Value = response_json(verify_response).await;
-    let redirect_to = verify_json["redirectTo"]
+    let verify_session = verify_json["accessToken"]
         .as_str()
-        .expect("TOTP verify must issue the authorization code");
-    let auth_code = extract_auth_code_from_redirect(redirect_to)
-        .expect("redirectTo must carry the authorization code");
+        .expect("TOTP completion carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        verify_session,
+        "oidc-totp-app",
+        redirect_uri,
+        &state,
+    )
+    .await;
 
     let token_json: Value = oidc_exchange_tokens(
         ctx,

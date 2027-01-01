@@ -499,22 +499,31 @@ async fn issue_signup_email_code(state: &AppState, email: &str) -> Result<String
         ApiError::internal("Failed to create verification code")
     })?;
 
+    let attempts_key = signup_code_attempts_key(email);
+    let _ = state.cache.del(&attempts_key).await;
+
     store_email_code_debug_echo(state, ADMIN_REALM_ID, "signup", email, &code).await;
 
     Ok(code)
 }
 
-/// Atomically consume the single-use signup verification code bound to the
-/// submitted mailbox. `DELETE ... RETURNING` makes check-and-burn one
-/// statement, so exactly one racing request can succeed per issued code.
-/// Zero rows means no unexpired 'signup' code matches the (code, email)
-/// pair — one message for wrong code, wrong mailbox and expired alike, so
-/// the response cannot act as an oracle for which part was off.
+fn signup_code_attempts_key(email: &str) -> String {
+    format!("signup:email_code:attempts:{email}")
+}
+
+/// Atomically check-and-burn the single-use signup verification code
+/// (`DELETE ... RETURNING`, exactly one racing request can win). A per-code
+/// attempt counter in `CacheBackend` (Redis + Moka) prevents distributed
+/// guessing across the 30-minute TTL. Zero rows means no unexpired 'signup'
+/// code matches — the uniform error response cannot act as an oracle.
 async fn consume_signup_email_code(
     state: &AppState,
     email: &str,
     code: &str,
 ) -> Result<(), ApiError> {
+    const MAX_SIGNUP_CODE_ATTEMPTS: i64 = 5;
+    let attempts_key = signup_code_attempts_key(email);
+
     // TTL cutoff — an emailed code must not stay usable forever.
     let cutoff = chrono::Utc::now()
         .checked_sub_signed(chrono::Duration::seconds(
@@ -542,10 +551,33 @@ async fn consume_signup_email_code(
         ApiError::internal("Failed to verify email code")
     })?;
     if consumed.is_none() {
+        // Fail closed on cache errors: swallowing them would silently disable the
+        // guess limit for as long as the outage lasts.
+        let attempts = state.cache.incr(&attempts_key, 1).await.map_err(|e| {
+            tracing::error!("Failed to count signup code attempts: {}", e);
+            ApiError::internal("Failed to verify email code")
+        })?;
+        if attempts == 1 {
+            let _ = state
+                .cache
+                .expire(&attempts_key, EMAIL_VERIFICATION_CODE_TTL_SECONDS)
+                .await;
+        }
+        if attempts >= MAX_SIGNUP_CODE_ATTEMPTS {
+            let _ = sqlx::query(
+                "DELETE FROM email_verification_code WHERE realm_id = $1 AND email = $2 AND type = 'signup'",
+            )
+            .bind(ADMIN_REALM_ID)
+            .bind(email)
+            .execute(&state.pool)
+            .await;
+            let _ = state.cache.del(&attempts_key).await;
+        }
         return Err(ApiError::bad_request(
             "invalid email verification code".to_string(),
         ));
     }
+    let _ = state.cache.del(&attempts_key).await;
     Ok(())
 }
 

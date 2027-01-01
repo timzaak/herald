@@ -594,7 +594,21 @@ impl MemoryCacheStore {
     }
 
     pub async fn get_del(&self, key: &str) -> Result<Option<Vec<u8>>, CacheError> {
-        Ok(self.kv.remove(key).await.map(|v| v.data))
+        // GETDEL must treat a logically expired (not yet swept) entry as
+        // absent: `Cache::remove` skips the per-entry TTL check and would hand
+        // the stale value back, so claim via the entry API whose decision
+        // read filters expired entries (same per-key serialization).
+        let claimed = self
+            .kv
+            .entry(key.to_string())
+            .and_compute_with(|maybe| async move {
+                match maybe {
+                    Some(_) => Op::Remove,
+                    None => Op::Nop,
+                }
+            })
+            .await;
+        Ok(claimed.into_entry().map(|entry| entry.into_value().data))
     }
 
     /// INCR preserving the key's remaining TTL, atomic per key.
@@ -1048,6 +1062,19 @@ mod memory_tests {
             .unwrap();
         let bytes = cache.get_del("k").await.unwrap().unwrap();
         assert_eq!(bytes, b"\x00\x01payload");
+        assert_eq!(cache.get_del("k").await.unwrap(), None);
+    }
+
+    // GWT: GETDEL on a logically expired entry must be nil. `expire(_, 0)` is
+    // immediate logical expiry, but the stale entry stays physically in the
+    // map until the housekeeper sweeps it — a TTL-unaware claim (the former
+    // `Cache::remove`) hands the dead value back, so only an expiry-aware
+    // claim passes both this and `get_del_is_atomic_remove`.
+    #[tokio::test]
+    async fn get_del_treats_expired_entry_as_absent() {
+        let cache = memory();
+        cache.set_ex("k", b"payload".to_vec(), 60).await.unwrap();
+        cache.expire("k", 0).await.unwrap();
         assert_eq!(cache.get_del("k").await.unwrap(), None);
     }
 

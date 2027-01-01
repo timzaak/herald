@@ -13,7 +13,7 @@
 ### 凭证类与权限
 
 - **凭证类区分**：浏览器 token 分 `FirstParty` 与 `CustomUserUi` 两类，互不混用。`FirstParty` 只能由内置保留 Client App 经 Authorization Code + PKCE 换取，执行完整 RBAC；`CustomUserUi` 由登录直签。内置保留 Client App 由服务端内部标记判定（管理端仅只读标识内置应用供管理员识别，不接受写入），凭证类判定服务端 fail-closed，不接受请求声明凭证类。
-- **switch-client 直签发例外**：已持 `FirstParty` 凭据的调用方可经 switch-client 直签发入口直接取得新 `FirstParty` 凭证家族（不走 PKCE），前置条件缺一不可——调用方当前须已持 `FirstParty` 凭据（`CustomUserUi` 会话不可直跳）、目标限定两个内置 client（管理控制台/用户账户中心）且须与当前 client 不同、切往管理台还须持至少一项管理权限（RBAC 资格校验）；签发后吊销源家族并记录审计。
+- **switch-client 直签发例外**：已持 `FirstParty` 凭据的调用方可经 switch-client 直签发入口直接取得新 `FirstParty` 凭证家族（不走 PKCE），前置条件缺一不可——调用方当前须已持 `FirstParty` 凭据（`CustomUserUi` 会话不可直跳）并携带与当前会话匹配的活跃 `refresh_token`、目标限定两个内置 client（管理控制台/用户账户中心）且须与当前 client 不同、切往管理台还须持至少一项管理权限（RBAC 资格校验）；新家族有效期不超过源家族剩余寿命，签发后吊销源家族并记录审计。
 - **普通 Client App 不升级**：普通 Client App 即便完成 PKCE，换得的是 `CustomUserUi` 类浏览器 token（权限上限与登录直签一致），不升级为 `FirstParty`。
 - **用户绑定**：两类浏览器 token 都必须绑定单一登录用户，不可为 realm/client 级凭证。
 - **权限上限**：`CustomUserUi` token 只获得明确归类的用户自服务权限（资料/语言偏好/改密码/TOTP/Passkey/注销账号/登出/积分/交易/购买/发票/订阅/订阅取消），管理员能力和未知能力默认拒绝，新增能力必须显式归类；该上限由授权层执行，不依赖 URL 前缀，token 所属用户即使同时拥有管理员角色也不能借该凭证调用管理员能力。`FirstParty` token 执行完整 RBAC，不受该上限约束。

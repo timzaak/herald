@@ -115,6 +115,13 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         'enterpriseError',
         'enterprise_error',
       ].some((key) => loginParams.get(key))
+    // A failed consent-ticket handoff forwards the visitor to /auth/login for
+    // a fresh login (consent continues as the freshly logged-in account, not
+    // the restored session). Without this exemption the authenticated-bounce
+    // below would drop the OAuth continuation params and the flow could
+    // never finish.
+    const isConsentTicketFailedLogin =
+      routePath === '/auth/login' && loginParams.get('consentTicketFailed') === '1'
     // The OAuth consent page is an /auth route that REQUIRES an authenticated
     // user; exempt it from the authenticated-bounce or the continuation params
     // are dropped and the authorization can never finish (it forwards anonymous
@@ -215,14 +222,16 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       }
 
       // Auth routes redirect authenticated users away, except legal pages,
-      // the OAuth consent page (authenticated-only), and cross-realm sessions
-      // (a user must reach this realm's login to re-authenticate).
+      // the OAuth consent page (authenticated-only), fresh logins after a
+      // failed consent-ticket handoff, and cross-realm sessions (a user must
+      // reach this realm's login to re-authenticate).
       if (
         isAuthRoute &&
         authenticated &&
         sessionMatchesRealm &&
         !isOAuthConsentRoute &&
-        !isOrgLogin
+        !isOrgLogin &&
+        !isConsentTicketFailedLogin
       ) {
         // Same landing decision as the post-login redirect (getRedirectPath).
         throw redirect({

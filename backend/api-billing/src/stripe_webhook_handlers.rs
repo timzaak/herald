@@ -1327,6 +1327,23 @@ async fn handle_payment_intent_succeeded(
     realm_id: &str,
     _idempotency_key: &str,
 ) -> Result<PointsTransaction, CoreError> {
+    let object = &event["data"]["object"];
+    // Non-Herald Stripe payments sharing the realm's account have no attemptId
+    // metadata; ignore them as a no-op (matching handle_checkout_session_async_succeeded)
+    // so they never become eternal retry rows that block the global sweep.
+    if parse_attempt_id(&object["metadata"][metadata_keys::ATTEMPT_ID]).is_none() {
+        warn!(
+            realm_id = %realm_id,
+            event_id = %parse_event_id(&event)?,
+            "Stripe payment_intent.succeeded has no attemptId metadata - ignoring"
+        );
+        return Ok(create_placeholder_transaction(
+            Uuid::now_v7(),
+            realm_id,
+            TransactionType::Recharge,
+        ));
+    }
+
     let payload = parse_payment_intent_succeeded_payload(&event)?;
 
     fulfill_payment_attempt(
@@ -3974,7 +3991,7 @@ pub(crate) async fn reprocess_stripe_event(
             // REST-sweep payloads lack webhook metadata; non-Herald events fail
             // strict parsing forever — tombstone (same skip contract as Creem).
             if let CoreError::BadRequest(ref msg) = e
-                && msg.contains("Missing or invalid")
+                && (msg.contains("Missing or invalid") || msg.contains("Missing attemptId"))
             {
                 tracing::warn!(
                     realm_id = %realm_id,

@@ -1080,15 +1080,33 @@ async fn iss_attaches_to_all_redirect_tracks(ctx: &mut TestContext) {
     .await;
     assert_eq!(login_response.status(), StatusCode::OK);
     let login_body: Value = response_json(login_response).await;
-    let login_redirect = login_body["redirectTo"].as_str().expect("login redirect");
+    // Deferred consent: the password login hands back the session plus the
+    // consent page; the code-bearing redirect comes from the decision.
+    let login_session = login_body["accessToken"]
+        .as_str()
+        .expect("deferred-consent login carries the session");
+    let login_decision = consent_decision_on(
+        &app,
+        &realm_id,
+        login_session,
+        client_id,
+        EXTERNAL_REDIRECT_URI,
+        &state,
+        true,
+    )
+    .await;
+    let login_decision_body: Value = response_json(login_decision).await;
+    let login_redirect = login_decision_body["redirect_to"]
+        .as_str()
+        .expect("login-track redirect");
     assert_eq!(
         redirect_query_param(login_redirect, "iss").as_deref(),
         Some(issuer.as_str()),
-        "the password login completion redirect carries the issuer"
+        "the password entrance's consent-issued redirect carries the issuer"
     );
     assert!(
         extract_auth_code_from_redirect(login_redirect).is_some(),
-        "the login completion redirect carries the code"
+        "the consent-issued redirect carries the code"
     );
 
     let state = generate_state();
@@ -1164,11 +1182,28 @@ async fn iss_attaches_to_all_redirect_tracks(ctx: &mut TestContext) {
     )
     .await;
     let login_body: Value = response_json(login_response).await;
-    let redirect_to = login_body["redirectTo"].as_str().expect("browser redirect");
+    // Deferred consent: the fresh browser client has no remembered grant, so
+    // the login hands back the session plus the consent page; the
+    // consent-issued redirect must carry iss like every other track.
+    let login_session = login_body["accessToken"]
+        .as_str()
+        .expect("deferred-consent login carries the session");
+    let decision = consent_decision_on(
+        &app,
+        &realm_id,
+        login_session,
+        "browser-iss-app",
+        "https://browser.example/callback",
+        &state,
+        true,
+    )
+    .await;
+    let body: Value = response_json(decision).await;
+    let redirect_to = body["redirect_to"].as_str().expect("browser redirect");
     assert_eq!(
         redirect_query_param(redirect_to, "iss").as_deref(),
         Some(issuer.as_str()),
-        "the browser (no-resource) flow's login redirect carries iss too"
+        "the browser (no-resource) flow's consent-issued redirect carries iss too"
     );
 }
 
@@ -1201,6 +1236,7 @@ async fn metadata_union_tracks_enabled_entries(ctx: &mut TestContext) {
         json!([
             "calendar:read",
             "common:read",
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
@@ -1229,7 +1265,8 @@ async fn metadata_union_tracks_enabled_entries(ctx: &mut TestContext) {
             "mcp:profile:read",
             "mcp:points:read",
             "mcp:transactions:read",
-            "mcp:subscriptions:read"
+            "mcp:subscriptions:read",
+            "mcp:admin:read"
         ]),
         "the PRM stays on the own resource's fixed scope set"
     );
@@ -1586,7 +1623,10 @@ async fn external_consent_registered_client_reconfirms_new_resource(ctx: &mut Te
     )
     .await;
     assert_eq!(response.status(), StatusCode::FOUND);
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         "ext-remember@test.com",
@@ -1596,11 +1636,6 @@ async fn external_consent_registered_client_reconfirms_new_resource(ctx: &mut Te
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-    let login_body: Value = response_json(login_response).await;
-    let code =
-        extract_auth_code_from_redirect(login_body["redirectTo"].as_str().expect("redirect"))
-            .expect("code");
     let exchange = oauth_token_exchange(
         ctx,
         &realm_id,

@@ -273,6 +273,12 @@ pub async fn verify_reauth(
             }
         }
         ReauthCredential::Totp(code) => {
+            if crate::totp_lockout::totp_lockout_active(&state.cache, &user.id).await? {
+                return Err(ApiError::too_many_requests(
+                    "Too many failed attempts. Please try again in 15 minutes.",
+                ));
+            }
+
             let repo = PostgresUserTotpRepository::new(state.db.clone());
             let config = repo
                 .get_config_by_user_id(user.id)
@@ -299,18 +305,25 @@ pub async fn verify_reauth(
                     match crate::totp_replay::consume_last_code(&state.cache, &user.id, &code)
                         .await?
                     {
-                        crate::totp_replay::CodeConsume::Consumed => {}
+                        crate::totp_replay::CodeConsume::Consumed => {
+                            let _ =
+                                crate::totp_lockout::clear_totp_failures(&state.cache, &user.id)
+                                    .await;
+                        }
                         crate::totp_replay::CodeConsume::Replay => {
                             tracing::warn!(user_id = %user.id, "TOTP code reuse detected at reauth");
+                            record_totp_reauth_failure(state, &user.id).await;
                             return Err(ApiError::unauthorized("Invalid reauthentication factor"));
                         }
                     }
                 }
                 TotpVerificationResult::Replay => {
                     tracing::warn!(user_id = %user.id, "TOTP code reuse detected at reauth");
+                    record_totp_reauth_failure(state, &user.id).await;
                     return Err(ApiError::unauthorized("Invalid reauthentication factor"));
                 }
                 TotpVerificationResult::Expired => {
+                    record_totp_reauth_failure(state, &user.id).await;
                     return Err(ApiError::unauthorized("Invalid reauthentication factor"));
                 }
             }
@@ -421,6 +434,10 @@ fn passkey_service(
         Arc::new(PostgresPasskeyRealmConfigReader::new(state.pool.clone())),
     )
     .map_err(|_| ApiError::internal("Failed to initialize Passkey reauthentication"))
+}
+
+async fn record_totp_reauth_failure(state: &AppState, user_id: &uuid::Uuid) {
+    let _ = crate::totp_lockout::record_totp_failure(&state.cache, user_id).await;
 }
 
 #[cfg(test)]

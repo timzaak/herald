@@ -703,6 +703,59 @@ pub async fn sms_otp_verify(
         payload.redirect_uri.as_deref(),
         payload.state.as_deref(),
     ) {
+        if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
+            &state,
+            &realm_id,
+            user.id,
+            &client_app.client_id,
+            oauth_client_id,
+            redirect_uri,
+            state_param,
+        )
+        .await?
+        {
+            let tokens = state
+                .browser_token_service
+                .create_token_family_with_auth_method(
+                    &user,
+                    &client_app,
+                    user_agent.clone(),
+                    Some(ip.clone()),
+                    AuthMethod::SmsOtp,
+                )
+                .await?;
+            if let Err(audit_err) = state
+                .audit_event_repository
+                .create(NewAuditEvent {
+                    realm_id: realm_id.clone(),
+                    category: AuditCategory::Auth,
+                    action: AuditAction::AuthLogin,
+                    actor_id: user.id.to_string(),
+                    actor_type: Some(ActorType::User),
+                    actor_name: Some(user.email.clone()),
+                    target_type: AuditTargetType::User,
+                    target_id: user.id.to_string(),
+                    target_name: Some(user.email.clone()),
+                    result: AuditResult::Success,
+                    details: Some(serde_json::json!({
+                        "method": "sms_otp",
+                        "client_id": payload.client_id,
+                        "oauth": true,
+                    })),
+                    ip_address: Some(ip.clone()),
+                    user_agent: user_agent.clone(),
+                    trace_id: None,
+                })
+                .await
+            {
+                tracing::warn!(error = %audit_err, "Failed to record SMS OTP login audit event");
+            }
+            return Ok(crate::oauth_oidc::deferred_consent_token_response(
+                tokens,
+                &consent_url,
+            ));
+        }
+
         let state_data = crate::oauth_oidc::load_and_match_state(
             &state.cache,
             oauth_client_id,

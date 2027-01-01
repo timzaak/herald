@@ -27,6 +27,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { m } from '@/paraglide/messages'
+import { setPendingWebhookSecret } from '@/lib/one-time-handoff'
 import { realmPath, useCurrentSearch, useResolvedRealmContext } from '@/lib/realm-routing'
 
 export const Route = createFileRoute('/$realmId/manage/webhooks/')({
@@ -131,9 +132,9 @@ export function WebhooksPage() {
       // edit page reflects the rotated secretHint.
       void queryClient.invalidateQueries({ queryKey: queryKeys.webhook(realmId, data.id) })
       rotateDialog.close()
+      setPendingWebhookSecret(data)
       void navigate({
         to: realmPath(realmContext, '/manage/webhooks/reveal'),
-        state: { secretData: data } as unknown as Parameters<typeof navigate>[0]['state'],
       })
     },
   })

@@ -18,10 +18,15 @@ import { makeWebhookSubscription } from '@/test/fixtures/webhook-subscriptions'
 
 const createWebhookSubscriptionMock = vi.fn()
 const updateWebhookSubscriptionMock = vi.fn()
+const setPendingWebhookSecretMock = vi.fn()
 
 vi.mock('@/lib/api-generated', () => ({
   createWebhookSubscription: (...args: unknown[]) => createWebhookSubscriptionMock(...args),
   updateWebhookSubscription: (...args: unknown[]) => updateWebhookSubscriptionMock(...args),
+}))
+
+vi.mock('@/lib/one-time-handoff', () => ({
+  setPendingWebhookSecret: (...args: unknown[]) => setPendingWebhookSecretMock(...args),
 }))
 
 const navigateMock = vi.fn()
@@ -90,6 +95,7 @@ describe('WebhookSubscriptionFormPage endpoint URL pre-validation', () => {
     createWebhookSubscriptionMock.mockReset()
     updateWebhookSubscriptionMock.mockReset()
     navigateMock.mockReset()
+    setPendingWebhookSecretMock.mockReset()
     createWebhookSubscriptionMock.mockResolvedValue({
       data: { id: 'new-sub', secret: 'whsec_newsecret', endpointUrl: 'https://example.com/cb' },
       error: undefined,
@@ -167,7 +173,7 @@ describe('WebhookSubscriptionFormPage endpoint URL pre-validation', () => {
     expect(createWebhookSubscriptionMock).not.toHaveBeenCalled()
   })
 
-  it('navigates to the reveal page carrying the one-time secret after create', async () => {
+  it('hands the one-time secret to the reveal page via module memory after create', async () => {
     renderForm({ mode: 'create' })
 
     await fillEndpointUrl(user, 'https://example.com/webhooks/herald')
@@ -179,7 +185,16 @@ describe('WebhookSubscriptionFormPage endpoint URL pre-validation', () => {
     })
     const call = navigateMock.mock.calls[0][0]
     expect(call.to).toBe('/manage/webhooks/reveal')
-    expect(call.state.secretData.secret).toBe('whsec_newsecret')
+    // The plaintext secret must never travel through router state, URL or
+    // history: it is handed off in module memory and consumed exactly
+    // once by the reveal page.
+    expect(call.state).toBeUndefined()
+    expect(setPendingWebhookSecretMock).toHaveBeenCalledTimes(1)
+    expect(setPendingWebhookSecretMock).toHaveBeenCalledWith({
+      id: 'new-sub',
+      secret: 'whsec_newsecret',
+      endpointUrl: 'https://example.com/cb',
+    })
   })
 
   it('pre-fills endpoint URL and categories in edit mode and PUTs the replacement', async () => {

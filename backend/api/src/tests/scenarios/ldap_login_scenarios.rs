@@ -2,6 +2,7 @@
 // directory-unavailable 503, disabled account, TOTP handoff, downstream OAuth branch, Turnstile, shared rate-limit budget. Auth simulated by MockLdapAuthenticator (search-then-bind, no container).
 // RateLimitConfig.enforce_in_dev defaults false: the rate-limit scenario asserts the ACTUAL (non-429) behaviour and MUST NOT be strengthened to assert 429.
 
+use crate::tests::helpers::auth_helpers::{create_admin_session_with_user, grant_realm_admin_role};
 use crate::tests::helpers::ldap_helpers::{
     MockLdapState, MockLdapUser, current_effective_agreements, enable_ldap, ldap_login,
     ldap_login_ext, mock_dir, one_mock_user,
@@ -564,6 +565,25 @@ async fn test_scenario_ldap_login_with_oauth_context_redirects(ctx: &mut TestCon
 
     let ds_client = "ldap-ds-client";
     let redirect_uri = "https://app.example.com/callback";
+
+    // Deferred consent makes the login resolve the downstream client app;
+    // register it so the seeded state points at a real client.
+    let realm_id = ctx._realm_id.clone();
+    let (admin_token, admin_user) =
+        create_admin_session_with_user(ctx, "ld-ds-admin@test.com", 1800).await;
+    grant_realm_admin_role(ctx, &admin_user).await;
+    let create_response =
+        crate::tests::helpers::oauth_pkce_helpers::create_client_app_with_redirect_uris(
+            ctx,
+            &realm_id,
+            &admin_token,
+            ds_client,
+            "LDAP DS App",
+            &[redirect_uri],
+        )
+        .await;
+    assert_eq!(create_response.status(), StatusCode::CREATED);
+
     let downstream_state = format!("ds-{}", uuid::Uuid::now_v7().simple());
     let state_value = json!({
         "client_id": ds_client,
@@ -599,7 +619,38 @@ async fn test_scenario_ldap_login_with_oauth_context_redirects(ctx: &mut TestCon
     .await;
     assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = crate::tests::response_json(resp).await;
-    let redirect_to = body["redirectTo"].as_str().expect("redirectTo required");
+    // Deferred consent: the LDAP entrance hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
+    let session_token = body["accessToken"]
+        .as_str()
+        .expect("deferred-consent login carries the session");
+    let decision = ctx
+        .create_unified_test_router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/oauth/{}/consent", ctx._realm_id))
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {session_token}"))
+                .body(Body::from(
+                    json!({
+                        "oauth_client_id": ds_client,
+                        "redirect_uri": redirect_uri,
+                        "state": downstream_state,
+                        "approved": true,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(decision.status(), StatusCode::OK);
+    let decision_body: serde_json::Value = crate::tests::response_json(decision).await;
+    assert_eq!(decision_body["status"], json!("authorized"));
+    let redirect_to = decision_body["redirect_to"]
+        .as_str()
+        .expect("redirectTo required");
     assert!(
         redirect_to.starts_with(&format!("{redirect_uri}?code=ac_")),
         "redirect must carry an authorization code; got {redirect_to}"

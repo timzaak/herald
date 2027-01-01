@@ -141,8 +141,8 @@ pub async fn resolve_passkey_rp(
 }
 
 /// Second-factor probe shared by password/LDAP/OTP logins. Realm toggle off → `Ok(false)` (no lockout);
-/// global RP config failures tolerated as "no passkey offered"; otherwise realm-wide credential check —
-/// the decision never follows a caller-chosen `Origin`/`client_id`.
+/// otherwise always answers from the RP-independent realm-wide credential check — RP resolution is
+/// only needed when rendering a challenge, never to decide whether a second factor is required.
 pub async fn login_second_factor_has_passkey(
     state: &AppState,
     realm_id: &str,
@@ -155,17 +155,15 @@ pub async fn login_second_factor_has_passkey(
     }
 
     let repo = PostgresUserPasskeyRepository::new(state.db.clone());
-    // A resolved RP and a 400 (unconfigured Origin) both fall through to the realm-wide check.
     if let Err(error) = resolve_passkey_rp(state, realm_id, headers, client_app_id).await
         && error.status() != StatusCode::BAD_REQUEST
     {
-        tracing::debug!(
+        tracing::warn!(
             user_id = %user_id,
             realm_id = realm_id,
             error = %error,
-            "Passkey RP resolution failed during login second-factor probe; passkey will not be offered"
+            "Passkey RP resolution failed during login second-factor probe; falling back to realm-wide credential check"
         );
-        return Ok(false);
     }
 
     repo.has_any_for_user(realm_id, user_id)

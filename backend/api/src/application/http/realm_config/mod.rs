@@ -1139,6 +1139,7 @@ pub async fn delete_realm_config(
     reject_custom_domain_config(&parsed_config_type)?;
     reject_white_label_config(&parsed_config_type)?;
     reject_sms_routing_config(&parsed_config_type, &config_key)?;
+    reject_totp_key_config(&parsed_config_type)?;
     ensure_provider_config_deletable(&state, &realm_id, &parsed_config_type).await?;
 
     // Captured for the post-write audit (payment vs. generic action split).

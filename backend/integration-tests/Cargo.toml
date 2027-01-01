@@ -26,6 +26,9 @@ redis = { workspace = true }
 [dev-dependencies]
 herald-sdk = { path = "../../sdk/rust" }
 herald-test-support = { path = "../test-support" }
+# Billing compensation scenarios drive WebhookEventProcessorImpl (the same
+# trait object the worker's sweep uses) against the schema-backed app state.
+herald-api-billing = { path = "../api-billing" }
 tokio = { workspace = true, features = ["full"] }
 tower = { workspace = true }
 serde_json = { workspace = true }

@@ -55,6 +55,11 @@ pub struct RefreshBrowserTokenRequest {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchClientRequest {
     pub target_client_id: String,
+    /// Current session's refresh token. Required so a stolen short-lived access token alone
+    /// cannot mint a new refreshable token family.
+    #[serde(default)]
+    #[schema(required = false)]
+    pub refresh_token: Option<String>,
     /// Optional one-time `sso_reauth` ticket required when the current session's `auth_method`
     /// does not satisfy the target Client App's `phone_policy` (US-SP-008).
     #[serde(default)]
@@ -271,7 +276,7 @@ pub async fn switch_client(
             context.auth_method,
         )
         .await?;
-    let next_auth_method = if reauth_required {
+    let reauth_ticket = if reauth_required {
         let Some(token) = request
             .reauth_token
             .as_deref()
@@ -284,6 +289,70 @@ pub async fn switch_client(
                 "Re-authentication is required to access this client application",
             ));
         };
+        Some(token)
+    } else {
+        None
+    };
+
+    // Enforce the realm legal consent gate before minting a new first-party session family
+    // so a stale-consent user cannot bypass agreement re-consent via client switch.
+    let consent_pending = crate::consent_gate::evaluate_login_consent_gate(
+        &state,
+        user,
+        &user.realm_id,
+        None,
+        None,
+        user_agent_from_headers(&headers),
+    )
+    .await;
+    if consent_pending.is_some() {
+        return Err(ApiError::with_error_code(
+            StatusCode::FORBIDDEN,
+            "consent_required",
+            "Agreement consent is required before switching clients",
+        ));
+    }
+
+    let token_service = &state.browser_token_service;
+    // Require the current session's active refresh token bound to this exact family so a stolen
+    // short-lived access token alone cannot mint a new refreshable family.
+    let provided_refresh = request
+        .refresh_token
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ApiError::unauthorized("refresh token required to switch client"))?;
+    let refresh_ctx = token_service
+        .lookup_refresh_context(provided_refresh)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Failed to verify refresh token during client switch");
+            ApiError::internal("Failed to switch client")
+        })?;
+    let Some(refresh_ctx) = refresh_ctx else {
+        return Err(ApiError::unauthorized("invalid refresh token"));
+    };
+    if refresh_ctx.family_id != context.family_id {
+        return Err(ApiError::unauthorized(
+            "refresh token does not match active session",
+        ));
+    }
+    let source_abs_exp = token_service
+        .family_absolute_expires_at(context.family_id)
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "Failed to read source session expiry");
+            ApiError::internal("Failed to switch client")
+        })?
+        .ok_or_else(|| ApiError::unauthorized("source session is no longer active"))?;
+    let now_ts = chrono::Utc::now().timestamp();
+    if source_abs_exp <= now_ts {
+        return Err(ApiError::unauthorized("source session has expired"));
+    }
+    // Consume the one-time `sso_reauth` ticket only after every other check has
+    // passed: burning it earlier wastes the user's step-up on a request that
+    // could not switch anyway (a retry would then demand a fresh step-up).
+    if let Some(token) = reauth_ticket {
         crate::reauth::consume_reauth(
             &state,
             &identity,
@@ -292,12 +361,15 @@ pub async fn switch_client(
             TargetOperation::SsoReauth,
         )
         .await?;
+    }
+    let next_auth_method = if reauth_required {
         AuthMethod::Reauth
     } else {
         context.auth_method
     };
+    // Inherit the source family's remaining absolute TTL so switching never resets the 30-day clock.
+    let remaining_ttl_seconds = source_abs_exp.saturating_sub(now_ts).max(1) as u64;
 
-    let token_service = &state.browser_token_service;
     // Preserve the source family's login-ceremony timestamp across client-switch so a
     // stale stolen session cannot mint a "fresh" session to bypass placeholder-email bind.
     // A switch that just consumed an SsoReauth ticket counts as a fresh ceremony.
@@ -313,13 +385,14 @@ pub async fn switch_client(
             })?
     };
     let tokens = token_service
-        .create_first_party_token_family_with_ceremony_at(
+        .create_first_party_token_family_with_ceremony_and_ttl(
             user,
             &target,
             user_agent_from_headers(&headers),
             Some(ip.clone()),
             next_auth_method,
             auth_ceremony_at,
+            Some(remaining_ttl_seconds),
         )
         .await
         .map_err(|error| {

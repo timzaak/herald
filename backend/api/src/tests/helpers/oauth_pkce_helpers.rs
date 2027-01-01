@@ -203,6 +203,117 @@ pub async fn login_with_oauth(
     app.oneshot(request).await.unwrap()
 }
 
+/// Approve a deferred-consent decision with the session the login minted;
+/// returns the code from the decision redirect.
+pub async fn approve_consent(
+    ctx: &SchemaTestContext,
+    realm_id: &str,
+    session_token: &str,
+    oauth_client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+) -> String {
+    let decision = ctx
+        .create_unified_test_router()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/oauth/{realm_id}/consent"))
+                .header("content-type", "application/json")
+                .header("authorization", format!("Bearer {session_token}"))
+                .body(Body::from(
+                    json!({
+                        "oauth_client_id": oauth_client_id,
+                        "redirect_uri": redirect_uri,
+                        "state": state,
+                        "approved": true,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        decision.status(),
+        axum::http::StatusCode::OK,
+        "the consent decision must succeed"
+    );
+    let decision_json: serde_json::Value = crate::tests::response_json(decision).await;
+    assert_eq!(decision_json["status"], json!("authorized"));
+    let redirect_to = decision_json["redirect_to"]
+        .as_str()
+        .expect("the consent decision carries the code redirect");
+    assert!(
+        redirect_to.starts_with(redirect_uri),
+        "the consent-issued redirect must target the callback, got: {redirect_to}"
+    );
+    let code = extract_auth_code_from_redirect(redirect_to)
+        .expect("the consent decision redirect carries the authorization code");
+    assert!(
+        code.starts_with("ac_"),
+        "authorization codes use the ac_ prefix, got: {code}"
+    );
+    code
+}
+
+/// Login with OAuth context and complete the deferred consent (RFC 6749): the
+/// first login into an ungranted client returns the session plus the consent
+/// page instead of a code, so approve it with that session; a remembered grant
+/// skips the consent page and its login redirect already carries the code.
+pub async fn login_and_complete_consent(
+    ctx: &SchemaTestContext,
+    realm_id: &str,
+    email: &str,
+    password: &str,
+    oauth_client_id: &str,
+    redirect_uri: &str,
+    state: &str,
+) -> String {
+    let login = login_with_oauth(
+        ctx,
+        realm_id,
+        email,
+        password,
+        oauth_client_id,
+        redirect_uri,
+        state,
+    )
+    .await;
+    assert_eq!(
+        login.status(),
+        axum::http::StatusCode::OK,
+        "login inside the OAuth chain must succeed"
+    );
+    let login_json: serde_json::Value = crate::tests::response_json(login).await;
+    // A remembered grant skips the consent page: the login hands back the
+    // code directly (the redirect targets the client callback, not the
+    // consent page), so only first-time logins go through the decision call.
+    if let Some(session_token) = login_json["accessToken"].as_str() {
+        let consent_redirect = login_json["redirectTo"]
+            .as_str()
+            .expect("deferred-consent login returns the consent page redirect");
+        assert!(
+            consent_redirect.contains(&format!("/{realm_id}/auth/consent?")),
+            "login redirectTo must be the consent page, got: {consent_redirect}"
+        );
+        return approve_consent(
+            ctx,
+            realm_id,
+            session_token,
+            oauth_client_id,
+            redirect_uri,
+            state,
+        )
+        .await;
+    }
+    let redirect_to = login_json["redirectTo"]
+        .as_str()
+        .expect("login with OAuth context must return a code redirect");
+    extract_auth_code_from_redirect(redirect_to)
+        .expect("remembered-grant login redirect must carry the authorization code")
+}
+
 pub async fn verify_totp_with_oauth(
     ctx: &SchemaTestContext,
     realm_id: &str,

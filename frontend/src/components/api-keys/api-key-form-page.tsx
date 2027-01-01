@@ -29,6 +29,7 @@ import { ClientAppSelector } from '@/components/shared/client-app-selector'
 import { m } from '@/paraglide/messages'
 import { getErrorMessage } from '@/lib/error-utils'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { setPendingApiKeyReveal } from '@/lib/one-time-handoff'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 import { useFormExitGuard } from '@/hooks/use-unsaved-changes-guard'
 import { UnsavedChangesGuardDialog } from '@/components/shared'
@@ -98,12 +99,12 @@ export function ApiKeyFormPage({ mode, realmId, apiKey }: ApiKeyFormPageProps) {
             roleBindingError = getErrorMessage(error)
           }
         }
+        setPendingApiKeyReveal({
+          keyData: data as CreateApiKeyResponse,
+          roleBindingError,
+        })
         void navigate({
           to: realmPath({ ...realmContext, realmId }, '/manage/api-keys/reveal'),
-          state: {
-            keyData: data,
-            roleBindingError,
-          } as unknown as Parameters<typeof navigate>[0]['state'],
         })
       } else {
         void goToList()

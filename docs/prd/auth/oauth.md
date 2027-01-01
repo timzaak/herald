@@ -16,7 +16,7 @@ Herald 提供 OAuth 2.0 授权与第三方 API 接入能力：第三方应用经
 
 范围外：server-side token 刷新与撤销（浏览器 token 变体支持旋转 refresh token 与即时吊销，见 `docs/prd/integration/custom-user-ui.md`）；OAuth 2.0 Scope 管理（无细粒度 scope 授权页面；唯一例外是 OIDC 身份层识别字面 `openid` scope 以触发 id_token 签发，其余 scope 原样透传）；scope 级细粒度授权勾选页（同意页为 Client App 级整卡批准/拒绝）；已授权 Client 列表与主动撤销入口（当前无用户侧管理界面）；Implicit Flow（OAuth 2.1 不再包含该流程）；API Key 管理界面；Webhooks 和 GraphQL。
 
-前提依赖：Realm 系统（OAuth Config 与 API Key 均为 Realm 级别）；权限管理系统（Realm Admin 权限检查、权限检查 API）；Client App 系统（OAuth 回调验证、redirect_uri 白名单）；用户认证系统（登录和会话管理）；临时状态存储（state、authorization_code）；TOTP 系统（二次认证）；订阅系统（订阅状态查询）；Session Token 验证（第三方 API 的会话校验）。
+前提依赖：Realm 系统（OAuth Config 与 API Key 均为 Realm 级别）；权限管理系统（Realm Admin 权限检查、权限检查 API）；Client App 系统（OAuth 回调验证、redirect_uri 白名单）；用户认证系统（登录和会话管理）；临时状态存储（state、authorization_code、一次性 `consentTicket`；统一缓存后端，支持 Redis 或进程内 Moka）；TOTP 系统（二次认证）；订阅系统（订阅状态查询）；Session Token 验证（第三方 API 的会话校验）。
 
 ## 业务规则与状态
 
@@ -35,11 +35,11 @@ Herald 提供 OAuth 2.0 授权与第三方 API 接入能力：第三方应用经
 - redirect_uri 仅允许 http/https 协议，拒绝协议相对 URL 与 `javascript:` 等危险协议；http 与 https 在所有环境（含生产）均放行——应用层不按环境强制 HTTPS，这是有意的产品决策：该流的安全边界是白名单精确匹配 + 授权码绑定 client_id/redirect_uri/PKCE（scheme 强制不在其上增加实质约束），端到端传输安全由部署层 TLS 终结/反向代理保障；出现因生产 http 回调导致的安全事件，或产品决定恢复应用层强制时，重开此规则
 - 访问令牌必须通过 HTTPS 传输
 - 授权码在签发时绑定 client_id、redirect_uri 与 code_challenge，令牌交换时逐一校验；PKCE 的 code_challenge 必须使用 S256 方法（SHA256）
-- State 和 authorization_code 必须一次性使用，验证后立即失效
+- State、authorization_code 与一次性 `consentTicket` 必须一次性使用，验证/兑换后立即失效
 - 无 OAuth 参数时，登录行为与普通登录完全一致；OAuth 参数不完整（oauthClientId、redirectUri、state 缺少任意一项）时明确报错，不静默降级为普通登录
 - 授权请求接受可选 `scope` 与 `nonce` 参数（存入授权事务状态，随授权码记录传递）；唯一的 scope 语义是识别**字面且区分大小写**的 `openid` token——命中时令牌交换在 access_token 之外额外签发 RS256 `id_token`（回显 `nonce`），未命中时响应完全不含 `id_token` 字段；其余 scope 不做任何解释，原样透传。OIDC 专属语义见 `docs/prd/auth/openid-connect.md`「业务规则与状态」
 - Google One Tap 与 Apple 原生直连登录由专属 PRD 承载（`docs/prd/auth/google-one-tap.md`、`docs/prd/auth/support-mobile-apple-login.md`），不经本流程的授权码交换
-- **授权同意页三分支**：授权请求固定重定向到 SPA 授权同意页（`/{realmId}/auth/consent`，参数原样携带），由同意页完成分支——未登录用户（含仅持有其他 Realm 会话的访客：该会话在本 Realm 不可用，视同未登录转登录页；refresh token 按 Realm 分槽持久化，登录本 Realm 不挤掉原 Realm 会话）带全参转登录页，登录完成即发码；跳转登录页所携 `clientId` 为该 Realm 解析出的登录续接第一方 Client——优先内置 `admin-web-console`，兜底任一启用的第一方 Client，Realm 无任何启用第一方 Client 时该次授权直接失败（不播种 state）；已登录且对该 Client 已有授权记忆（由令牌兑换成功统一写入，覆盖密码/TOTP/Passkey/LDAP/社交/同意页全部发码入口）时静默批准并跳回 redirect_uri 携带授权码；已登录且无授权记忆时展示应用名/图标的同意 UI，批准发码、拒绝按 RFC 6749 以 `error=access_denied` 回跳。一方 Client App 视为登录即授权，不展示同意 UI
+- **授权同意页三分支**：授权请求固定重定向到 SPA 授权同意页（`/{realmId}/auth/consent`，参数原样携带），分支由同意页与后端登录入口共同强制（RFC 6749）——未登录用户（含仅持有其他 Realm 会话的访客：该会话在本 Realm 不可用，视同未登录转登录页；refresh token 按 Realm 分槽持久化，登录本 Realm 不挤掉原 Realm 会话）带全参转登录页；登录完成后，**全部登录入口**（密码、LDAP、SMS OTP、TOTP/Passkey、企业 pending/组织 LDAP/SAML、Google One Tap、Apple 原生、社交 OAuth 回调及微信）口径一致：对于一方 Client App 或已有覆盖授权记忆（`user_client_grant` / `external_resource_grant`）的请求直接发码；对于无授权记忆的第三方/CIMD/外部资源请求，登录入口**不消费 `oauth:state`、不直接签发授权码**，而是建立正常浏览器会话并回跳 `/{realmId}/auth/consent` 由用户显式确认后再发码（JSON 入口返回 token 集合 + `redirectTo`；HTTP 302 回调入口如社交 OAuth、微信、SAML 写入短时一次性 `consentTicket` 并 302 至同意页，同意页经公开端点 `POST /api/oauth/{realmId}/consent/ticket` 原子兑换 token 集合并立即从 URL 移除票据；票据基于统一 `CacheBackend` 实现，同时兼容 Redis 与进程内 Moka）；跳转登录页所携 `clientId` 为该 Realm 解析出的登录续接第一方 Client——优先内置 `admin-web-console`，兜底任一启用的第一方 Client，Realm 无任何启用第一方 Client 时该次授权直接失败（不播种 state）；已登录且对该 Client 已有授权记忆（由令牌兑换成功统一写入，覆盖密码/TOTP/Passkey/LDAP/社交/同意页全部发码入口）时静默批准并跳回 redirect_uri 携带授权码；已登录且无授权记忆时展示应用名/图标的同意 UI，批准发码、拒绝按 RFC 6749 以 `error=access_denied` 回跳。一方 Client App 视为登录即授权，不展示同意 UI
 - 未认证 OAuth 端点实施 per-IP 速率限制，超限返回 429：授权与令牌端点一档；发起 Provider 登录（含上游 JWKS/code2session 拉取）与设备授权流的授权入口更低一档（阈值均为后端统一常量管理的运行默认值，非对外契约，第三方集成方须处理 429）
 
 ### 第三方 API 接入（API Key）
@@ -57,7 +57,7 @@ Herald 提供 OAuth 2.0 授权与第三方 API 接入能力：第三方应用经
 - Herald 经第三方 Provider 登录入口发起授权，回调路径接收 Provider 授权结果，创建或关联 OAuth 用户账户，完成 SSO 登录
 - 通用跳转式链路实际服务 Google、GitHub、Facebook、Apple、Discord；微信网站登录由专属路由承载，不经通用登录入口；`wechat_miniprogram` 不经通用登录入口：Provider 未配置或已禁用凭据时返回 404，已配置时因不生成授权 URL 返回 400，登录走专用 code2session 端点
 - OAuth 账户通过 open_id 关联用户；未命中 provider 身份时才按 Email 匹配。回调是由一次性 state 约束的未认证入口，不以浏览器中是否另有 Herald 会话作为关联依据；Email 命中既有账号时 Provider 返回的邮箱必须已验证，未验证邮箱不得用于关联既有账号（防止经 Provider 未验证邮箱接管既有密码账号，如 GitHub 非主邮箱）。唯一例外是由已验签 provider subject 确定性生成且完全匹配的内部占位邮箱：它既是未返回邮箱的社交登录（Facebook/Apple/WeChat）常态化建号的账户邮箱形态，也用于恢复「账号已创建但 provider link 未落账」的失败重试
-- Facebook 是邮箱验证要求的例外：Facebook 不向第三方应用暴露邮箱级验证标志（Graph 的 `verified` 字段是账号级徽章，非邮箱验证信号），`email` 权限下 Graph 返回的邮箱即账号的 Facebook 已确认主邮箱，故 Facebook 邮箱一律按已验证处理；Graph 未返回邮箱时，按 Apple/WeChat 同款占位策略铸造 `{id}@facebook.placeholder` 占位邮箱（未验证）建号并继续登录，不进入 Email 关联路径，后续登录靠 Facebook 用户唯一标识命中（首封信箱补全规则见 `docs/prd/core/users.md`「业务规则与状态」「邮箱管理」）
+- Facebook 同样适用上述邮箱验证要求（fail-closed）：Facebook 不向第三方应用暴露可靠的邮箱级验证标志（Graph 的 `verified` 字段是已废弃的账号级徽章，非邮箱验证信号），因此 Graph 返回邮箱时 `email_verified` 一律置为 `false`，不得仅凭未验证邮箱自动关联既有账号（命中既有账号时 fail-closed 拒绝）；建号一律不使用未验证真实邮箱——无论 Graph 是否返回邮箱，均按 Apple/WeChat 同款占位策略铸造 `{id}@facebook.placeholder` 占位邮箱（未验证）建号并继续登录，不进入 Email 关联路径，后续登录靠 Facebook 用户唯一标识命中（首封信箱补全规则见 `docs/prd/core/users.md`「业务规则与状态」「邮箱管理」）
 - **自动建号受 Realm 注册政策门控（注册政策优先）**：Provider 凭证未命中已有用户、需要新建账号时，必须先检查当前 Realm 的注册开关。Realm 未开启自动注册时，OAuth 路径不得绕过注册政策自动建号，返回注册未开放提示（以 `409 conflict` 表达），引导用户走显式注册入口；已命中已有用户的关联登录不受此门控影响。注册政策还包括可选的注册邮箱域白名单（见 `docs/prd/core/realm-settings.md`）：配置后，Provider 邮箱域名不在白名单内时建号同样返回 `409 conflict`；白名单为空表示不限。该原则与邮箱验证码登录一致（见 `docs/prd/auth/email-otp-login.md`「业务规则与状态」），对所有 OAuth Provider 统一适用
 
 ### Herald 作为身份 Broker（brokered downstream-state redirect）

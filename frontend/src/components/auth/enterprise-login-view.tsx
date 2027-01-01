@@ -29,7 +29,10 @@ interface Props {
   error?: string
   navigate: (url: string) => void
   onSecondFactorRequired: (tempToken: string, factors: string[]) => void
-  onSession: (tokens: { accessToken: string; refreshToken: string }) => Promise<void>
+  onSession: (
+    tokens: { accessToken: string; refreshToken: string },
+    redirectUrl?: string
+  ) => Promise<void>
   turnstile?: TurnstileStatusResponse | null
 }
 export function EnterpriseLoginView({
@@ -88,11 +91,16 @@ export function EnterpriseLoginView({
       setToken(data.challengeToken)
       return
     } else if (step === 'completed' || step === 'authenticated') {
-      if (data.redirectUrl) return navigate(data.redirectUrl)
+      if (data.redirectUrl && !(client && data.accessToken && data.refreshToken)) {
+        return navigate(data.redirectUrl)
+      }
       if (client && data.accessToken && data.refreshToken) {
         setCompleting(true)
         try {
-          await onSession({ accessToken: data.accessToken, refreshToken: data.refreshToken })
+          await onSession(
+            { accessToken: data.accessToken, refreshToken: data.refreshToken },
+            data.redirectUrl ?? undefined
+          )
           return
         } finally {
           setCompleting(false)

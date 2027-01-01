@@ -25,13 +25,13 @@ And Herald 将用户重定向到本 realm 的授权同意页，携带 OAuth 上�
 And 若用户未登录或仅持有其他 realm 的会话，同意页继续将其转发到登录页并保留全部 OAuth 上下文参数
 ```
 
-**场景 2：用户登录成功，获取授权码**
+**场景 2：用户登录成功，获取授权码（含首次授权同意）**
 ```gherkin
-Given 用户在 Herald 登录页面输入正确的邮箱和密码
+Given 用户在 Herald 登录页面输入正确的邮箱和密码（或通过其他已启用的登录入口完成认证）
 And 登录请求中包含完整的 OAuth 参数（oauthClientId、redirectUri、state）
 When Herald 校验临时存储的 state 匹配
-Then Herald 生成一次性授权码（关联 code_challenge、client_id、redirect_uri）
-And Herald 返回登录成功响应，包含指向第三方 callback 地址的重定向信息
+Then 若为一方 Client App 或用户对该应用已有授权记忆，Herald 直接生成一次性授权码（关联 code_challenge、client_id、redirect_uri）并返回指向第三方 callback 地址的 redirectTo
+And 若为无授权记忆的非一方 Client App，Herald 不消费 state、不直接发码，而是建立浏览器会话并引导用户回到本 realm 的授权同意页（HTTP 302 回调入口通过一次性 consentTicket 桥接），经用户显式批准后再签发授权码
 ```
 
 **场景 3：使用授权码 + PKCE code_verifier 换取令牌**

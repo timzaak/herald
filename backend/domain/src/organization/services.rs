@@ -268,6 +268,10 @@ where
                 .member_role(&org.realm_id, org.id, actor_user_id),
         )?;
 
+        if actor.status.is_disabled() {
+            return Err(OrgError::ActorNotManager);
+        }
+
         let is_manager = snapshot
             .as_ref()
             .is_some_and(|s| admin_tier_role_ids.contains(&s.role_id));

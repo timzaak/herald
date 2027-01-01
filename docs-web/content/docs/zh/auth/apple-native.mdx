@@ -67,7 +67,7 @@ flowchart LR
 | `clientId` | string | 是 | 发起登录的 Herald Client App `client_id`，决定直接会话分支绑定的 App |
 | `downstreamState` | string | 否 | 下游授权事务标识（OAuth `state`）。有值走下游授权码分支，留空走直接会话分支 |
 
-直接会话分支返回 `message`、`userId` 和 Bearer token 集合（`accessToken` / `refreshToken` / `expiresIn` / `refreshExpiresIn` / `tokenType`），结构与 OAuth callback 一致。下游授权码分支返回 `{ redirectUri }`，包含一次性 code 和原始 state。
+直接会话分支返回 `message`、`userId` 和 Bearer token 集合（`accessToken` / `refreshToken` / `expiresIn` / `refreshExpiresIn` / `tokenType`），结构与 OAuth callback 一致。下游授权码分支对一方或已有授权记忆的客户端返回 `{ redirectUri }`（包含一次性 code 和原始 state）；对无授权记忆的第三方客户端，按 RFC 6749 延迟签发授权码，不消费 `downstreamState`，而是返回 Bearer token 集合与 `redirectTo`（指向 `/{realmId}/auth/consent`）。
 
 ## iOS 端要做什么
 

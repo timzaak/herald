@@ -254,6 +254,13 @@ function toLoginResult(body: unknown, deps: AuthDeps): LoginResult {
     applyTokens(b as unknown as BrowserTokenResponse, deps)
     const session = sessionFromLoginSuccess(deps)
     deps.session.emit({ type: 'authenticated', session })
+    // Deferred-consent login (grant not yet remembered): the backend answers with
+    // the tokens AND the consent URL in one body. Tokens are applied above so the
+    // session survives the redirect; consent must still be completed, so the caller
+    // gets an oauth-redirect rather than a plain success.
+    if (typeof b['redirectTo'] === 'string') {
+      return { kind: 'oauth-redirect', redirectTo: b['redirectTo'] }
+    }
     return { kind: 'success', session }
   }
   if (b && b['consentRequired'] === true) {

@@ -22,6 +22,7 @@ import { ArrowLeft } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { m } from '@/paraglide/messages'
 import { getFieldErrorMessage } from '@/lib/form-utils'
+import { setPendingWebhookSecret } from '@/lib/one-time-handoff'
 import { realmPath, useResolvedRealmContext } from '@/lib/realm-routing'
 import { useFormExitGuard } from '@/hooks/use-unsaved-changes-guard'
 import { UnsavedChangesGuardDialog } from '@/components/shared'
@@ -75,10 +76,9 @@ export function WebhookSubscriptionFormPage({
     onSuccess: async (data) => {
       markSaved()
       if (isCreate) {
-        // Plaintext secret exists only in this response; carry via router state, never URL/cache/store.
+        setPendingWebhookSecret(data as CreateWebhookSubscriptionResponse)
         void navigate({
           to: realmPath({ ...realmContext, realmId }, '/manage/webhooks/reveal'),
-          state: { secretData: data } as unknown as Parameters<typeof navigate>[0]['state'],
         })
       } else {
         void goToList()

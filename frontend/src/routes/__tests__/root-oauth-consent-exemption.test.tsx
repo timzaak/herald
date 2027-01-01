@@ -2,6 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { QueryClient } from '@tanstack/react-query'
 import { isRedirect } from '@tanstack/react-router'
 import { USER_ACCOUNT_CENTER_CLIENT_ID } from '@/lib/constants/auth-constants'
 import { useAuthStore } from '@/stores/auth-store'
@@ -79,6 +80,28 @@ describe('__root loader OAuth consent exemption', () => {
     )
     expect(isRedirect(error)).toBe(true)
     expect(JSON.stringify(error)).toContain('user/profile')
+  })
+
+  it('lets a same-realm session reach /auth/login after a failed consent-ticket handoff (consentTicketFailed=1)', async () => {
+    // The consent page forwards a failed ticket handoff to login: consent must
+    // continue as the freshly logged-in account, not the restored session.
+    // Without this exemption the authenticated-bounce above would drop the
+    // OAuth continuation params and the flow could never finish.
+    mockInitializeAuth.mockResolvedValue({
+      authenticated: true,
+      clientId: USER_ACCOUNT_CENTER_CLIENT_ID,
+    })
+
+    await expect(
+      runRootBeforeLoad(
+        RootRoute,
+        '/test-realm/auth/login',
+        new QueryClient(),
+        'consentTicketFailed=1'
+      )
+    ).resolves.toMatchObject({
+      realmContext: { realmId: 'test-realm' },
+    })
   })
 
   it('lets an anonymous visitor reach /auth/consent (the page forwards to login itself, params preserved)', async () => {

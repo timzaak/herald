@@ -24,8 +24,15 @@ pub fn init_code_digest_pepper(deployment_secret: &str) {
 /// rows): keyed HMAC-SHA256 hex digest using the deployment pepper. Claim paths compare digests,
 /// so a read-only Redis/DB leak exposes nothing directly redeemable or offline-enumerable.
 /// Single shared implementation for api-base and infra — the write paths cannot drift apart.
+#[allow(clippy::panic)] // intentional fail-fast: production must not digest with the public test pepper
 pub fn hash_verification_code(code: &str) -> String {
-    let key = CODE_DIGEST_PEPPER.get().unwrap_or(&FALLBACK_TEST_PEPPER);
+    let key = CODE_DIGEST_PEPPER.get().unwrap_or_else(|| {
+        if cfg!(test) {
+            &FALLBACK_TEST_PEPPER
+        } else {
+            panic!("CODE_DIGEST_PEPPER must be initialized via init_code_digest_pepper before hashing verification codes")
+        }
+    });
     let mut mac = HmacSha256::new_from_slice(key).expect("HMAC-SHA256 accepts any key length");
     mac.update(code.as_bytes());
     hex::encode(mac.finalize().into_bytes())

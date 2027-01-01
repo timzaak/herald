@@ -221,12 +221,50 @@ redis.call('SET', keys[1], cjson.encode(result), 'KEEPTTL')
 return 'OK'
 end
 
+-- Atomic epoch bump + kept-family advance for revoke_user_families_except:
+-- INCR, the family rewrite, and the rewrite of the kept family's live
+-- access-token records happen in one function so a concurrent
+-- browser_token_refresh rotation cannot interleave between them and clobber
+-- the advanced epoch with a stale snapshot.
+local function revoke_user_families_except(keys, args)
+  local new_epoch = redis.call('INCR', keys[1])
+  local raw = redis.call('GET', keys[2])
+  if raw then
+    local family = cjson.decode(raw)
+    if family.user_id == args[1] and not family.revoked then
+      family.user_epoch = new_epoch
+      redis.call('SET', keys[2], cjson.encode(family), 'KEEPTTL')
+      -- Access-token records embed the epoch at mint and lookup compares that
+      -- embedded value, so advance every live AT of the kept family or its
+      -- pre-bump tokens die. cjson re-encodes a decoded empty table as {}
+      -- (serde rejects that for a set): restore [] for empty allowed_scopes.
+      local digests = family.access_digests
+      if digests then
+        for _, digest in ipairs(digests) do
+          local at_key = 'bt:at:' .. digest
+          local at_raw = redis.call('GET', at_key)
+          if at_raw then
+            local at = cjson.decode(at_raw)
+            if next(at.allowed_scopes or {}) == nil then
+              at.allowed_scopes = cjson.empty_array
+            end
+            at.user_epoch = new_epoch
+            redis.call('SET', at_key, cjson.encode(at), 'KEEPTTL')
+          end
+        end
+      end
+    end
+  end
+  return 'OK'
+end
+
 redis.register_function('browser_token_create_family', browser_token_create_family)
 redis.register_function('browser_token_refresh', browser_token_refresh)
 redis.register_function('browser_token_revoke_family', browser_token_revoke_family)
 redis.register_function('browser_token_refresh_mcp', browser_token_refresh_mcp)
 redis.register_function('browser_token_create_family_external', browser_token_create_family_external)
 redis.register_function('browser_token_refresh_mcp_external', browser_token_refresh_mcp_external)
+redis.register_function('revoke_user_families_except', revoke_user_families_except)
 redis.register_function('reauth_consume', reauth_consume)
 "#;
 
@@ -410,6 +448,7 @@ fn ensure_mcp_only_scopes(scopes: &HashSet<CredentialScope>) -> Result<(), CoreE
                 | CredentialScope::McpPointsRead
                 | CredentialScope::McpTransactionsRead
                 | CredentialScope::McpSubscriptionsRead
+                | CredentialScope::McpAdminRead
         )
     }) {
         return Err(CoreError::BadRequest(
@@ -660,11 +699,38 @@ impl RedisBrowserTokenService {
         auth_method: AuthMethod,
         auth_ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
+        self.create_first_party_token_family_with_ceremony_and_ttl(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            auth_method,
+            auth_ceremony_at,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_first_party_token_family_with_ceremony_and_ttl(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+        auth_ceremony_at: Option<DateTime<Utc>>,
+        max_absolute_ttl_seconds: Option<u64>,
+    ) -> Result<BrowserTokenSet, CoreError> {
         if !client_app.is_first_party {
             return Err(CoreError::Forbidden(
                 "First-party token requires a first-party Client App".to_string(),
             ));
         }
+        let client_ttl = client_app.browser_refresh_absolute_ttl_seconds.max(1) as u64;
+        let absolute_ttl_seconds = max_absolute_ttl_seconds
+            .map(|cap| cap.max(1).min(client_ttl))
+            .unwrap_or(client_ttl);
         self.create_family_with_ceremony_at(
             user.realm_id.clone(),
             user.id.to_string(),
@@ -674,7 +740,7 @@ impl RedisBrowserTokenService {
             auth_method,
             None,
             None,
-            client_app.browser_refresh_absolute_ttl_seconds as u64,
+            absolute_ttl_seconds,
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
@@ -682,6 +748,22 @@ impl RedisBrowserTokenService {
             auth_ceremony_at,
         )
         .await
+    }
+
+    pub async fn family_absolute_expires_at(
+        &self,
+        family_id: Uuid,
+    ) -> Result<Option<i64>, CoreError> {
+        let mut connection = self.get_connection().await?;
+        let raw: Option<String> = connection.get(browser_family_key(family_id)).await?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let family: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
+        if family.revoked {
+            return Ok(None);
+        }
+        Ok(Some(family.absolute_expires_at_ts))
     }
 
     pub async fn family_auth_ceremony_at(
@@ -1634,6 +1716,34 @@ impl BrowserTokenService for RedisBrowserTokenService {
         Ok(())
     }
 
+    async fn revoke_user_families_except(
+        &self,
+        user_id: &str,
+        keep_family_id: Uuid,
+    ) -> Result<(), CoreError> {
+        let mut connection = self.get_connection().await?;
+        // The bump and the kept-family epoch advance run as ONE FCALL: a plain
+        // INCR…GET…SET window lets a concurrent rotation interleave and clobber
+        // the advanced epoch with a stale snapshot.
+        let _: String = redis::cmd("FCALL")
+            .arg("revoke_user_families_except")
+            .arg(2)
+            .arg(browser_user_epoch_key(user_id))
+            .arg(browser_family_key(keep_family_id))
+            .arg(user_id)
+            .query_async(&mut connection)
+            .await?;
+        let set_key = browser_user_families_key(user_id);
+        let family_ids = self.prune_stale_family_ids(&set_key).await?;
+        for family_id in family_ids {
+            if family_id == keep_family_id {
+                continue;
+            }
+            self.revoke_family(family_id).await?;
+        }
+        Ok(())
+    }
+
     async fn list_user_sessions(
         &self,
         user_id: &str,
@@ -1797,10 +1907,11 @@ impl MemoryBrowserTokenService {
         (user_epoch, client_epoch)
     }
 
-    fn bump_user_epoch(&self, user_id: &str) {
+    fn bump_user_epoch(&self, user_id: &str) -> u64 {
         let mut map = self.user_epochs.write().expect("user_epochs lock poisoned");
         let entry = map.entry(user_id.to_string()).or_insert(0);
         *entry = entry.saturating_add(1);
+        *entry
     }
 
     fn bump_client_epoch(&self, client_app_id: Uuid) {
@@ -1821,11 +1932,38 @@ impl MemoryBrowserTokenService {
         auth_method: AuthMethod,
         auth_ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
+        self.create_first_party_token_family_with_ceremony_and_ttl(
+            user,
+            client_app,
+            user_agent,
+            client_ip,
+            auth_method,
+            auth_ceremony_at,
+            None,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_first_party_token_family_with_ceremony_and_ttl(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+        auth_ceremony_at: Option<DateTime<Utc>>,
+        max_absolute_ttl_seconds: Option<u64>,
+    ) -> Result<BrowserTokenSet, CoreError> {
         if !client_app.is_first_party {
             return Err(CoreError::Forbidden(
                 "First-party token requires a first-party Client App".to_string(),
             ));
         }
+        let client_ttl = client_app.browser_refresh_absolute_ttl_seconds.max(1) as u64;
+        let absolute_ttl_seconds = max_absolute_ttl_seconds
+            .map(|cap| cap.max(1).min(client_ttl))
+            .unwrap_or(client_ttl);
         self.create_family_with_ceremony_at(
             user.realm_id.clone(),
             user.id.to_string(),
@@ -1835,7 +1973,7 @@ impl MemoryBrowserTokenService {
             auth_method,
             None,
             None,
-            client_app.browser_refresh_absolute_ttl_seconds as u64,
+            absolute_ttl_seconds,
             Some(client_app.name.clone()),
             user_agent,
             client_ip,
@@ -1843,6 +1981,25 @@ impl MemoryBrowserTokenService {
             auth_ceremony_at,
         )
         .await
+    }
+
+    pub async fn family_absolute_expires_at(
+        &self,
+        family_id: Uuid,
+    ) -> Result<Option<i64>, CoreError> {
+        let raw = self
+            .cache
+            .get(&browser_family_key(family_id))
+            .await
+            .map_err(cache_err)?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let family: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
+        if family.revoked {
+            return Ok(None);
+        }
+        Ok(Some(family.absolute_expires_at_ts))
     }
 
     pub async fn family_auth_ceremony_at(
@@ -2998,6 +3155,57 @@ impl BrowserTokenService for MemoryBrowserTokenService {
         Ok(())
     }
 
+    async fn revoke_user_families_except(
+        &self,
+        user_id: &str,
+        keep_family_id: Uuid,
+    ) -> Result<(), CoreError> {
+        // The guard is dropped before the revoke loop: revoke_family_inner takes
+        // it per family and the mutex is not reentrant.
+        {
+            let _guard = self.cache.flow_guard().await;
+            let new_epoch = self.bump_user_epoch(user_id);
+            let keep_key = browser_family_key(keep_family_id);
+            if let Some(raw) = self.cache.get(&keep_key).await.map_err(cache_err)? {
+                let mut family: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
+                if family.user_id == user_id && !family.revoked {
+                    family.user_epoch = new_epoch;
+                    let updated = serde_json::to_string(&family)?;
+                    self.cache
+                        .set_keepttl(&keep_key, updated.into_bytes())
+                        .await
+                        .map_err(cache_err)?;
+                    // Access-token records embed the epoch at mint and lookup
+                    // compares that embedded value, so advance every live AT of
+                    // the kept family or its pre-bump tokens die on the next
+                    // request.
+                    for digest in &family.access_digests {
+                        let at_key = browser_token_key("at", digest);
+                        let Some(at_raw) = self.cache.get(&at_key).await.map_err(cache_err)? else {
+                            continue;
+                        };
+                        let mut at: BrowserAccessTokenData = serde_json::from_str(&at_raw)?;
+                        at.user_epoch = new_epoch;
+                        let at_updated = serde_json::to_string(&at)?;
+                        self.cache
+                            .set_keepttl(&at_key, at_updated.into_bytes())
+                            .await
+                            .map_err(cache_err)?;
+                    }
+                }
+            }
+        }
+        let set_key = browser_user_families_key(user_id);
+        let family_ids = self.prune_stale_family_ids(&set_key).await?;
+        for family_id in family_ids {
+            if family_id == keep_family_id {
+                continue;
+            }
+            self.revoke_family_inner(family_id).await?;
+        }
+        Ok(())
+    }
+
     async fn list_user_sessions(
         &self,
         user_id: &str,
@@ -3321,6 +3529,17 @@ impl BrowserTokenService for BrowserTokenStore {
         }
     }
 
+    async fn revoke_user_families_except(
+        &self,
+        user_id: &str,
+        keep_family_id: Uuid,
+    ) -> Result<(), CoreError> {
+        match self {
+            Self::Redis(s) => s.revoke_user_families_except(user_id, keep_family_id).await,
+            Self::Memory(s) => s.revoke_user_families_except(user_id, keep_family_id).await,
+        }
+    }
+
     async fn list_user_sessions(
         &self,
         user_id: &str,
@@ -3350,6 +3569,55 @@ impl BrowserTokenService for BrowserTokenStore {
 }
 
 impl BrowserTokenStore {
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_first_party_token_family_with_ceremony_and_ttl(
+        &self,
+        user: &User,
+        client_app: &ClientApp,
+        user_agent: Option<String>,
+        client_ip: Option<String>,
+        auth_method: AuthMethod,
+        auth_ceremony_at: Option<DateTime<Utc>>,
+        max_absolute_ttl_seconds: Option<u64>,
+    ) -> Result<BrowserTokenSet, CoreError> {
+        match self {
+            Self::Redis(s) => {
+                s.create_first_party_token_family_with_ceremony_and_ttl(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                    auth_ceremony_at,
+                    max_absolute_ttl_seconds,
+                )
+                .await
+            }
+            Self::Memory(s) => {
+                s.create_first_party_token_family_with_ceremony_and_ttl(
+                    user,
+                    client_app,
+                    user_agent,
+                    client_ip,
+                    auth_method,
+                    auth_ceremony_at,
+                    max_absolute_ttl_seconds,
+                )
+                .await
+            }
+        }
+    }
+
+    pub async fn family_absolute_expires_at(
+        &self,
+        family_id: Uuid,
+    ) -> Result<Option<i64>, CoreError> {
+        match self {
+            Self::Redis(s) => s.family_absolute_expires_at(family_id).await,
+            Self::Memory(s) => s.family_absolute_expires_at(family_id).await,
+        }
+    }
+
     pub async fn create_first_party_token_family_with_ceremony_at(
         &self,
         user: &User,

@@ -141,7 +141,7 @@ domain 层 trait 的具体实现。`PostgresXxxRepository` 命名，一个 trait
 | `api-billing` | 积分账户目录、Entitlement 映射、订阅投影、支付 webhook（Stripe/Creem）、发票、一次性购买 | 混合 |
 | `api-oauth` | OAuth 授权服务器：authorize/token 端点（授权码 + PKCE、刷新）、OIDC 发现 / id_token / JWKS / userinfo、Device Code Grant（RFC 8628）、社交登录（GitHub/Google/微信）、MCP 资源元数据与 pass-through 客户端注册 | 混合 |
 | `api-ext` | 第三方 API：权限检查、订阅查询、积分余额和消费，按 API Key 绑定的 Client App 隔离 | API Key |
-| `api-mcp` | 面向 AI agent 客户端的 MCP server：九项只读工具，管理面五项（用户、积分余额/流水、审计日志、realm 配置状态）按授权用户的 RBAC 放行，self 面四项（我的资料、积分余额、流水、订阅）按 MCP scope 放行 | OAuth 用户凭证（MCP audience） |
+| `api-mcp` | 面向 AI agent 客户端的 MCP server：九项只读工具，管理面五项（用户、积分余额/流水、审计日志、realm 配置状态）同时受 `mcp:admin:read` scope 与授权用户 RBAC 门控，self 面四项（我的资料、积分余额、流水、订阅）按 MCP scope 放行 | OAuth 用户凭证（MCP audience） |
 | `api-points` | 积分余额、交易历史、消费、充值 | Bearer token 或 API Key |
 
 `api` crate 的 `create_api_routes()` 是路由注册的唯一入口。它把子 crate 的路由 `nest` 到统一前缀下，挂上 `inject_identity` 中间件。每个子 crate 独立定义自己的 `ApiDoc`（utoipa OpenApi spec），最后在 `build_openapi_spec()` 里 merge 成一份完整的 OpenAPI 文档。

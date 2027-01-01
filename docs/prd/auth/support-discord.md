@@ -10,7 +10,7 @@ Discord 作为通用跳转式 OAuth Provider 接入既有链路：Realm Admin �
 - **既有通用机制全量适用**：用户匹配、注册政策门控（注册关闭不自动建号）、注册邮箱域白名单、登录同意闸门、下游应用 brokered 授权分支、state 一次性校验、per-IP 限流——均与 provider 无关，Discord 自动获得（规则见 `docs/prd/auth/oauth.md`「业务规则与状态」）
 - **默认 Scopes**：`identify` 与 `email`（Realm Admin 可调整）
 
-范围外：Discord 专属流程（扫码、Bot、guild/服务器维度身份、Discord 客户端内嵌授权等非标准跳转式能力，如需各自独立立项）；新路由 / 新依赖 / 数据库变更（Discord 完全走现有通用 Provider 登录/回调链路与现有配置存储，不新增端点、外部依赖或数据迁移）；Scopes 白名单强校验（不限制 Discord Provider 的 Scopes 可配置范围，误配以明确错误失败，可诊断可自愈）；占位邮箱与验证标志硬编码（不生成占位邮箱，不沿用 Facebook provider 的硬编码处理——Discord 有真实验证标志，必须透传）；登录页/管理端前端改版（登录按钮、配置表单、Provider 列表均由现有服务端配置与常量驱动自动纳入 Discord，无前端结构改动、不新增 provider 图标或专属词条）。
+范围外：Discord 专属流程（扫码、Bot、guild/服务器维度身份、Discord 客户端内嵌授权等非标准跳转式能力，如需各自独立立项）；新路由 / 新依赖 / 数据库变更（Discord 完全走现有通用 Provider 登录/回调链路与现有配置存储，不新增端点、外部依赖或数据迁移）；Scopes 白名单强校验（不限制 Discord Provider 的 Scopes 可配置范围，误配以明确错误失败，可诊断可自愈）；占位邮箱与验证标志硬编码（不生成占位邮箱，不硬编码邮箱验证标志——Discord 有真实验证标志，必须透传；Facebook 现已 fail-closed 置为 `false`）；登录页/管理端前端改版（登录按钮、配置表单、Provider 列表均由现有服务端配置与常量驱动自动纳入 Discord，无前端结构改动、不新增 provider 图标或专属词条）。
 
 前提依赖：Realm 与 Provider 配置管理（Discord Provider 配置是 Realm 级资源，依赖现有 Settings → Providers 配置能力）；现有通用 OAuth 登录/回调链路（授权发起、回调处理、一次性 state 管理均复用现有能力）；外部前提（不在本仓库范围）：Realm Admin 须在 Discord Developer Portal 创建 Application、获取 Client ID/Secret，并按本 Realm 的公网回调地址注册 Redirect URI（Discord 要求精确匹配），与其他 provider 接入前提一致。
 

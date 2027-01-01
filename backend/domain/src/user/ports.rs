@@ -102,6 +102,16 @@ pub trait UserRepository: Send + Sync {
         status: i16,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    /// Atomically move a non-disabled account (`status NOT IN (Forbidden, Deleted)`)
+    /// to `Normal`. Returns `true` if a row was updated.
+    ///
+    /// No default body: an unconditional `update_user_status(1)` fallback would let any
+    /// implementation that forgets the WHERE guard resurrect Forbidden/Deleted accounts.
+    fn activate_user_if_not_disabled(
+        &self,
+        user_id: Uuid,
+    ) -> impl Future<Output = Result<bool, CoreError>> + Send;
+
     /// Returns whether the account has proved ownership of its email address.
     /// Self-service password registration clears this flag until a mailbox proof
     /// ceremony completes, preventing OAuth/LDAP email-match linking into squatted accounts.
@@ -229,6 +239,17 @@ pub trait UserVerificationRepository: Send + Sync {
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
     fn get_email_by_code(
+        &self,
+        realm_id: &str,
+        code: &str,
+    ) -> impl Future<Output = Result<Option<String>, CoreError>> + Send;
+
+    /// Atomically claim and delete an unexpired verification code, returning its bound
+    /// email. Implementations must do check-and-burn in a single statement.
+    ///
+    /// No default body: the get-then-consume fallback would reintroduce the very race
+    /// this method exists to close.
+    fn consume_code_and_get_email(
         &self,
         realm_id: &str,
         code: &str,

@@ -27,6 +27,7 @@ pub mod signup;
 pub mod sms_otp;
 pub mod status;
 mod temp_session;
+mod totp_lockout;
 mod totp_replay;
 mod totp_secret_keys;
 pub mod turnstile_status;

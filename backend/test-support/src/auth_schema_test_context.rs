@@ -105,6 +105,9 @@ impl AsyncTestContext for AuthSchemaTestContext {
         init_admin_user(&pool_with_schema, "test")
             .await
             .expect("Failed to initialize admin user");
+        // The harness bypasses production startup, so bind the code-digest
+        // pepper the same way — OTP digests must be keyed here too.
+        herald_core::domain::common::code_digest::init_code_digest_pepper(crate::TEST_JWT_SECRET);
 
         let realm_id: String = sqlx::query("select id from realm limit 1")
             .fetch_one(&pool_with_schema)

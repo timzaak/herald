@@ -24,7 +24,7 @@ Herald 公共配置接口（public-config）向第三方前端暴露该 Realm �
 - **登录同意闸门**：One Tap 属免重定向社交入口，按「社交入口视为同意」规则处理（见 `docs/prd/core/legal-consent-account-deletion.md`「业务规则与状态」「登录即同意」）：同意缺失或版本过期时，按当前生效版本记录 deemed consent 后直接签发完整会话/下游授权码，响应恒含 token 字段、不返回 `consentRequired`/`agreements`/`restrictedSession`；Google 凭据一次性、不可携带同意重放，交互式补全闸门不适用于该入口（与 Apple 原生登录、OAuth 回调直登分支同口径，见 `docs/prd/auth/oauth.md`「业务规则与状态」）
 - **一次性凭证**：Google ID Token 有有效期（约 1 小时），过期后验证失败
 - **共存原则**：One Tap 与跳转式 Google 登录按钮共存，互不影响；用户可通过任一方式登录
-- **下游授权码模式绑定**：请求携带 `downstream_state` 时，必须指向一个已存在、未消费、与当前 realm/client_id/redirect_uri/code_challenge 完整绑定的下游授权事务（与 OAuth brokered redirect 共用校验）
+- **下游授权码模式绑定**：请求携带 `downstream_state` 时，必须指向一个已存在、未消费、与当前 realm/client_id/redirect_uri/code_challenge 完整绑定的下游授权事务（与 OAuth brokered redirect 共用校验）。对于一方 Client App 或已有授权记忆的请求直接签发授权码并返回 `redirectUri`；对于无授权记忆的非一方 Client App，遵循 RFC 6749 defer 规则——不消费 `downstream_state`、不直接发码，而是返回浏览器 token 集合与 `redirectTo`（指向 `/{realmId}/auth/consent`），由用户显式确认后再发码（见 `docs/prd/auth/oauth.md`「业务规则与状态」）
 - **浮层行为**：用户关闭浮层后由 Google SDK 控制不再弹出（Cool-down），Herald 不介入；浏览器未登录 Google 时浮层不弹出，属正常降级
 
 ### 关键状态与异常

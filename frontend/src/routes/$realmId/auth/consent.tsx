@@ -1,11 +1,20 @@
 import { createFileRoute, useRouter } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { oauthConsentDecision, oauthConsentProbe, recordConsent } from '@/lib/api-generated'
+import {
+  oauthConsentDecision,
+  oauthConsentProbe,
+  oauthConsentTicketExchange,
+  recordConsent,
+} from '@/lib/api-generated'
 import type { LegalAgreementSummary } from '@/lib/api-generated'
 import { consentSearchSchema, type ConsentSearchParams } from '@/lib/schemas/search-params'
 import { getErrorMessage } from '@/lib/error-utils'
-import { resolveReauthTicketError, validateOAuthParams } from '@/lib/auth-utils'
+import {
+  completeLoginAfterOneTap,
+  resolveReauthTicketError,
+  validateOAuthParams,
+} from '@/lib/auth-utils'
 import { useIsAuthenticated, useRealmId } from '@/stores/auth-store'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
 import { AuthorizeConfirm } from '@/components/device/authorize-confirm'
@@ -87,17 +96,70 @@ export function OAuthConsentPage() {
   // consent_required the backend only stashes it (not consumed), so the
   // post-consent resubmit must carry it again — else a second factor prompt.
   const [verifiedReauthToken, setVerifiedReauthToken] = useState<string | null>(null)
+  const [ticketFailed, setTicketFailed] = useState(false)
+  const ticketStartedRef = useRef(false)
+
+  // HTTP 302 callbacks (social OAuth, WeChat, SAML) hand off the authenticated session
+  // via a single-use `consentTicket` because the SPA stores Bearer tokens rather than cookies.
+  // Exchange it even when a same-realm session exists — the ticket's user (not the restored
+  // session) must drive consent — and strip it from the URL before probing.
+  useEffect(() => {
+    const ticket = search.consentTicket
+    if (!ticket || !oauthParams || ticketStartedRef.current) {
+      return
+    }
+    ticketStartedRef.current = true
+    const exchange = async () => {
+      try {
+        const response = await oauthConsentTicketExchange({
+          path: { realmId },
+          body: {
+            ticket,
+            oauthClientId: oauthParams.oauthClientId,
+            redirectUri: oauthParams.redirectUri,
+            state: oauthParams.state,
+          },
+        })
+        if (response.error) throw response.error
+        await completeLoginAfterOneTap(
+          realmId,
+          response.data,
+          search.clientId ?? oauthParams.oauthClientId
+        )
+        await router.navigate({
+          to: realmPath(realmContext, '/auth/consent'),
+          params: { realmId },
+          search: {
+            ...(search.clientId ? { clientId: search.clientId } : {}),
+            oauthClientId: oauthParams.oauthClientId,
+            redirectUri: oauthParams.redirectUri,
+            state: oauthParams.state,
+          },
+          replace: true,
+        })
+      } catch {
+        setTicketFailed(true)
+      }
+    }
+    void exchange()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- single-shot ticket exchange: replaying on unrelated dep changes would re-consume a one-time ticket
+  }, [search.consentTicket, flowAuthenticated])
 
   // Anonymous or cross-realm visitors: forward to the login page with every
   // continuation param preserved — the login form's post-login redirect
   // completes the OAuth flow. Idempotent under StrictMode double-effects.
   useEffect(() => {
+    if (search.consentTicket && !ticketFailed && oauthParams) {
+      return
+    }
     if (!flowAuthenticated && !hasPartialOAuth && !oauthParams) {
       // No OAuth context at all: the plain login page is the right target.
       router.navigate({ to: realmPath(realmContext, '/auth/login'), params: { realmId } })
       return
     }
-    if (!flowAuthenticated && oauthParams) {
+    if ((!flowAuthenticated || ticketFailed) && oauthParams) {
+      // A failed ticket handoff cannot borrow the restored session: consent
+      // must continue as the account that freshly logs in.
       router.navigate({
         to: realmPath(realmContext, '/auth/login'),
         params: { realmId },
@@ -106,11 +168,18 @@ export function OAuthConsentPage() {
           oauthClientId: oauthParams.oauthClientId,
           redirectUri: oauthParams.redirectUri,
           state: oauthParams.state,
+          // Roots the __root guard's authenticated-bounce exemption: a
+          // restored same-realm session must still reach this login form.
+          ...(ticketFailed ? { consentTicketFailed: '1' } : {}),
         },
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [flowAuthenticated])
+  }, [flowAuthenticated, ticketFailed])
+
+  // A ticket param marks a pending (or failed) session handoff: the probe
+  // must not run against the restored session while it is unresolved.
+  const ticketHandoff = !!search.consentTicket
 
   const probeQuery = useQuery({
     queryKey: ['oauth-consent-probe', realmId, oauthParams?.state],
@@ -127,7 +196,7 @@ export function OAuthConsentPage() {
       if (response.error) throw response.error
       return response.data
     },
-    enabled: flowAuthenticated && !!oauthParams,
+    enabled: flowAuthenticated && !!oauthParams && !ticketHandoff,
     staleTime: Infinity,
     retry: false,
   })

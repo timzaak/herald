@@ -745,7 +745,7 @@ Google One Tap lets a signed-in Google user log into your app from your own page
 5. `POST /api/oauth/{realmId}/google/one-tap` with body `{ credential, clientId, downstreamState? }`. Note that `realmId` is a path parameter, not part of the body.
 6. Branch on the response:
    - **Direct session mode** (no `downstreamState`): the response is a Bearer token set. Store it with `storeTokens` from [Token Storage](#token-storage). Because the response uses camelCase keys (`accessToken`, …), adapt them to the snake_case `TokenSet` the helper expects (see the snippet below).
-   - **Downstream authorization-code mode** (`downstreamState` present): the response is `{ redirectUri }` containing `?code=ac_...&state=...`. Continue with the Code+PKCE flow from section 2 (`oauth_callback` / `exchange_oauth_code`).
+   - **Downstream authorization-code mode** (`downstreamState` present): for first-party or previously granted clients, the response is `{ redirectUri }` containing `?code=ac_...&state=...`; continue with the Code+PKCE flow from section 2 (`oauth_callback` / `exchange_oauth_code`). For ungranted third-party clients, Herald defers consent per RFC 6749 and returns the Bearer token set together with `redirectTo` (pointing to `/{realmId}/auth/consent`) without consuming `downstreamState`.
 
 ```typescript
 // 1. Resolve the Google clientId from Herald public config.

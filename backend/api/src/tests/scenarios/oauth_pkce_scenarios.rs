@@ -138,7 +138,10 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -148,29 +151,6 @@ async fn test_scenario_oauth_pkce_full_flow_success(ctx: &mut SchemaTestContext)
         &state,
     )
     .await;
-
-    assert_eq!(
-        login_response.status(),
-        StatusCode::OK,
-        "OAuth login should succeed"
-    );
-
-    let login_json: Value = response_json(login_response).await;
-    assert_eq!(login_json["message"].as_str(), Some("ok"));
-    assert_eq!(login_json["requiresTotp"].as_bool(), Some(false));
-
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("redirectTo should be present for OAuth flow");
-
-    assert!(
-        redirect_to.starts_with(redirect_uri),
-        "redirectTo should start with redirect_uri, got: {}",
-        redirect_to
-    );
-
-    let auth_code = extract_auth_code_from_redirect(redirect_to)
-        .expect("Should extract auth code from redirectTo");
 
     assert!(
         auth_code.starts_with("ac_"),
@@ -356,13 +336,21 @@ async fn test_scenario_oauth_pkce_totp_flow_success(ctx: &mut SchemaTestContext)
         "TOTP verify should succeed"
     );
 
+    // Deferred consent: TOTP completion hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
     let verify_json: Value = response_json(verify_response).await;
-    let redirect_to = verify_json["redirectTo"]
+    let verify_session = verify_json["accessToken"]
         .as_str()
-        .expect("redirectTo should be present after TOTP verify");
-
-    let auth_code = extract_auth_code_from_redirect(redirect_to)
-        .expect("Should extract auth code from redirectTo");
+        .expect("TOTP completion carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        verify_session,
+        "pkce-totp-app",
+        redirect_uri,
+        &state2,
+    )
+    .await;
 
     let token_response = oauth_token_exchange(
         ctx,
@@ -493,7 +481,10 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -503,13 +494,6 @@ async fn test_scenario_oauth_pkce_code_replay_rejected(ctx: &mut SchemaTestConte
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-
-    let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("Should have redirectTo");
-    let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
     let first_exchange = oauth_token_exchange(
         ctx,
@@ -590,7 +574,10 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -600,13 +587,6 @@ async fn test_scenario_oauth_pkce_verifier_mismatch_rejected(ctx: &mut SchemaTes
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-
-    let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("Should have redirectTo");
-    let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
     let code_verifier_b = generate_code_verifier();
     assert_ne!(
@@ -994,7 +974,10 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -1004,13 +987,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-
-    let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("Should have redirectTo");
-    let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
     let token_response_wrong_client = oauth_token_exchange(
         ctx,
@@ -1056,7 +1032,8 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
     )
     .await;
 
-    let login_response2 = login_with_oauth(
+    // Same deferred-consent mint for the redirect_uri mismatch branch.
+    let auth_code2 = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -1066,13 +1043,6 @@ async fn test_scenario_oauth_pkce_token_client_mismatch_rejected(ctx: &mut Schem
         &state2,
     )
     .await;
-    assert_eq!(login_response2.status(), StatusCode::OK);
-
-    let login_json2: Value = response_json(login_response2).await;
-    let redirect_to2 = login_json2["redirectTo"]
-        .as_str()
-        .expect("Should have redirectTo");
-    let auth_code2 = extract_auth_code_from_redirect(redirect_to2).expect("Should extract code");
 
     let token_response_wrong_uri = oauth_token_exchange(
         ctx,
@@ -1143,7 +1113,10 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
     let password = "password123";
     let _user_id = create_test_user(ctx, email, password).await;
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh app has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete
+    // the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -1153,13 +1126,6 @@ async fn test_scenario_oauth_pkce_code_expired_rejected(ctx: &mut SchemaTestCont
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-
-    let login_json: Value = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("Should have redirectTo");
-    let auth_code = extract_auth_code_from_redirect(redirect_to).expect("Should extract code");
 
     delete_oauth_code_redis(ctx, &auth_code).await;
 
@@ -1299,18 +1265,16 @@ fn sorted_scope_tokens(scope: &str) -> Vec<String> {
     tokens
 }
 
-/// Extracts the ac_* code from an entrance redirectTo, exchanges it repeating the canonical resource, and asserts the MCP token contract (200, Bearer, stable-sorted scope, RFC 6749 §5.1 no-store headers, no id_token).
+/// Exchanges an entrance-minted ac_* code repeating the canonical resource, and asserts the MCP token contract (200, Bearer, stable-sorted scope, RFC 6749 §5.1 no-store headers, no id_token).
 /// WHY: every V2 entrance must prove resource/scope survived state → code → token; one shared assert keeps the entrances from drifting into weaker assertion sets.
 async fn exchange_mcp_code_and_assert(
     ctx: &SchemaTestContext,
     realm_id: &str,
-    redirect_to: &str,
+    auth_code: &str,
     redirect_uri: &str,
     code_verifier: &str,
     expected_scope: &str,
 ) -> Value {
-    let auth_code = extract_auth_code_from_redirect(redirect_to)
-        .expect("MCP login redirectTo must carry an authorization code");
     assert!(
         auth_code.starts_with("ac_"),
         "MCP auth code must use the ac_ prefix, got {auth_code}"
@@ -1319,7 +1283,7 @@ async fn exchange_mcp_code_and_assert(
     let response = oauth_token_exchange_with_resource(
         ctx,
         realm_id,
-        &auth_code,
+        auth_code,
         redirect_uri,
         MCP_CLIENT_ID,
         code_verifier,
@@ -1404,7 +1368,10 @@ async fn mcp_password_login_to_code(
         StatusCode::FOUND,
         "MCP authorize must reach the login page"
     );
-    let login = login_with_oauth(
+    // Deferred consent: the MCP client has no remembered grant, so the login
+    // mints the session plus the consent page instead of a code; complete the
+    // consent to mint the code.
+    let code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         realm_id,
         email,
@@ -1414,13 +1381,6 @@ async fn mcp_password_login_to_code(
         &state,
     )
     .await;
-    assert_eq!(login.status(), StatusCode::OK);
-    let login_json: Value = response_json(login).await;
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("MCP password login must issue a downstream code");
-    let code =
-        extract_auth_code_from_redirect(redirect_to).expect("redirectTo must carry the code");
     (code, code_verifier)
 }
 
@@ -1454,12 +1414,13 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     assert_eq!(
         sorted_scope_tokens(&prm_scopes.join(" ")),
         vec![
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
             "mcp:transactions:read",
         ],
-        "PRM must advertise exactly the four MCP self scopes (no openid — PRM is not OIDC)"
+        "PRM must advertise exactly the five MCP self scopes (no openid — PRM is not OIDC)"
     );
     assert_eq!(
         prm["bearer_methods_supported"],
@@ -1505,6 +1466,7 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     assert_eq!(
         sorted_scope_tokens(&as_scopes.join(" ")),
         vec![
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
@@ -1512,7 +1474,7 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
             "openid",
             "phone",
         ],
-        "AS metadata must advertise openid, phone, plus the four MCP scopes"
+        "AS metadata must advertise openid, phone, plus the five MCP scopes"
     );
     assert_eq!(
         as_metadata["response_types_supported"],
@@ -1561,6 +1523,7 @@ async fn test_scenario_mcp_discovery_metadata_contract(ctx: &mut SchemaTestConte
     assert_eq!(
         sorted_scope_tokens(&oidc_scopes.join(" ")),
         vec![
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
@@ -1660,12 +1623,13 @@ async fn test_scenario_mcp_registration_pass_through_contract(ctx: &mut SchemaTe
     assert_eq!(
         sorted_scope_tokens(body["scope"].as_str().unwrap()),
         vec![
+            "mcp:admin:read",
             "mcp:points:read",
             "mcp:profile:read",
             "mcp:subscriptions:read",
             "mcp:transactions:read",
         ],
-        "registration scope must be the four MCP scopes"
+        "registration scope must be the five MCP scopes"
     );
     for absent in [
         "client_secret",
@@ -2368,15 +2332,26 @@ async fn test_scenario_mcp_v2_totp_login_preserves_resource_and_scope(ctx: &mut 
     let totp_code = generate_totp_code(&totp_secret);
     let verify = verify_totp_with_oauth(ctx, &realm_id, &temp_token, &totp_code).await;
     assert_eq!(verify.status(), StatusCode::OK);
+    // Deferred consent: TOTP completion hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
     let verify_json: Value = response_json(verify).await;
-    let redirect_to = verify_json["redirectTo"]
+    let verify_session = verify_json["accessToken"]
         .as_str()
-        .expect("TOTP verification must complete the MCP authorization");
+        .expect("TOTP completion carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        verify_session,
+        MCP_CLIENT_ID,
+        MCP_TEST_REDIRECT_URI,
+        &state,
+    )
+    .await;
 
     exchange_mcp_code_and_assert(
         ctx,
         &realm_id,
-        redirect_to,
+        &auth_code,
         MCP_TEST_REDIRECT_URI,
         &code_verifier,
         "mcp:profile:read mcp:transactions:read",
@@ -2439,15 +2414,26 @@ async fn test_scenario_mcp_v2_ldap_login_preserves_resource_and_scope(ctx: &mut 
     )
     .await;
     assert_eq!(login.status(), StatusCode::OK);
+    // Deferred consent: the LDAP entrance hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
     let login_json: Value = response_json(login).await;
-    let redirect_to = login_json["redirectTo"]
+    let login_session = login_json["accessToken"]
         .as_str()
-        .expect("LDAP entrance must complete the MCP authorization");
+        .expect("LDAP entrance carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        login_session,
+        MCP_CLIENT_ID,
+        MCP_TEST_REDIRECT_URI,
+        &state,
+    )
+    .await;
 
     exchange_mcp_code_and_assert(
         ctx,
         &realm_id,
-        redirect_to,
+        &auth_code,
         MCP_TEST_REDIRECT_URI,
         &code_verifier,
         "mcp:profile:read mcp:subscriptions:read",
@@ -2547,15 +2533,27 @@ async fn test_scenario_mcp_v2_passkey_login_preserves_resource_and_scope(
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    // Deferred consent: the passkey entrance hands back the session plus
+    // the consent page; approve the consent with that session to mint the
+    // code.
     let verify_json: Value = response_json(response).await;
-    let redirect_to = verify_json["redirectTo"]
+    let verify_session = verify_json["accessToken"]
         .as_str()
-        .expect("passkey entrance must complete the MCP authorization");
+        .expect("passkey entrance carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        verify_session,
+        MCP_CLIENT_ID,
+        MCP_TEST_REDIRECT_URI,
+        &state,
+    )
+    .await;
 
     exchange_mcp_code_and_assert(
         ctx,
         &realm_id,
-        redirect_to,
+        &auth_code,
         MCP_TEST_REDIRECT_URI,
         &code_verifier,
         "mcp:points:read mcp:profile:read",
@@ -2640,15 +2638,27 @@ async fn test_scenario_mcp_v2_google_one_tap_preserves_resource_and_scope(
         StatusCode::OK,
         "the social entrance must accept the verified Google identity"
     );
+    // Deferred consent: the one-tap entrance hands back the session plus
+    // the consent page; approve the consent with that session to mint the
+    // code.
     let body: Value = response_json(response).await;
-    let redirect_to = body["redirectUri"]
+    let tap_session = body["accessToken"]
         .as_str()
-        .expect("one-tap downstream mode must return the redirect URI");
+        .expect("one-tap downstream mode carries the deferred-consent session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        tap_session,
+        MCP_CLIENT_ID,
+        MCP_TEST_REDIRECT_URI,
+        &state,
+    )
+    .await;
 
     exchange_mcp_code_and_assert(
         ctx,
         &realm_id,
-        redirect_to,
+        &auth_code,
         MCP_TEST_REDIRECT_URI,
         &code_verifier,
         "mcp:points:read mcp:profile:read",

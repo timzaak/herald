@@ -133,12 +133,11 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
                     CoreError::InternalServerError(format!("Failed to parse user info: {}", e))
                 })?;
 
-            // Facebook exposes no per-email proof: the delivered `email` (the
-            // account's confirmed primary address) is the trust basis for
-            // verified=true (review 20260919 finding 5). Without an email, mint
-            // `{id}@facebook.placeholder` with verified=false.
+            // Facebook exposes no per-email verification proof: fail closed like
+            // Discord so unverified provider emails cannot satisfy the
+            // email-match account-linking gate.
             let (email, verified) = match facebook_user.email {
-                Some(email) => (email, true),
+                Some(email) => (email, false),
                 None => (
                     format!("{}{FACEBOOK_PLACEHOLDER_EMAIL_SUFFIX}", facebook_user.id),
                     false,
@@ -165,9 +164,9 @@ impl OAuthProviderHandler for FacebookOAuthProvider {
 mod tests {
     use super::*;
 
-    // Regression (review 20260919 finding 5): the Graph `verified` badge is a
-    // deprecated account-level flag, never an email-verification signal; a
-    // delivered email always means verified=true in the exchange path.
+    // Regression: the Graph `verified` badge is a deprecated account-level
+    // flag, never an email-verification signal; delivered emails fail closed
+    // as verified=false in the exchange path.
     #[test]
     fn facebook_email_verification_ignores_deprecated_account_badge() {
         let user: FacebookUser = serde_json::from_str(

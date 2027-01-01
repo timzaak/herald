@@ -139,10 +139,10 @@ where
             action: AuditAction::UserDelete,
             actor_id: user_id.to_string(),
             actor_type: Some(ActorType::User),
-            actor_name: Some(account.email.clone()),
+            actor_name: Some(format!("deleted+{}@anonymized.local", user_id)),
             target_type: AuditTargetType::User,
             target_id: user_id.to_string(),
-            target_name: Some(account.email.clone()),
+            target_name: Some(format!("deleted+{}@anonymized.local", user_id)),
             result: AuditResult::Success,
             details: Some(serde_json::json!({
                 "method": "self_service",

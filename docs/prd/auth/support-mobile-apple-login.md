@@ -27,7 +27,7 @@
 - **不存上游令牌**：遵循「社交登录只做身份落账」设计原则，不存 Apple access_token / refresh_token / id_token
 - **一次性凭证**：Apple identityToken 是有有效期的 JWT，过期后校验失败
 - **共存原则**：native 登录与 Apple web 跳转登录按钮共存，互不影响；与现有其他 Provider（Google、GitHub、Facebook、WeChat 等）共存
-- **下游授权码模式绑定**：请求携带下游授权事务标识时，必须指向一个已存在、未消费、与当前 realm/client_id/redirect_uri/code_challenge 完整绑定的下游授权事务（与 OAuth brokered redirect 共用校验）
+- **下游授权码模式绑定**：请求携带下游授权事务标识时，必须指向一个已存在、未消费、与当前 realm / client_id / redirect_uri / code_challenge 完整绑定的下游授权事务（与 OAuth brokered redirect 共用校验）。对于一方 Client App 或已有授权记忆的请求直接签发授权码并返回 `redirectUri`；对于无授权记忆的非一方 Client App，遵循 RFC 6749 defer 规则——不消费 `downstream_state`、不直接发码，而是返回浏览器 token 集合与 `redirectTo`（指向 `/{realmId}/auth/consent`），由用户显式确认后再发码（见 `docs/prd/auth/oauth.md`「业务规则与状态」）
 - **登录同意闸门**：native 登录属免重定向社交入口，按「社交入口视为同意」规则处理（见 `docs/prd/core/legal-consent-account-deletion.md`「业务规则与状态」「登录即同意」）：同意缺失或版本过期时，按当前生效版本记录 deemed consent 后直接签发完整会话或下游授权码——直登分支响应恒含 token 字段、不返回 `consentRequired`/`agreements`/`restrictedSession`，下游分支正常消费下游事务标识签发授权码；Apple 凭据一次性、无法携带同意重放，交互式补全闸门不适用于该入口。与 Google One Tap、OAuth 回调直登分支同口径（见 `docs/prd/auth/oauth.md`「业务规则与状态」）。同意记录为 best-effort，写入失败仅记录告警、不阻断登录
 
 ### 关键状态与异常
