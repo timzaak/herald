@@ -78,7 +78,7 @@ impl ScimOutboundJob {
             JOIN eic_scim_outbound_configs c ON c.client_app_id=l.client_app_id
             WHERE t.id=$1 AND t.status='in_progress' AND t.locked_until=$2 AND t.locked_until>now() AND
             t.intent_version=l.intent_version AND (t.operation='deactivate')=(NOT l.desired_active)
-            AND (NOT l.desired_active OR (c.enabled AND a.status=1 AND EXISTS(SELECT 1
+            AND (NOT l.desired_active OR (c.enabled AND a.status IN (0,1) AND EXISTS(SELECT 1
             FROM eic_assignment_sources s
             WHERE s.realm_id=l.realm_id AND s.client_app_id=l.client_app_id AND s.user_id=l.user_id))))")
             .bind(w.id)
@@ -207,7 +207,7 @@ impl ScimOutboundJob {
     async fn finish(&self, w: Work, outcome: Result<Outcome, Failure>) -> anyhow::Result<()> {
         let mut tx = self.pool.begin().await?;
         let Some(l) = sqlx::query("SELECT l.desired_active,l.intent_version,t.status,t.locked_until=$2 AND t.locked_until>now()
-            valid, (a.status=1 AND c.enabled AND EXISTS(SELECT 1
+            valid, (a.status IN (0,1) AND c.enabled AND EXISTS(SELECT 1
             FROM eic_assignment_sources s
             WHERE s.realm_id=l.realm_id AND s.user_id=l.user_id AND s.client_app_id=l.client_app_id))
             eligible

@@ -1240,6 +1240,7 @@ async fn link_info(
     }
     let link_status: String = x.get("link_status");
     let outcome_unknown = x.get("unknown");
+    let task_status: Option<String> = x.get("task_status");
     Ok(ScimProvisioningLinkDto {
         link_id: link,
         client_app_id: id,
@@ -1253,12 +1254,14 @@ async fn link_info(
         remote_user_id: x.get("remote_user_id"),
         remote_user_name: x.get("remote_user_name"),
         remote_active: x.get("remote_active"),
-        can_retry: link_status.ends_with("_failed")
+        // Mirrors change_link's rejection: an in_progress task is refused by retry.
+        can_retry: (link_status.ends_with("_failed")
             || link_status == "conflict_cancelled"
-            || outcome_unknown,
+            || outcome_unknown)
+            && task_status.as_deref() != Some("in_progress"),
         can_resolve_conflict: link_status.starts_with("conflict_"),
         link_status,
-        task_status: x.get("task_status"),
+        task_status,
         task_operation: x.get("operation"),
         attempt_count: x.get("attempts"),
         outcome_unknown,
@@ -1320,7 +1323,7 @@ async fn change_link(
                 FROM eic_assignment_sources x
                 JOIN account u ON u.id=x.user_id
                 JOIN eic_scim_outbound_configs cfg ON cfg.client_app_id=x.client_app_id
-                WHERE x.realm_id=$1 AND x.client_app_id=$2 AND x.user_id=$3 AND u.status=1 AND cfg.enabled)")
+                WHERE x.realm_id=$1 AND x.client_app_id=$2 AND x.user_id=$3 AND u.status IN (0,1) AND cfg.enabled)")
                 .bind(r)
                 .bind(id)
                 .bind(user)

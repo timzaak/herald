@@ -115,10 +115,12 @@ impl ScimClient {
         url.query_pairs_mut()
             .append_pair("filter", &format!("{field} eq {}", json!(value)));
         let result = self.request(Method::GET, url, None).await?;
-        let rows = result
-            .get("Resources")
-            .and_then(Value::as_array)
-            .ok_or_else(Failure::invalid)?;
+        // RFC 7644 §3.4.2: Resources may be omitted when totalResults is zero — only a
+        // present-but-non-array value is malformed. A missing key is an empty result set.
+        let rows = match result.get("Resources") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(v) => v.as_array().cloned().ok_or_else(Failure::invalid)?,
+        };
         if rows.len() > 1
             || result
                 .get("totalResults")
