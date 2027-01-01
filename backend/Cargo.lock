@@ -2795,6 +2795,7 @@ version = "0.8.4-rc"
 dependencies = [
  "axum",
  "herald-api-base",
+ "herald-api-billing",
  "herald-core",
  "herald-sdk",
  "herald-test-support",

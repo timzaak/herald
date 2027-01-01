@@ -73,6 +73,16 @@ async fn check(store: BrowserTokenStore) {
         .revoke_user_families_except(&user.id.to_string(), keep_family_id)
         .await
         .unwrap();
+    // Pre-bump access-token records embed the mint-time epoch; the kept family
+    // must survive the bump with them (not only post-rotation tokens).
+    assert!(
+        store
+            .lookup_access_token(&keep.access_token)
+            .await
+            .unwrap()
+            .is_some(),
+        "the kept family's pre-bump access tokens must survive the epoch bump"
+    );
     let rotated = store.refresh(&keep.refresh_token).await.unwrap();
     assert!(
         store

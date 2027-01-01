@@ -236,8 +236,35 @@ async fn org_ldap_login_succeeds_for_linked_user_and_returns_503_without_fallbac
     let resp = router.clone().oneshot(login(client_id)).await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
     let body: serde_json::Value = response_json(resp).await;
-    assert!(body.get("accessToken").is_none());
-    let uri = body["redirectUrl"].as_str().unwrap();
+    // Deferred consent: the org login mints the session plus the consent page
+    // instead of the code; approve the consent with that session to mint it.
+    let session_token = body["accessToken"].as_str().unwrap();
+    let consent_uri = body["redirectUrl"].as_str().unwrap();
+    assert!(consent_uri.contains(&format!("/{}/auth/consent?", ctx._realm_id)));
+    let decision_req = Request::builder()
+        .method(Method::POST)
+        .uri(format!("/api/oauth/{}/consent", ctx._realm_id))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {session_token}"))
+        .body(Body::from(
+            json!({
+                "oauth_client_id": client_id,
+                "redirect_uri": callback,
+                "state": nonce,
+                "approved": true,
+            })
+            .to_string(),
+        ))
+        .expect("build decision req");
+    let decision = router
+        .clone()
+        .oneshot(decision_req)
+        .await
+        .expect("send decision");
+    assert_eq!(decision.status(), StatusCode::OK);
+    let decision_body: serde_json::Value = response_json(decision).await;
+    assert_eq!(decision_body["status"], json!("authorized"));
+    let uri = decision_body["redirect_to"].as_str().unwrap();
     assert!(uri.starts_with(&format!("{callback}?code=ac_")));
     assert!(uri.contains(&format!("&state={nonce}")));
     assert!(state.cache.get(&key).await.unwrap().is_none());

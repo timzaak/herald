@@ -409,6 +409,9 @@ impl SchemaTestContext {
         // Repo-level seal/unseal of is_secret realm_config values depends on this process-global KEK.
         herald_core::infrastructure::secret_sealing::init_secret_sealing(crate::TEST_JWT_SECRET)
             .expect("test JWT secret must initialize secret sealing");
+        // The harness bypasses production startup, so bind the code-digest
+        // pepper the same way — OTP digests must be keyed here too.
+        herald_core::domain::common::code_digest::init_code_digest_pepper(crate::TEST_JWT_SECRET);
 
         init_cache_functions(&app_state).await;
 

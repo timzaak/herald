@@ -9,7 +9,8 @@ use crate::tests::helpers::mcp_oauth_helpers::mcp_canonical_resource;
 use crate::tests::helpers::oauth_pkce_helpers::{
     compute_code_challenge, create_client_app_with_redirect_uris, ensure_mcp_client_enabled,
     extract_auth_code_from_redirect, generate_code_verifier, generate_state, login_with_oauth,
-    oauth_authorize, oauth_authorize_with_mcp, oauth_token_exchange, redirect_query_param,
+    oauth_authorize, oauth_authorize_with_mcp, oauth_token_exchange,
+    oauth_token_exchange_with_resource, redirect_query_param,
 };
 use crate::tests::helpers::test_setup_helpers::{create_test_user, record_test_user_consent};
 use crate::tests::response_json;
@@ -475,7 +476,9 @@ async fn test_scenario_oauth_login_completion_records_grant(ctx: &mut SchemaTest
     .await;
     assert_eq!(authorize_response.status(), StatusCode::FOUND);
 
-    let login_response = login_with_oauth(
+    // Deferred consent: the fresh login hands back the session plus the
+    // consent page; complete the consent to mint the code.
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         &realm_id,
         email,
@@ -485,13 +488,6 @@ async fn test_scenario_oauth_login_completion_records_grant(ctx: &mut SchemaTest
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-    let login_body: Value = response_json(login_response).await;
-    let redirect_to = login_body["redirectTo"]
-        .as_str()
-        .expect("login must return the OAuth redirect")
-        .to_string();
-    let auth_code = extract_auth_code_from_redirect(&redirect_to).expect("code in redirect");
 
     assert_eq!(
         grant_count(ctx, &user_id.to_string(), "login-path-app").await,
@@ -613,14 +609,14 @@ async fn test_scenario_oauth_login_own_canonical_grant_silent_on_relogin(
     let auth_code =
         extract_auth_code_from_redirect(redirect_to).expect("redirect carries the code");
 
-    let token_response = oauth_token_exchange(
+    let token_response = oauth_token_exchange_with_resource(
         ctx,
         &realm_id,
-        "authorization_code",
         &auth_code,
         redirect_uri,
         "herald-mcp",
         &verifier,
+        Some(&mcp_canonical_resource(ctx, &realm_id)),
     )
     .await;
     assert_eq!(
@@ -768,11 +764,20 @@ async fn test_scenario_oauth_consent_login_client_resolved_per_realm(ctx: &mut S
         "login through the resolved client must succeed"
     );
     let login_body: Value = response_json(login_response).await;
-    let redirect_to = login_body["redirectTo"]
+    // Deferred consent: the fresh login hands back the session plus the
+    // consent page; approve the consent with that session to mint the code.
+    let session_token = login_body["accessToken"]
         .as_str()
-        .expect("OAuth login must complete with a redirect carrying the code");
-    let auth_code =
-        extract_auth_code_from_redirect(redirect_to).expect("code in the login redirect");
+        .expect("the deferred-consent login carries the browser session");
+    let auth_code = crate::tests::helpers::oauth_pkce_helpers::approve_consent(
+        ctx,
+        &realm_id,
+        session_token,
+        "resolve-flow",
+        redirect_uri,
+        &state,
+    )
+    .await;
 
     let token_response = oauth_token_exchange(
         ctx,

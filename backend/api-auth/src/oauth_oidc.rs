@@ -299,21 +299,34 @@ pub async fn load_and_match_state(
     Ok(state_data)
 }
 
-/// Build the SPA consent page continuation URL without consuming `oauth:state`.
-pub fn build_consent_redirect_url(
+/// Build the hosted consent page continuation URL without consuming `oauth:state`.
+/// Absolute (realm public URL): JSON login entrances hand this URL to callers on
+/// other origins, where a relative path would resolve against the caller's origin.
+pub async fn build_consent_redirect_url(
+    state: &herald_api_base::application::http::state::AppState,
     realm_id: &str,
     login_client_id: &str,
     oauth_client_id: &str,
     redirect_uri: &str,
     state_param: &str,
-) -> String {
-    let query = url::form_urlencoded::Serializer::new(String::new())
+) -> Result<String, herald_api_base::application::http::server::api_entities::ApiError> {
+    use herald_api_base::application::http::server::api_entities::ApiError;
+
+    let base_url = herald_api_base::application::http::common::public_helper::realm_public_url(
+        state,
+        realm_id,
+        "auth/consent",
+    )
+    .await?;
+    let mut url = url::Url::parse(&base_url).map_err(|_| {
+        ApiError::internal("Invalid public base URL for consent redirect".to_string())
+    })?;
+    url.query_pairs_mut()
         .append_pair("clientId", login_client_id)
         .append_pair("oauthClientId", oauth_client_id)
         .append_pair("redirectUri", redirect_uri)
-        .append_pair("state", state_param)
-        .finish();
-    format!("/{realm_id}/auth/consent?{query}")
+        .append_pair("state", state_param);
+    Ok(url.into())
 }
 
 /// Lifetime for a single-use consent ticket handed to the SPA via HTTP 302 redirect callbacks
@@ -514,13 +527,17 @@ pub async fn oauth_consent_redirect_if_needed(
         // CIMD client: no registered client row; consent unless a remembered grant covers
         // the resource, and consent itself is mandatory when the state carries no resource.
         let Some(resource_uri) = stored_resource else {
-            return Ok(Some(build_consent_redirect_url(
-                realm_id,
-                login_client_id,
-                oauth_client_id,
-                redirect_uri,
-                state_param,
-            )));
+            return Ok(Some(
+                build_consent_redirect_url(
+                    state,
+                    realm_id,
+                    login_client_id,
+                    oauth_client_id,
+                    redirect_uri,
+                    state_param,
+                )
+                .await?,
+            ));
         };
         !external_resource_grant_covers(
             &state.pool,
@@ -534,13 +551,17 @@ pub async fn oauth_consent_redirect_if_needed(
     };
 
     if needs_consent {
-        Ok(Some(build_consent_redirect_url(
-            realm_id,
-            login_client_id,
-            oauth_client_id,
-            redirect_uri,
-            state_param,
-        )))
+        Ok(Some(
+            build_consent_redirect_url(
+                state,
+                realm_id,
+                login_client_id,
+                oauth_client_id,
+                redirect_uri,
+                state_param,
+            )
+            .await?,
+        ))
     } else {
         Ok(None)
     }

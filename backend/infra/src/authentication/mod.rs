@@ -222,7 +222,8 @@ return 'OK'
 end
 
 -- Atomic epoch bump + kept-family advance for revoke_user_families_except:
--- INCR and the family rewrite happen in one function so a concurrent
+-- INCR, the family rewrite, and the rewrite of the kept family's live
+-- access-token records happen in one function so a concurrent
 -- browser_token_refresh rotation cannot interleave between them and clobber
 -- the advanced epoch with a stale snapshot.
 local function revoke_user_families_except(keys, args)
@@ -233,6 +234,25 @@ local function revoke_user_families_except(keys, args)
     if family.user_id == args[1] and not family.revoked then
       family.user_epoch = new_epoch
       redis.call('SET', keys[2], cjson.encode(family), 'KEEPTTL')
+      -- Access-token records embed the epoch at mint and lookup compares that
+      -- embedded value, so advance every live AT of the kept family or its
+      -- pre-bump tokens die. cjson re-encodes a decoded empty table as {}
+      -- (serde rejects that for a set): restore [] for empty allowed_scopes.
+      local digests = family.access_digests
+      if digests then
+        for _, digest in ipairs(digests) do
+          local at_key = 'bt:at:' .. digest
+          local at_raw = redis.call('GET', at_key)
+          if at_raw then
+            local at = cjson.decode(at_raw)
+            if next(at.allowed_scopes or {}) == nil then
+              at.allowed_scopes = cjson.empty_array
+            end
+            at.user_epoch = new_epoch
+            redis.call('SET', at_key, cjson.encode(at), 'KEEPTTL')
+          end
+        end
+      end
     end
   end
   return 'OK'
@@ -3155,6 +3175,23 @@ impl BrowserTokenService for MemoryBrowserTokenService {
                         .set_keepttl(&keep_key, updated.into_bytes())
                         .await
                         .map_err(cache_err)?;
+                    // Access-token records embed the epoch at mint and lookup
+                    // compares that embedded value, so advance every live AT of
+                    // the kept family or its pre-bump tokens die on the next
+                    // request.
+                    for digest in &family.access_digests {
+                        let at_key = browser_token_key("at", digest);
+                        let Some(at_raw) = self.cache.get(&at_key).await.map_err(cache_err)? else {
+                            continue;
+                        };
+                        let mut at: BrowserAccessTokenData = serde_json::from_str(&at_raw)?;
+                        at.user_epoch = new_epoch;
+                        let at_updated = serde_json::to_string(&at)?;
+                        self.cache
+                            .set_keepttl(&at_key, at_updated.into_bytes())
+                            .await
+                            .map_err(cache_err)?;
+                    }
                 }
             }
         }

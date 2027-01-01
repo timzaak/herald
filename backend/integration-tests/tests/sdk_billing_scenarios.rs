@@ -84,3 +84,376 @@ async fn test_scenario_sdk_get_subscription_success(ctx: &mut SchemaTestContext)
 
     handle.abort();
 }
+
+/// Creem REST refund compensation (refund-clawback): the sweep's synthetic
+/// `refund.created` carries only the transaction's CUMULATIVE refundedAmount.
+/// It must resolve the reference fulfillment actually stored (one-time
+/// checkouts via the invoice order→checkout mapping) and revoke only the
+/// not-yet-recorded remainder — a refund the live webhook already processed
+/// must never be revoked a second time by the sweep.
+mod creem_compensation_refund_scenarios {
+    use herald_api_billing::WebhookEventProcessorImpl;
+    use herald_core::domain::billing::compensation::WebhookEventProcessor;
+    use herald_core::domain::points::ports::TopupRefundRevokeRequest;
+    use herald_test_support::SchemaTestContext;
+    use test_context::test_context;
+    use uuid::Uuid;
+
+    struct CreemTopupFixture {
+        user_id: Uuid,
+        attempt_id: Uuid,
+        order_id: String,
+        tx_id: String,
+    }
+
+    /// Seeds a fulfilled Creem one-time topup: pending attempt → compensated
+    /// `checkout.completed` (the same reprocess route the sweep uses) →
+    /// succeeded attempt keyed by the checkout id + 10000 topup credits.
+    async fn seed_fulfilled_creem_topup(
+        ctx: &mut SchemaTestContext,
+        tag: &str,
+    ) -> CreemTopupFixture {
+        let realm_id = ctx._realm_id.clone();
+        let pool = &ctx.app_state.pool;
+        let user_id = herald_test_support::helpers::create_test_user(
+            ctx,
+            &format!("creem-comp-{tag}@test.com"),
+        )
+        .await;
+
+        let bucket_key = format!("creem-comp-{tag}");
+        sqlx::query(
+            "INSERT INTO credit_buckets \
+                 (id, realm_id, bucket_key, name, display_order, enabled, created_at, updated_at) \
+             VALUES ($1, $2, $3, 'Creem Compensation Bucket', 0, true, NOW(), NOW()) \
+             ON CONFLICT (realm_id, bucket_key) DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(&realm_id)
+        .bind(&bucket_key)
+        .execute(pool)
+        .await
+        .expect("seed credit bucket");
+        let bucket_id: Uuid = sqlx::query_scalar(
+            "SELECT id FROM credit_buckets WHERE realm_id = $1 AND bucket_key = $2",
+        )
+        .bind(&realm_id)
+        .bind(&bucket_key)
+        .fetch_one(pool)
+        .await
+        .expect("fetch seeded credit bucket");
+
+        let mapping_id = Uuid::now_v7();
+        let product_id = format!("prod_comp_{tag}");
+        let entitlement_key = format!("comp-{tag}");
+        sqlx::query(
+            "INSERT INTO provider_entitlement_mappings \
+                 (id, realm_id, payment_provider, external_product_id, entitlement_key, \
+                  billing_type, enabled, created_at, updated_at) \
+             VALUES ($1, $2, 'creem', $3, $4, 'one_time', true, NOW(), NOW())",
+        )
+        .bind(mapping_id)
+        .bind(&realm_id)
+        .bind(&product_id)
+        .bind(&entitlement_key)
+        .execute(pool)
+        .await
+        .expect("seed one-time entitlement mapping");
+
+        sqlx::query(
+            "INSERT INTO points_distribution_rules \
+                 (id, realm_id, owner_type, entitlement_mapping_id, bucket_id, \
+                  trigger_sources, grant_mode, points_amount, validity_days, \
+                  enabled, display_order) \
+             VALUES ($1, $2, 'entitlement_mapping', $3, $4, $5, 'fixed', 10000, 0, true, 0)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(&realm_id)
+        .bind(mapping_id)
+        .bind(bucket_id)
+        .bind(&["topup"][..])
+        .execute(pool)
+        .await
+        .expect("seed topup distribution rule");
+
+        sqlx::query(
+            "INSERT INTO points_wallets \
+                 (id, user_id, realm_id, bucket_id, total_topup_granted, \
+                  total_subscription_granted, total_recharged, total_consumed, \
+                  status, created_at, updated_at) \
+             VALUES ($1, $2, $3, $4, 0, 0, 0, 0, 'active', NOW(), NOW()) \
+             ON CONFLICT (realm_id, user_id, bucket_id) DO NOTHING",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(&realm_id)
+        .bind(bucket_id)
+        .execute(pool)
+        .await
+        .expect("seed points wallet");
+
+        let attempt_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO payment_attempts \
+                 (id, realm_id, user_id, payment_provider, target_type, target_id, \
+                  amount, currency, status, expires_at, created_at, updated_at) \
+             VALUES ($1, $2, $3, 'creem', 'entitlement_mapping', $4, \
+                     1000, 'usd', 'Pending', NOW() + INTERVAL '1 hour', NOW(), NOW())",
+        )
+        .bind(attempt_id)
+        .bind(&realm_id)
+        .bind(user_id)
+        .bind(mapping_id)
+        .execute(pool)
+        .await
+        .expect("seed pending payment attempt");
+
+        // Mirror production attempt creation: snapshot the enabled topup rule
+        // or fulfillment grants 0 points.
+        sqlx::query(
+            "INSERT INTO payment_attempt_point_rules \
+                 (payment_attempt_id, rule_id, bucket_id, created_at) \
+             SELECT $1, r.id, r.bucket_id, NOW() \
+             FROM points_distribution_rules r \
+             WHERE r.realm_id = $2 AND r.entitlement_mapping_id = $3 \
+               AND r.enabled = TRUE AND $4 = ANY(r.trigger_sources) \
+             ORDER BY r.display_order, r.id",
+        )
+        .bind(attempt_id)
+        .bind(&realm_id)
+        .bind(mapping_id)
+        .bind("topup")
+        .execute(pool)
+        .await
+        .expect("snapshot attempt rules");
+
+        let suffix = Uuid::now_v7().simple();
+        let checkout_id = format!("ch_comp_{suffix}");
+        let order_id = format!("ord_comp_{suffix}");
+        let tx_id = format!("tx_comp_{suffix}");
+
+        let checkout_event = serde_json::json!({
+            "id": format!("evt_checkout_{suffix}"),
+            "eventType": "checkout.completed",
+            "object": {
+                "id": checkout_id,
+                "status": "completed",
+                "amount": 1000,
+                "currency": "usd",
+                "order": { "id": order_id, "amount": 1000, "currency": "usd", "status": "paid" },
+                "product": { "id": product_id },
+                "metadata": {
+                    "herald_entitlement_key": entitlement_key,
+                    "herald_user_id": user_id.to_string(),
+                    "herald_billing_kind": "one_time",
+                    "attemptId": attempt_id.to_string()
+                }
+            }
+        });
+        WebhookEventProcessorImpl::new((*ctx.app_state).clone())
+            .reprocess_event(&realm_id, "creem", "checkout.completed", &checkout_event)
+            .await
+            .expect("compensated checkout.completed must fulfill the attempt");
+
+        let (status, reference): (String, Option<String>) =
+            sqlx::query_as("SELECT status, provider_reference FROM payment_attempts WHERE id = $1")
+                .bind(attempt_id)
+                .fetch_one(pool)
+                .await
+                .expect("fetch attempt after fulfillment");
+        assert_eq!(status, "Succeeded");
+        assert_eq!(
+            reference.as_deref(),
+            Some(checkout_id.as_str()),
+            "one-time fulfillment stores the CHECKOUT id — the reference the refund sweep must resolve"
+        );
+
+        CreemTopupFixture {
+            user_id,
+            attempt_id,
+            order_id,
+            tx_id,
+        }
+    }
+
+    /// Byte-for-byte the shape webhook_compensation_job builds from the Creem
+    /// transactions/search listing (camelCase keys, cumulative refundedAmount).
+    fn sweep_refund_created(
+        tx_id: &str,
+        order_id: &str,
+        refunded_amount: i64,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "id": format!("{tx_id}:refund.created"),
+            "eventType": "refund.created",
+            "object": {
+                "id": tx_id,
+                "type": "payment",
+                "status": "refunded",
+                "amount": 1000,
+                "amountPaid": 1000,
+                "refundedAmount": refunded_amount,
+                "currency": "USD",
+                "subscriptionId": null,
+                "order": { "orderId": order_id },
+                "subscription": null,
+                "customer": { "customerId": "cust_comp_refund" }
+            }
+        })
+    }
+
+    /// (revoked, remaining) topup credits granted by the given attempt.
+    async fn topup_ledger_totals(
+        ctx: &SchemaTestContext,
+        realm_id: &str,
+        user_id: Uuid,
+        attempt_id: Uuid,
+    ) -> (i64, i64) {
+        // SUM(bigint) is NUMERIC in Postgres; the ledger amounts are whole
+        // credits, so cast the totals back to the ledger's BIGINT domain.
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT COALESCE(SUM(l.revoked_amount), 0)::bigint, COALESCE(SUM(l.remaining_amount), 0)::bigint \
+             FROM points_credit_ledger l \
+             JOIN points_distribution_events e ON e.id = l.distribution_event_id \
+             WHERE e.realm_id = $1 AND e.user_id = $2 AND e.source_id = $3 \
+               AND l.credit_type = 'topup_credit'",
+        )
+        .bind(realm_id)
+        .bind(user_id)
+        .bind(attempt_id.to_string())
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .expect("topup ledger totals")
+    }
+
+    async fn refund_rows(ctx: &SchemaTestContext, attempt_id: Uuid) -> Vec<(String, i64)> {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT refund_id, amount FROM payment_refunds \
+             WHERE payment_attempt_id = $1 ORDER BY created_at, id",
+        )
+        .bind(attempt_id)
+        .fetch_all(&ctx.app_state.pool)
+        .await
+        .expect("payment_refunds rows")
+    }
+
+    async fn payment_event_processed(
+        ctx: &SchemaTestContext,
+        realm_id: &str,
+        external_event_id: &str,
+    ) -> bool {
+        sqlx::query_scalar::<_, bool>(
+            "SELECT processed FROM payment_event \
+             WHERE realm_id = $1 AND external_event_id = $2 AND payment_provider = 'creem'",
+        )
+        .bind(realm_id)
+        .bind(external_event_id)
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .expect("payment_event row")
+    }
+
+    /// The sweep must resolve the stored checkout reference via the order id
+    /// and revoke the refunded share of the granted topup credits (PRD
+    /// refund-clawback 规则 1: 单笔增量按比例回收).
+    #[test_context(SchemaTestContext)]
+    #[tokio::test]
+    async fn test_creem_compensation_refund_revokes_topup_credits_end_to_end(
+        ctx: &mut SchemaTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        // bucket_key allows only [a-z0-9-]; keep the tag separator a hyphen.
+        let tag = format!("pos-{}", Uuid::now_v7().simple());
+        let fixture = seed_fulfilled_creem_topup(ctx, &tag).await;
+
+        let sweep_event = sweep_refund_created(&fixture.tx_id, &fixture.order_id, 500);
+        WebhookEventProcessorImpl::new((*ctx.app_state).clone())
+            .reprocess_event(&realm_id, "creem", "refund.created", &sweep_event)
+            .await
+            .expect("the compensated refund must resolve the checkout reference and revoke");
+
+        assert!(
+            payment_event_processed(ctx, &realm_id, &format!("{}:refund.created", fixture.tx_id))
+                .await
+        );
+
+        let (revoked, remaining) =
+            topup_ledger_totals(ctx, &realm_id, fixture.user_id, fixture.attempt_id).await;
+        assert_eq!(
+            (revoked, remaining),
+            (5000, 5000),
+            "a 500/1000 partial refund must revoke its proportional 50% topup share"
+        );
+
+        let rows = refund_rows(ctx, fixture.attempt_id).await;
+        assert_eq!(rows.len(), 1, "exactly one synthetic refund row");
+        assert_eq!(
+            rows[0].0,
+            format!("{}:refund:500", fixture.tx_id),
+            "the synthetic refund id must not be the transaction id (payment_refunds dedupes on refund id)"
+        );
+        assert_eq!(rows[0].1, 500);
+    }
+
+    /// A refund the live webhook already recorded must reconcile to
+    /// nothing-to-do: the sweep's cumulative figure minus recorded refunds is
+    /// zero, so no second revocation and no full-refund gate flip
+    /// (over-revocation regression: 50% + sweep would have become 100%).
+    #[test_context(SchemaTestContext)]
+    #[tokio::test]
+    async fn test_creem_compensation_does_not_double_revoke_live_webhook_refund(
+        ctx: &mut SchemaTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        // bucket_key allows only [a-z0-9-]; keep the tag separator a hyphen.
+        let tag = format!("neg-{}", Uuid::now_v7().simple());
+        let fixture = seed_fulfilled_creem_topup(ctx, &tag).await;
+
+        // What the live refund.created webhook does: record the refund row and
+        // revoke its share through the same primitive the handler calls.
+        ctx.app_state
+            .points_service
+            .revoke_topup_refund(TopupRefundRevokeRequest {
+                realm_id: &realm_id,
+                user_id: fixture.user_id,
+                payment_attempt_id: fixture.attempt_id,
+                payment_provider: "creem",
+                refund_id: "re_live_partial",
+                refund_amount: 500,
+                original_payment_amount: 1000,
+                provider_cumulative_refunded: None,
+            })
+            .await
+            .expect("live-webhook refund revocation must succeed");
+        let (revoked, remaining) =
+            topup_ledger_totals(ctx, &realm_id, fixture.user_id, fixture.attempt_id).await;
+        assert_eq!((revoked, remaining), (5000, 5000));
+
+        // The sweep later sees the SAME cumulative refundedAmount.
+        let sweep_event = sweep_refund_created(&fixture.tx_id, &fixture.order_id, 500);
+        WebhookEventProcessorImpl::new((*ctx.app_state).clone())
+            .reprocess_event(&realm_id, "creem", "refund.created", &sweep_event)
+            .await
+            .expect("an already-recorded cumulative refund reconciles to nothing-to-do");
+
+        assert!(
+            payment_event_processed(ctx, &realm_id, &format!("{}:refund.created", fixture.tx_id))
+                .await,
+            "the reconciled sweep event must be tombstoned, not retried forever"
+        );
+        let (revoked, remaining) =
+            topup_ledger_totals(ctx, &realm_id, fixture.user_id, fixture.attempt_id).await;
+        assert_eq!(
+            (revoked, remaining),
+            (5000, 5000),
+            "the sweep must not turn the live 50% refund into a full refund (over-revocation)"
+        );
+        let rows = refund_rows(ctx, fixture.attempt_id).await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "no second synthetic refund row may be recorded for the same refund"
+        );
+        assert_eq!(rows[0].0, "re_live_partial");
+    }
+}

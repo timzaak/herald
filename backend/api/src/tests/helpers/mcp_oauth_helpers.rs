@@ -4,7 +4,7 @@
 #![allow(dead_code)]
 
 use crate::tests::helpers::oauth_pkce_helpers::{
-    compute_code_challenge, extract_auth_code_from_redirect, generate_code_verifier, generate_state,
+    compute_code_challenge, generate_code_verifier, generate_state,
 };
 use crate::tests::schema_test_context::SchemaTestContext;
 use axum::{
@@ -16,9 +16,9 @@ use tower::ServiceExt;
 
 pub const MCP_CLIENT_ID: &str = "herald-mcp";
 
-/// All four self-face MCP scopes, in the server's stable (sorted) wire order.
+/// All five self-face MCP scopes, in the server's stable (sorted) wire order.
 pub const MCP_ALL_SCOPES: &str =
-    "mcp:points:read mcp:profile:read mcp:subscriptions:read mcp:transactions:read";
+    "mcp:admin:read mcp:points:read mcp:profile:read mcp:subscriptions:read mcp:transactions:read";
 
 /// The minimal default scope authorize grants when none is requested.
 pub const MCP_PROFILE_SCOPE: &str = "mcp:profile:read";
@@ -117,57 +117,19 @@ pub async fn obtain_mcp_tokens(
         "authorize must hand the OAuth context to the consent page, got: {location}"
     );
 
-    // The pending server-side state (never the login form) supplies the
-    // resource/scope the code will be bound to.
-    let login_response = ctx
-        .create_unified_test_router()
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/api/auth/{realm_id}/login"))
-                .header("content-type", "application/json")
-                .header("x-forwarded-for", "3.3.3.3")
-                .body(Body::from(
-                    json!({
-                        "clientId": "admin-web-console",
-                        "email": email,
-                        "password": password,
-                        "turnstileToken": "dummy",
-                        "oauthClientId": MCP_CLIENT_ID,
-                        "redirectUri": redirect_uri,
-                        "state": state,
-                    })
-                    .to_string(),
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        login_response.status(),
-        StatusCode::OK,
-        "login inside the MCP chain must succeed"
-    );
-    let login_json: Value = crate::tests::response_json(login_response).await;
-    assert_eq!(
-        login_json["requiresTotp"].as_bool(),
-        Some(false),
-        "the helper only drives the password path"
-    );
-    let redirect_to = login_json["redirectTo"]
-        .as_str()
-        .expect("login must return redirectTo for the OAuth flow")
-        .to_string();
-    assert!(
-        redirect_to.starts_with(redirect_uri),
-        "redirectTo must target the loopback callback, got: {redirect_to}"
-    );
-    let code = extract_auth_code_from_redirect(&redirect_to)
-        .expect("redirectTo must carry the authorization code");
-    assert!(
-        code.starts_with("ac_"),
-        "authorization codes use the ac_ prefix, got: {code}"
-    );
+    // Deferred consent: the MCP client has no remembered grant, so the login
+    // hands back the browser session plus the consent page instead of a
+    // code; complete the consent to mint the code.
+    let code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
+        ctx,
+        realm_id,
+        email,
+        password,
+        MCP_CLIENT_ID,
+        redirect_uri,
+        &state,
+    )
+    .await;
 
     let token_response = ctx
         .create_unified_test_router()

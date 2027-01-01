@@ -101,10 +101,11 @@ export function OAuthConsentPage() {
 
   // HTTP 302 callbacks (social OAuth, WeChat, SAML) hand off the authenticated session
   // via a single-use `consentTicket` because the SPA stores Bearer tokens rather than cookies.
-  // Exchange it once and immediately strip the ticket from the URL before probing consent.
+  // Exchange it even when a same-realm session exists — the ticket's user (not the restored
+  // session) must drive consent — and strip it from the URL before probing.
   useEffect(() => {
     const ticket = search.consentTicket
-    if (!ticket || !oauthParams || flowAuthenticated || ticketStartedRef.current) {
+    if (!ticket || !oauthParams || ticketStartedRef.current) {
       return
     }
     ticketStartedRef.current = true
@@ -171,6 +172,10 @@ export function OAuthConsentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flowAuthenticated, ticketFailed])
 
+  // A present, unredeemed ticket is a pending session handoff: the probe must
+  // not run against the restored session while the exchange is in flight.
+  const ticketHandoff = !!search.consentTicket && !ticketFailed
+
   const probeQuery = useQuery({
     queryKey: ['oauth-consent-probe', realmId, oauthParams?.state],
     queryFn: async () => {
@@ -186,7 +191,7 @@ export function OAuthConsentPage() {
       if (response.error) throw response.error
       return response.data
     },
-    enabled: flowAuthenticated && !!oauthParams,
+    enabled: flowAuthenticated && !!oauthParams && !ticketHandoff,
     staleTime: Infinity,
     retry: false,
   })

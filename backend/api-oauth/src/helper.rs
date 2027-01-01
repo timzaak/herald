@@ -769,18 +769,36 @@ async fn find_or_create_user_by_email(
             Ok(user.id)
         }
         Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
-            // Creating an account keyed by a provider-UNverified email is the same defect class
-            // (squatting + cross-principal sharing); same gate and placeholder exception as above.
-            if !user_info.verified && !is_provider_owned_placeholder_email(user_info) {
-                tracing::warn!(
-                    realm_id = %realm_id,
-                    provider = %user_info.provider_type.as_str(),
-                    "Blocked OAuth auto-register: provider email not verified"
-                );
-                return Err(AuthError::Forbidden(
-                    "Provider email is not verified; cannot create an account with it".to_string(),
-                ));
-            }
+            // First-time signup must not key the account by a provider-UNverified real
+            // email (the same squatting defect class the linking gate above blocks):
+            // continue on the subject-derived placeholder — the form no-email social
+            // logins mint — so the real email never becomes an account key.
+            let create_email = if !user_info.verified {
+                match provider_owned_placeholder_email_of(user_info) {
+                    Some(placeholder) => {
+                        tracing::info!(
+                            realm_id = %realm_id,
+                            provider = %user_info.provider_type.as_str(),
+                            "OAuth auto-register continues on the subject-derived placeholder: provider email not verified"
+                        );
+                        placeholder
+                    }
+                    None => {
+                        // No placeholder form for this provider: stay fail-closed.
+                        tracing::warn!(
+                            realm_id = %realm_id,
+                            provider = %user_info.provider_type.as_str(),
+                            "Blocked OAuth auto-register: provider email not verified"
+                        );
+                        return Err(AuthError::Forbidden(
+                            "Provider email is not verified; cannot create an account with it"
+                                .to_string(),
+                        ));
+                    }
+                }
+            } else {
+                user_info.email.clone()
+            };
             // Registration-disabled realms must not auto-provision accounts via OAuth (registration policy wins).
             let registration_enabled =
                 is_registration_enabled(state, realm_id)
@@ -802,7 +820,7 @@ async fn find_or_create_user_by_email(
             let domain_allowed = herald_api_base::application::http::auth::util::is_registration_email_domain_allowed(
                 state,
                 realm_id,
-                &user_info.email,
+                &create_email,
             )
             .await
             .map_err(|_| {
@@ -820,7 +838,7 @@ async fn find_or_create_user_by_email(
                 herald_api_base::application::http::auth::util::is_registration_disposable_email_blocked(
                     state,
                     realm_id,
-                    &user_info.email,
+                    &create_email,
                 )
                 .await
                 .map_err(|_| {
@@ -836,7 +854,7 @@ async fn find_or_create_user_by_email(
 
             let create_request = CreateUserRequest {
                 realm_id: realm_id.to_string(),
-                email: user_info.email.clone(),
+                email: create_email,
                 password: None, // OAuth users don't have passwords
                 provider_ids: None,
             };
@@ -876,12 +894,11 @@ async fn find_or_create_user_by_email(
     }
 }
 
-fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
-    // Shared suffix table with the Apple native/web and Facebook producers; WeChat infra
-    // producers still mint `@wechat.placeholder` by literal — check them when changing values.
-    let Some(suffix) = placeholder_email_suffix(&user_info.provider_type) else {
-        return false;
-    };
+/// The deterministic placeholder form of a provider subject — the same shape the
+/// no-email social logins mint. `None` when the provider defines no placeholder
+/// suffix: unverified-email signup stays fail-closed for those providers.
+fn provider_owned_placeholder_email_of(user_info: &OAuthUserInfo) -> Option<String> {
+    let suffix = placeholder_email_suffix(&user_info.provider_type)?;
     // WeChat keys on the cross-app union_id (fallback open_id): each app under one open-platform
     // account gets a different open_id.
     let stable_subject = match user_info.provider_type {
@@ -892,10 +909,17 @@ fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
             .unwrap_or(&user_info.provider_user_id),
         _ => &user_info.provider_user_id,
     };
-    let expected = format!("{stable_subject}{suffix}");
+    Some(format!("{stable_subject}{suffix}"))
+}
 
+fn is_provider_owned_placeholder_email(user_info: &OAuthUserInfo) -> bool {
+    // Shared suffix table with the Apple native/web and Facebook producers; WeChat infra
+    // producers still mint `@wechat.placeholder` by literal — check them when changing values.
     // Both sides normalized: stable ids (e.g. WeChat openids) are case-sensitive mixed-case strings.
-    normalize_email(&user_info.email) == normalize_email(&expected)
+    match provider_owned_placeholder_email_of(user_info) {
+        Some(expected) => normalize_email(&user_info.email) == normalize_email(&expected),
+        None => false,
+    }
 }
 
 pub fn generate_jwt_token(
@@ -1281,5 +1305,39 @@ mod downstream_redirect_tests {
             !is_provider_owned_placeholder_email(&facebook),
             "another subject's placeholder must not reclaim this login"
         );
+    }
+
+    #[test]
+    fn unverified_signup_continues_on_the_subject_placeholder() {
+        // Facebook delivers no per-email verification: the real email must never
+        // become an account key, so first-time signup continues on the same
+        // subject-derived placeholder the no-email path mints.
+        let facebook = OAuthUserInfo {
+            provider_type: ProviderType::Facebook,
+            provider_user_id: "fb-id".to_string(),
+            email: "fan@company.example".to_string(),
+            verified: false,
+            avatar: None,
+            name: None,
+            union_id: None,
+            open_id: Some("fb-id".to_string()),
+        };
+        assert_eq!(
+            provider_owned_placeholder_email_of(&facebook),
+            Some("fb-id@facebook.placeholder".to_string())
+        );
+
+        // Providers without a placeholder form have no signup fallback — fail closed.
+        let discord = OAuthUserInfo {
+            provider_type: ProviderType::Discord,
+            provider_user_id: "discord-id".to_string(),
+            email: "user@example.com".to_string(),
+            verified: false,
+            avatar: None,
+            name: None,
+            union_id: None,
+            open_id: Some("discord-id".to_string()),
+        };
+        assert_eq!(provider_owned_placeholder_email_of(&discord), None);
     }
 }

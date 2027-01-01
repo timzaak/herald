@@ -813,12 +813,19 @@ async fn handle_checkout_completed(
 
     if !resolved_currency.is_empty() {
         let checkout_id = event_object["id"].as_str().map(String::from);
+        // The order id is the only key the REST refund sweep can name back to
+        // this checkout; keep the event-id fallback for payloads without one.
+        let external_order_id = event_object["order"]["id"]
+            .as_str()
+            .or_else(|| event_object["order"]["orderId"].as_str())
+            .map(String::from)
+            .unwrap_or_else(|| payload.event_id.clone());
         let external_data = ExternalInvoiceData {
             realm_id: realm_id.to_string(),
             provider: InvoiceProvider::Creem,
             payment_provider: Some("creem".to_string()),
             external_invoice_id: checkout_id,
-            external_order_id: Some(payload.event_id.clone()),
+            external_order_id: Some(external_order_id),
             external_status: Some("completed".to_string()),
             external_hosted_url: None,
             external_pdf_url: None,
@@ -2419,123 +2426,325 @@ fn is_creem_revocation_event(event_type: &str) -> bool {
     matches!(event_type, "refund.created" | "dispute.created")
 }
 
+/// Deterministic synthetic refund id for REST compensation. The transaction id
+/// is NOT the refund id (payment_refunds dedupes on refund id); embedding the
+/// cumulative figure keeps a later partial refund a distinct logical refund.
+fn creem_compensation_refund_id(tx_id: &str, cumulative_refunded: i64) -> String {
+    format!("{tx_id}:refund:{cumulative_refunded}")
+}
+
+/// Reference candidates a synthetic refund can resolve against, most specific
+/// first: renewals store `creem_renewal:{sub}:{tx}`, the first subscription
+/// payment stores the subscription id, one-time checkouts store the checkout
+/// id (reached from the order id via the fulfillment-time invoice row).
+fn creem_refund_reference_candidates(
+    tx_id: Option<&str>,
+    sub_id: Option<&str>,
+    checkout_id: Option<&str>,
+    order_id: Option<&str>,
+) -> Vec<String> {
+    let mut candidates = Vec::new();
+    if let (Some(tx), Some(sub)) = (tx_id, sub_id) {
+        candidates.push(format!("creem_renewal:{sub}:{tx}"));
+    }
+    if let Some(sub) = sub_id {
+        candidates.push(sub.to_string());
+    }
+    if let Some(checkout) = checkout_id {
+        candidates.push(checkout.to_string());
+    }
+    if let Some(order) = order_id {
+        candidates.push(order.to_string());
+    }
+    if let Some(tx) = tx_id {
+        candidates.push(tx.to_string());
+    }
+    candidates
+}
+
+/// One-time checkouts store the checkout id as the attempt reference, which
+/// the REST sweep cannot name; the invoice row written at fulfillment maps
+/// the Creem order id back to that checkout id.
+async fn lookup_creem_checkout_id_by_order(
+    app_state: &AppState,
+    realm_id: &str,
+    order_id: &str,
+) -> Result<Option<String>, CoreError> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT external_invoice_id FROM invoice \
+         WHERE realm_id = $1 AND payment_provider = 'creem' \
+           AND external_order_id = $2 AND external_invoice_id IS NOT NULL \
+         LIMIT 1",
+    )
+    .bind(realm_id)
+    .bind(order_id)
+    .fetch_optional(&app_state.pool)
+    .await
+    .map_err(|e| CoreError::DatabaseError(e.to_string()))
+}
+
+/// Refund rows the live webhook (or an earlier sweep) already recorded for
+/// this attempt — the already-revoked share of the provider's cumulative
+/// `refundedAmount`.
+async fn recorded_creem_refund_total(
+    app_state: &AppState,
+    realm_id: &str,
+    attempt_id: Uuid,
+) -> Result<i64, CoreError> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(SUM(amount), 0)::BIGINT FROM payment_refunds \
+         WHERE payment_attempt_id = $1 AND realm_id = $2 AND payment_provider = 'creem'",
+    )
+    .bind(attempt_id)
+    .bind(realm_id)
+    .fetch_one(&app_state.pool)
+    .await
+    .map_err(|e| CoreError::DatabaseError(e.to_string()))
+}
+
+struct ResolvedCreemRefundTarget {
+    payment_id: String,
+    attempt_id: Uuid,
+    user_id: Uuid,
+}
+
 /// Backfill webhook-only fields (`paymentId`, `originalAmount`, `subscriptionId`,
 /// `metadata.herald_user_id`, refunded `amount`) on synthetic Creem REST compensation
-/// `refund.created` payloads from local billing records. Missing records leave the event
-/// incomplete so `reprocess_creem_event` keeps it un-tombstoned for retry/review.
+/// `refund.created` payloads from local billing records. The REST sweep only carries
+/// the transaction's CUMULATIVE `refundedAmount`, so the increment handed to
+/// `handle_refund_created` is that figure minus refunds already recorded locally;
+/// `None` means the clawback is already complete (nothing left to revoke).
+/// Unresolvable events stay incomplete so `reprocess_creem_event` keeps them
+/// un-tombstoned for retry/review.
 async fn enrich_creem_compensation_refund_event(
     app_state: &AppState,
     realm_id: &str,
     event: &Value,
-) -> Value {
+) -> Option<Value> {
     let mut enriched = event.clone();
-    let Some(object) = enriched.get_mut("object").and_then(Value::as_object_mut) else {
-        return enriched;
-    };
-
-    let has_payment_id = object
-        .get("paymentId")
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
-    let has_original_amount = object
-        .get("originalAmount")
-        .and_then(Value::as_i64)
-        .is_some();
-    let has_user_id = object
-        .get("metadata")
-        .map(|m| metadata_value(m, "herald_user_id", "userId"))
-        .and_then(Value::as_str)
-        .is_some_and(|s| !s.is_empty());
-    if has_payment_id && has_original_amount && has_user_id {
-        return enriched;
-    }
-
-    if let Some(refunded_amount) = object
-        .get("refundedAmount")
-        .and_then(Value::as_i64)
-        .filter(|v| *v > 0)
     {
-        object.insert("amount".to_string(), Value::from(refunded_amount));
-    }
+        let Some(object) = enriched.get_mut("object").and_then(Value::as_object_mut) else {
+            // A malformed synthetic payload must fail the handler (stays
+            // pending), not read as "already reconciled".
+            return Some(enriched);
+        };
 
-    if !has_original_amount
-        && let Some(original_amount) = object
+        let has_payment_id = object
+            .get("paymentId")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        let has_original_amount = object
+            .get("originalAmount")
+            .and_then(Value::as_i64)
+            .is_some();
+        let has_user_id = object
+            .get("metadata")
+            .map(|m| metadata_value(m, "herald_user_id", "userId"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.is_empty());
+        if has_payment_id && has_original_amount && has_user_id {
+            return Some(enriched);
+        }
+
+        // The original charge must be read before `amount` is repurposed as
+        // this refund's own increment.
+        let original_amount = object
             .get("amountPaid")
             .and_then(Value::as_i64)
             .filter(|v| *v > 0)
             .or_else(|| object.get("amount").and_then(Value::as_i64))
-    {
-        object.insert("originalAmount".to_string(), Value::from(original_amount));
-    }
+            .filter(|v| *v > 0);
+        let cumulative_refunded = object
+            .get("refundedAmount")
+            .and_then(Value::as_i64)
+            .filter(|v| *v > 0);
 
-    let order_id = object
-        .get("order")
-        .and_then(|o| o.get("orderId"))
-        .and_then(Value::as_str)
-        .map(str::to_string);
-    let tx_id = object.get("id").and_then(Value::as_str).map(str::to_string);
-    let sub_id = object
-        .get("subscriptionId")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            object
-                .get("subscription")
-                .and_then(|s| s.get("subscriptionId").or_else(|| s.get("id")))
-                .and_then(Value::as_str)
-        })
-        .map(str::to_string);
+        let tx_id = object.get("id").and_then(Value::as_str).map(str::to_string);
+        let order_id = object
+            .get("order")
+            .and_then(|o| o.get("orderId").or_else(|| o.get("id")))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let sub_id = object
+            .get("subscriptionId")
+            .and_then(Value::as_str)
+            .or_else(|| {
+                object
+                    .get("subscription")
+                    .and_then(|s| s.get("subscriptionId").or_else(|| s.get("id")))
+                    .and_then(Value::as_str)
+            })
+            .map(str::to_string);
 
-    if !has_payment_id && let Some(payment_id) = order_id.clone().or(tx_id.clone()) {
-        object.insert("paymentId".to_string(), Value::String(payment_id));
-    }
-
-    if object
-        .get("subscriptionId")
-        .and_then(Value::as_str)
-        .is_none()
-        && let Some(ref sid) = sub_id
-    {
-        object.insert("subscriptionId".to_string(), Value::String(sid.clone()));
-    }
-
-    if !has_user_id {
-        let mut resolved_user_id = None;
-        if let Some(ref sid) = sub_id
-            && let Ok(Some(sub)) = app_state
-                .billing_repository
-                .find_by_external_subscription_id(sid, "creem")
+        // The provider-reference lookup is realm-free; only in-realm hits may
+        // anchor the revoke (multiple realms can share one Creem account).
+        let mut resolved = None;
+        if has_payment_id
+            && let Some(payment_id) = object.get("paymentId").and_then(Value::as_str)
+            && let Ok(Some(attempt)) = app_state
+                .payment_attempt_service
+                .get_payment_attempt_by_provider_reference("creem", payment_id)
                 .await
-            && sub.realm_id == realm_id
+            && attempt.realm_id == realm_id
         {
-            resolved_user_id = Some(sub.user_id.to_string());
+            resolved = Some(ResolvedCreemRefundTarget {
+                payment_id: payment_id.to_string(),
+                attempt_id: attempt.id,
+                user_id: attempt.user_id,
+            });
         }
-        if resolved_user_id.is_none() {
-            for candidate in [order_id.as_deref(), tx_id.as_deref()]
-                .into_iter()
-                .flatten()
-            {
+        if resolved.is_none() && !has_payment_id {
+            let checkout_id = match &order_id {
+                Some(order) => {
+                    match lookup_creem_checkout_id_by_order(app_state, realm_id, order).await {
+                        Ok(checkout) => checkout,
+                        Err(e) => {
+                            warn!(
+                                realm_id = %realm_id,
+                                order_id = %order,
+                                error = %e,
+                                "Creem compensation refund: order→checkout lookup failed — trying remaining references"
+                            );
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
+            for candidate in creem_refund_reference_candidates(
+                tx_id.as_deref(),
+                sub_id.as_deref(),
+                checkout_id.as_deref(),
+                order_id.as_deref(),
+            ) {
                 if let Ok(Some(attempt)) = app_state
                     .payment_attempt_service
-                    .get_payment_attempt_by_provider_reference("creem", candidate)
+                    .get_payment_attempt_by_provider_reference("creem", &candidate)
                     .await
                     && attempt.realm_id == realm_id
                 {
-                    resolved_user_id = Some(attempt.user_id.to_string());
+                    resolved = Some(ResolvedCreemRefundTarget {
+                        payment_id: candidate,
+                        attempt_id: attempt.id,
+                        user_id: attempt.user_id,
+                    });
                     break;
                 }
             }
         }
-        if let Some(user_id) = resolved_user_id {
-            let metadata = object
-                .entry("metadata".to_string())
-                .or_insert_with(|| serde_json::json!({}));
-            if let Some(meta_obj) = metadata.as_object_mut() {
-                meta_obj.insert("herald_user_id".to_string(), Value::String(user_id));
+
+        // The increment must be established before the refund may proceed: an
+        // unreadable refund ledger OR a divergent (negative) remainder leaves
+        // `paymentId` absent so the parse fails and the row stays pending —
+        // proceeding with the payload's ORIGINAL amount would full-revoke.
+        let mut refund_increment_unresolved = false;
+        if let Some(target) = &resolved {
+            if let Some(cumulative) = cumulative_refunded {
+                match recorded_creem_refund_total(app_state, realm_id, target.attempt_id).await {
+                    Ok(recorded) => {
+                        let remainder = cumulative.saturating_sub(recorded);
+                        if remainder == 0 {
+                            info!(
+                                realm_id = %realm_id,
+                                payment_attempt_id = %target.attempt_id,
+                                cumulative_refunded = cumulative,
+                                "Creem compensation refund fully recorded by earlier deliveries — nothing left to revoke"
+                            );
+                            return None;
+                        }
+                        if remainder > 0 {
+                            object.insert("amount".to_string(), Value::from(remainder));
+                            let refund_tx = tx_id
+                                .as_deref()
+                                .or_else(|| event.get("id").and_then(Value::as_str))
+                                .unwrap_or("unknown-transaction");
+                            object.insert(
+                                "id".to_string(),
+                                Value::String(creem_compensation_refund_id(refund_tx, cumulative)),
+                            );
+                        }
+                        // A negative remainder means the provider cumulative
+                        // shrank below the recorded total (divergence): the
+                        // increment is unknowable — pending review, not a revoke.
+                        if remainder < 0 {
+                            refund_increment_unresolved = true;
+                        }
+                    }
+                    Err(e) => {
+                        warn!(
+                            realm_id = %realm_id,
+                            payment_attempt_id = %target.attempt_id,
+                            error = %e,
+                            "Creem compensation refund: cannot read recorded refunds — resolving nothing so the row stays pending"
+                        );
+                        refund_increment_unresolved = true;
+                    }
+                }
+            }
+            if !has_payment_id && !refund_increment_unresolved {
+                object.insert(
+                    "paymentId".to_string(),
+                    Value::String(target.payment_id.clone()),
+                );
+            }
+        }
+        // No resolved reference (or an unreadable refund ledger): `paymentId`
+        // stays absent, the parse fails with "Missing or invalid paymentId" and
+        // the revocation exemption keeps the row pending — never a fuzzy revoke.
+
+        if !has_original_amount && let Some(original) = original_amount {
+            object.insert("originalAmount".to_string(), Value::from(original));
+        }
+
+        if object
+            .get("subscriptionId")
+            .and_then(Value::as_str)
+            .is_none()
+            && let Some(ref sid) = sub_id
+        {
+            object.insert("subscriptionId".to_string(), Value::String(sid.clone()));
+        }
+
+        if !has_user_id {
+            let mut resolved_user_id = resolved.as_ref().map(|target| target.user_id.to_string());
+            if resolved_user_id.is_none()
+                && let Some(ref sid) = sub_id
+                && let Ok(Some(sub)) = app_state
+                    .billing_repository
+                    .find_by_external_subscription_id(sid, "creem")
+                    .await
+                && sub.realm_id == realm_id
+            {
+                resolved_user_id = Some(sub.user_id.to_string());
+            }
+            if resolved_user_id.is_none() {
+                for candidate in [order_id.as_deref(), tx_id.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Ok(Some(attempt)) = app_state
+                        .payment_attempt_service
+                        .get_payment_attempt_by_provider_reference("creem", candidate)
+                        .await
+                        && attempt.realm_id == realm_id
+                    {
+                        resolved_user_id = Some(attempt.user_id.to_string());
+                        break;
+                    }
+                }
+            }
+            if let Some(user_id) = resolved_user_id {
+                let metadata = object
+                    .entry("metadata".to_string())
+                    .or_insert_with(|| serde_json::json!({}));
+                if let Some(meta_obj) = metadata.as_object_mut() {
+                    meta_obj.insert("herald_user_id".to_string(), Value::String(user_id));
+                }
             }
         }
     }
 
-    enriched
+    Some(enriched)
 }
 
 /// Reprocess a single Creem event that Herald missed (compensation path).
@@ -2594,9 +2803,35 @@ pub(crate) async fn reprocess_creem_event(
     // Only the synthetic-refund path needs an owned payload; borrowing the original
     // avoids a full event deep-clone on every other compensation event.
     let event_to_process: std::borrow::Cow<'_, Value> = if event_type == "refund.created" {
-        std::borrow::Cow::Owned(
-            enrich_creem_compensation_refund_event(&app_state, realm_id, event).await,
-        )
+        match enrich_creem_compensation_refund_event(&app_state, realm_id, event).await {
+            Some(enriched) => std::borrow::Cow::Owned(enriched),
+            None => {
+                // The cumulative refundedAmount is fully covered by refund rows
+                // the live webhook (or an earlier sweep) already recorded; the
+                // clawback is complete, so tombstone instead of re-revoking.
+                if let Err(mark_err) = app_state
+                    .billing_repository
+                    .mark_payment_event_processed(saved_event.id)
+                    .await
+                {
+                    tracing::error!(
+                        realm_id = %realm_id,
+                        event_id = %event_id,
+                        event_type = %event_type,
+                        error = %mark_err,
+                        "Creem compensation: refund already reconciled but failed to tombstone — it will be reprocessed on next run"
+                    );
+                } else {
+                    tracing::info!(
+                        realm_id = %realm_id,
+                        event_id = %event_id,
+                        event_type = %event_type,
+                        "Creem compensation: refund fully recorded by earlier deliveries — nothing left to revoke"
+                    );
+                }
+                return Ok(());
+            }
+        }
     } else {
         std::borrow::Cow::Borrowed(event)
     };
@@ -2612,46 +2847,12 @@ pub(crate) async fn reprocess_creem_event(
     .await;
 
     // REST compensation payloads lack webhook metadata; missing-field
-    // BadRequests are best-effort skips. Revocation events are exempt
-    // (kept pending by the tombstone predicate below).
+    // BadRequests are best-effort skips. Revocation events never tombstone on
+    // failure, and ANY failure older than 24h (missing REST metadata,
+    // unresolvable payment reference, amount divergence, ...) escalates to the
+    // manual-review alert — a compensated refund sitting un-revoked must not
+    // stay silent.
     let result = match result {
-        Err(CoreError::BadRequest(ref msg))
-            if msg.contains("Missing or invalid") && is_creem_revocation_event(event_type) =>
-        {
-            let age_hours = chrono::Utc::now()
-                .signed_duration_since(saved_event.created_at)
-                .num_hours();
-            let needs_manual_review = age_hours >= 24;
-            if needs_manual_review {
-                tracing::error!(
-                    realm_id = %realm_id,
-                    event_id = %event_id,
-                    event_type = %event_type,
-                    age_hours,
-                    needs_manual_review = true,
-                    error = %msg,
-                    "Creem compensation revocation event still missing required metadata after 24h; keeping un-tombstoned for manual review"
-                );
-            }
-            Err(CoreError::BadRequest(msg.clone()))
-        }
-        Err(CoreError::BadRequest(ref msg))
-            if msg.contains("Missing or invalid") && !is_creem_revocation_event(event_type) =>
-        {
-            warn!(
-                realm_id = %realm_id,
-                event_id = %event_id,
-                event_type = %event_type,
-                error = %msg,
-                "Creem compensation: skipping event due to missing metadata (expected for REST API compensation)"
-            );
-            // Tombstone so we don't retry indefinitely.
-            let _ = app_state
-                .billing_repository
-                .mark_payment_event_processed(saved_event.id)
-                .await;
-            return Ok(());
-        }
         Err(CoreError::NotFound | CoreError::Forbidden(_)) => {
             // Multiple realms share one Creem account: NotFound/Forbidden can
             // never succeed on retry — tombstone instead of failing every sweep.
@@ -2674,6 +2875,41 @@ pub(crate) async fn reprocess_creem_event(
                     "Creem compensation: failed to tombstone skipped event — it will be reprocessed on next run"
                 );
             }
+            return Ok(());
+        }
+        Err(e) if is_creem_revocation_event(event_type) => {
+            // Refund/dispute compensation never tombstones: a missed clawback
+            // must stay retryable, and after 24h it escalates to manual
+            // review so an un-revoked refund cannot sit silent.
+            let age_hours = chrono::Utc::now()
+                .signed_duration_since(saved_event.created_at)
+                .num_hours();
+            if age_hours >= 24 {
+                tracing::error!(
+                    realm_id = %realm_id,
+                    event_id = %event_id,
+                    event_type = %event_type,
+                    age_hours,
+                    needs_manual_review = true,
+                    error = %e,
+                    "Creem compensation revocation event still failing after 24h; keeping un-tombstoned for manual review"
+                );
+            }
+            Err(e)
+        }
+        Err(CoreError::BadRequest(ref msg)) if msg.contains("Missing or invalid") => {
+            warn!(
+                realm_id = %realm_id,
+                event_id = %event_id,
+                event_type = %event_type,
+                error = %msg,
+                "Creem compensation: skipping event due to missing metadata (expected for REST API compensation)"
+            );
+            // Tombstone so we don't retry indefinitely.
+            let _ = app_state
+                .billing_repository
+                .mark_payment_event_processed(saved_event.id)
+                .await;
             return Ok(());
         }
         other => other,
@@ -2787,6 +3023,52 @@ mod tests {
             "non-revocation events keep the graceful-tombstone convergence"
         );
         assert!(!is_creem_revocation_event("subscription.paid"));
+    }
+
+    // REST 数据只有累计 refundedAmount：合成 refund id 必须区别于交易 id
+    // （payment_refunds 按退款单 id 判重），且随累计值递增保持每笔增量独立。
+    #[test]
+    fn compensation_refund_id_is_distinct_per_cumulative_state() {
+        let first = creem_compensation_refund_id("tx_1", 500);
+        let second = creem_compensation_refund_id("tx_1", 800);
+        assert_eq!(first, "tx_1:refund:500");
+        assert_ne!(
+            first, second,
+            "a later partial refund must not collide with the earlier synthetic refund row"
+        );
+        assert_ne!(
+            first, "tx_1",
+            "the transaction id must not be the refund id"
+        );
+    }
+
+    // 解析候选必须对准 fulfillment 实际存储的引用，且按 specificity 排序：
+    // renewal key → 订阅 id → （order 反查出的）checkout id → order/tx 兜底。
+    #[test]
+    fn refund_reference_candidates_target_stored_references_in_order() {
+        let candidates = creem_refund_reference_candidates(
+            Some("tx_1"),
+            Some("sub_1"),
+            Some("ch_1"),
+            Some("ord_1"),
+        );
+        assert_eq!(
+            candidates,
+            vec![
+                "creem_renewal:sub_1:tx_1".to_string(),
+                "sub_1".to_string(),
+                "ch_1".to_string(),
+                "ord_1".to_string(),
+                "tx_1".to_string(),
+            ]
+        );
+
+        // One-time checkout: only the order→invoice→checkout read path and the
+        // legacy direct ids remain.
+        assert_eq!(
+            creem_refund_reference_candidates(Some("tx_2"), None, Some("ch_2"), Some("ord_2")),
+            vec!["ch_2".to_string(), "ord_2".to_string(), "tx_2".to_string()]
+        );
     }
 
     // refund-clawback.md §5.1 FR-2: Dashboard 退款不带 refundType，解析为 None

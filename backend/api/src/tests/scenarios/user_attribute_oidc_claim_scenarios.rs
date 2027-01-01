@@ -4,9 +4,8 @@
 
 use crate::tests::helpers::auth_helpers::create_admin_session_with_role;
 use crate::tests::helpers::oauth_pkce_helpers::{
-    compute_code_challenge, create_client_app_with_redirect_uris, extract_auth_code_from_redirect,
-    generate_code_verifier, generate_state, login_with_oauth, oauth_authorize_with_oidc,
-    oauth_token_exchange,
+    compute_code_challenge, create_client_app_with_redirect_uris, generate_code_verifier,
+    generate_state, oauth_authorize_with_oidc, oauth_token_exchange,
 };
 use crate::tests::helpers::test_setup_helpers::create_test_user;
 use crate::tests::helpers::user_attribute_helpers::{
@@ -54,7 +53,9 @@ async fn oidc_login_exchange(
     )
     .await;
     assert_eq!(authorize_response.status(), StatusCode::FOUND);
-    let login_response = login_with_oauth(
+    // Deferred consent: an unremembered third-party client gets the session
+    // plus the consent page at login; complete the consent to mint the code.
+    let code = crate::tests::helpers::oauth_pkce_helpers::login_and_complete_consent(
         ctx,
         realm_id,
         email,
@@ -64,10 +65,6 @@ async fn oidc_login_exchange(
         &state,
     )
     .await;
-    assert_eq!(login_response.status(), StatusCode::OK);
-    let login_json = response_json(login_response).await;
-    let redirect_to = login_json["redirectTo"].as_str().expect("redirectTo");
-    let code = extract_auth_code_from_redirect(redirect_to).expect("auth code");
 
     ensure_signing_key(ctx).await;
     let response = oauth_token_exchange(

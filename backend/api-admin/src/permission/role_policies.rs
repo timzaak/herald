@@ -15,6 +15,7 @@ use herald_api_base::application::http::common::validation;
 use herald_api_base::application::http::server::api_entities::{ApiError, ApiResult};
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authorization::permission_service::PermissionService;
+use herald_core::domain::authorization::policy_semantics::is_builtin_platform_resource;
 use herald_core::domain::user::RolePolicyRepository;
 use herald_core::entity::role_policies;
 
@@ -152,7 +153,7 @@ pub async fn add_policy_to_role(
         .await?;
     let realm_id = admin.realm_id().to_string();
 
-    let _role = role_in_realm_or_404(state.db.as_ref(), role_id, &realm_id).await?;
+    let role = role_in_realm_or_404(state.db.as_ref(), role_id, &realm_id).await?;
 
     // Wildcard policies are reserved for the platform (shared guard; inert
     // while matches_policy is exact-match). Kept ahead of the self-hold guard
@@ -182,16 +183,20 @@ pub async fn add_policy_to_role(
         return Err(ApiError::forbidden("Cannot create privileged policies"));
     }
 
-    // A delegated policies.manage holder must not attach a permission they don't
-    // hold (else a sub-admin escalates every account in the realm); builtin
-    // org-tier roles are not exempt from self-hold for platform resources.
-    if let Err(err) = crate::admin::middleware::require_grantor_self_hold(
-        &state,
-        &admin,
-        &request.resource,
-        &request.action,
-    )
-    .await
+    // A delegated policies.manage holder must not attach a permission they
+    // don't hold (sub-admin escalation). Builtin org-tier vocabulary attach
+    // stays exempt (org-authorization.md §业务规则与状态, the authority).
+    let is_builtin_org_tier = role.is_builtin
+        && herald_core::domain::organization::BUILTIN_ORG_TIERS.contains(&role.name.as_str());
+    let vocabulary_exempt = is_builtin_org_tier && !is_builtin_platform_resource(&request.resource);
+    if !vocabulary_exempt
+        && let Err(err) = crate::admin::middleware::require_grantor_self_hold(
+            &state,
+            &admin,
+            &request.resource,
+            &request.action,
+        )
+        .await
     {
         record_role_policy_audit(
             &state,
