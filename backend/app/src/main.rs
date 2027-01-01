@@ -221,6 +221,7 @@ async fn main() -> Result<()> {
         state.pool.clone(),
         state.jwt_secret.clone(),
         state.outbound_scim_config.clone(),
+        state.browser_token_service.clone(),
     )));
     let worker_handle = herald_worker::start(worker_config)?;
 

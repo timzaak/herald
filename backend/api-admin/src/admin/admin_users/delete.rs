@@ -78,6 +78,7 @@ pub async fn delete_user(
                 );
                 ApiError::not_found(format!("User not found: {}", id))
             }
+            UserAdminError::InvalidOperation(msg) => ApiError::conflict(msg),
             UserAdminError::DatabaseError(msg) => {
                 tracing::error!(
                     realm_id = %realm_id,

@@ -611,3 +611,121 @@ async fn tenant_boundary_builtin_protection_and_scim_prerequisites(ctx: &mut Sch
     )
     .await;
 }
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn failed_epoch_bumps_keep_removal_retryable_and_disable_unconfirmed(
+    ctx: &mut SchemaTestContext,
+) {
+    let f = Fixture::new(ctx).await;
+    let assignment = format!("{}/assignments/{}", f.base, f.assign(ctx).await);
+    let cache = &ctx.app_state.cache;
+    let redis = cache.redis_manager().is_some();
+    if redis {
+        let pair = format!("bt:uc_epoch:{}:{}", f.uid, f.app);
+        cache.set_ex(&pair, "invalid", 60).await.unwrap();
+        call(ctx, &f.admin, "DELETE", &assignment, Value::Null, 503).await;
+        cache.del(&pair).await.unwrap();
+        assert_eq!(f.portal(ctx).await, json!([]));
+        let state = &ctx.app_state;
+        assert_eq!(
+            sqlx::query("UPDATE eic_session_revocations SET next_run_at=now()")
+                .execute(&state.pool)
+                .await
+                .unwrap()
+                .rows_affected(),
+            1
+        );
+        herald_worker::ScimOutboundJob::new(
+            state.pool.clone(),
+            state.jwt_secret.clone(),
+            state.outbound_scim_config.clone(),
+            state.browser_token_service.clone(),
+        )
+        .retry_revocations()
+        .await
+        .unwrap();
+        assert_eq!(cache.get(&pair).await.unwrap().as_deref(), Some("1"));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM eic_session_revocations")
+                .fetch_one(&state.pool)
+                .await
+                .unwrap(),
+            0
+        );
+    } else {
+        call(ctx, &f.admin, "DELETE", &assignment, Value::Null, 204).await;
+    }
+    let epoch = format!("bt:user_epoch:{}", f.uid);
+
+    for (status, confirmed) in [(500, false), (200, true)] {
+        if !confirmed && !redis {
+            sqlx::query("UPDATE account SET status=2 WHERE id=$1::uuid")
+                .bind(&f.uid)
+                .execute(&ctx.app_state.pool)
+                .await
+                .unwrap();
+        } else {
+            if !confirmed {
+                cache.set_ex(&epoch, "invalid", 60).await.unwrap();
+            }
+            call(
+                ctx,
+                &f.admin,
+                "PUT",
+                &format!("/api/users/{}", f.uid),
+                json!({"status":"forbidden"}),
+                status,
+            )
+            .await;
+        }
+        let summary = call(
+            ctx,
+            &f.admin,
+            "GET",
+            &format!("{ROOT}/users/{}/offboarding-summary", f.uid),
+            Value::Null,
+            200,
+        )
+        .await;
+        assert_eq!(summary["heraldSessionsRevoked"], confirmed);
+        if !confirmed {
+            cache.del(&epoch).await.unwrap();
+        }
+    }
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn enterprise_issuance_waits_for_removal_before_reading_access(ctx: &mut SchemaTestContext) {
+    use herald_core::domain::enterprise_identity::EnterpriseProtocol;
+    let f = Fixture::new(ctx).await;
+    f.assign(ctx).await;
+    let mut tx = ctx.app_state.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM client_app WHERE id=$1::uuid FOR UPDATE")
+        .bind(&f.app)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM eic_app_assignments WHERE client_app_id=$1::uuid")
+        .bind(&f.app)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let issue = herald_api_auth::enterprise_pending::issue_enterprise_browser_token(
+        &ctx.app_state,
+        &ctx._realm_id,
+        f.uid.parse().unwrap(),
+        Some("managed-app"),
+        EnterpriseProtocol::Ldap,
+        false,
+    );
+    tokio::pin!(issue);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut issue)
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assert!(issue.await.is_err());
+}

@@ -108,12 +108,23 @@ impl AdminUserRepository for PostgresAdminUserRepository {
         Ok(user_id)
     }
 
+    async fn confirm_session_revocation(
+        &self,
+        user_id: Uuid,
+        attempt: Uuid,
+    ) -> UserAdminResult<()> {
+        sqlx::query("UPDATE account SET sessions_revoked=true WHERE id=$1 AND status=2 AND disable_attempt=$2")
+        .bind(user_id).bind(attempt).execute(&self.pool).await.map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
+        Ok(())
+    }
+
     async fn update_user_fields(
         &self,
         user_id: Uuid,
         email: Option<&str>,
         nickname: Option<&str>,
         status: Option<i32>,
+        disable_attempt: Option<Uuid>,
     ) -> UserAdminResult<()> {
         let mut tx = self.pool.begin().await.map_err(|e| {
             tracing::error!("Failed to begin transaction: {}", e);
@@ -169,6 +180,8 @@ impl AdminUserRepository for PostgresAdminUserRepository {
         }
 
         if status == Some(2) {
+            sqlx::query("UPDATE account SET sessions_revoked=false,disable_attempt=$2 WHERE id=$1 AND status=2")
+                .bind(user_id).bind(disable_attempt).execute(&mut *tx).await.map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
             let links: Vec<(String, Uuid)> = sqlx::query_as(
                 "SELECT c.realm_id,c.id
                 FROM client_app c
@@ -178,8 +191,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
                 WHERE l.client_app_id=c.id AND l.user_id=a.id) OR EXISTS(SELECT 1
                 FROM eic_assignment_sources s
                 WHERE s.client_app_id=c.id AND s.user_id=a.id))
-                ORDER BY c.id
-                FOR UPDATE OF c",
+                ORDER BY c.id",
             )
             .bind(user_id)
             .fetch_all(&mut *tx)
@@ -323,6 +335,31 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             tracing::error!("Failed to begin transaction: {}", e);
             UserAdminError::DatabaseError(format!("Failed to begin transaction: {}", e))
         })?;
+
+        sqlx::query("SELECT id FROM account WHERE id=$1 AND realm_id=$2 FOR UPDATE")
+            .bind(user_id)
+            .bind(realm_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
+        let unsafe_delete: bool = sqlx::query_scalar(
+            "SELECT EXISTS (
+            SELECT 1 FROM eic_scim_user_links l WHERE l.realm_id=$1 AND l.user_id=$2 AND
+            (l.desired_active OR l.link_status <> 'deactivated' OR EXISTS (
+                SELECT 1 FROM eic_scim_outbound_tasks t WHERE t.link_id=l.id AND
+                (t.status IN ('pending','in_progress') OR t.locked_until>now() OR
+                (t.intent_version=l.intent_version AND t.outcome_unknown)))))",
+        )
+        .bind(realm_id)
+        .bind(user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
+        if unsafe_delete {
+            return Err(UserAdminError::InvalidOperation(
+                "Disable the user and wait for SCIM deactivation before deleting".into(),
+            ));
+        }
 
         sqlx::query("DELETE FROM user_roles WHERE user_id = $1")
             .bind(user_id)

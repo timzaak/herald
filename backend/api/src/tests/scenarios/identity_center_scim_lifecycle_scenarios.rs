@@ -11,7 +11,8 @@ async fn run(ctx: &SchemaTestContext) {
         ScimOutboundJob::new(
             state.pool.clone(),
             state.jwt_secret.clone(),
-            state.outbound_scim_config.clone()
+            state.outbound_scim_config.clone(),
+            state.browser_token_service.clone()
         )
         .run_once()
         .await
@@ -84,6 +85,8 @@ async fn only_confirmed_provisioning_grants_access_revocation_precedes_patch(
         .await;
     run(ctx).await;
     assert_eq!(f.portal(ctx).await[0]["accessStatus"], "ready");
+    let user = format!("/api/users/{}", f.uid);
+    call(ctx, &f.admin, "DELETE", &user, Value::Null, 409).await;
     call(
         ctx,
         &f.admin,
@@ -99,6 +102,7 @@ async fn only_confirmed_provisioning_grants_access_revocation_precedes_patch(
         .respond_with(ResponseTemplate::new(200).set_body_json(&remote))
         .mount(&server)
         .await;
+    call(ctx, &f.admin, "DELETE", &user, Value::Null, 409).await;
     remote["active"] = false.into();
     Mock::given(method("PATCH"))
         .and(path("/Users/remote"))
@@ -120,6 +124,7 @@ async fn only_confirmed_provisioning_grants_access_revocation_precedes_patch(
     )
     .await;
     assert_eq!(links["items"][0]["remoteActive"], false, "{links}");
+    call(ctx, &f.admin, "DELETE", &user, Value::Null, 204).await;
     assert!(other.received_requests().await.unwrap().is_empty());
 }
 
@@ -423,6 +428,23 @@ async fn late_creation(ctx: &SchemaTestContext, reassign: bool) {
         .await;
         if reassign {
             f.assign(ctx).await;
+        } else {
+            // The deactivation reads an inactive account before the late POST
+            // completes, but its response arrives after compensation is queued.
+            let mut stale = remote.clone();
+            stale["active"] = false.into();
+            Mock::given(method("GET"))
+                .and(path("/Users"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"Resources":[stale]}))
+                        .set_delay(std::time::Duration::from_secs(2)),
+                )
+                .with_priority(1)
+                .expect(1)
+                .mount(&server)
+                .await;
+            run(ctx).await;
         }
     };
     tokio::join!(run(ctx), remove);
@@ -441,6 +463,8 @@ async fn late_creation(ctx: &SchemaTestContext, reassign: bool) {
     );
     assert_ne!(links["items"][0]["linkStatus"], "ready");
     if !reassign {
+        assert_eq!(links["items"][0]["outcomeUnknown"], true);
+        assert_eq!(links["items"][0]["taskStatus"], "pending");
         assert_eq!(f.portal(ctx).await, json!([]));
     }
     server.verify().await;
@@ -635,6 +659,8 @@ async fn partial_offboarding_retry_and_rehire_follow_current_sources(ctx: &mut S
         204,
     )
     .await;
+    let client = format!("/api/client/{}", f.app);
+    call(ctx, &f.admin, "PUT", &client, json!({"enabled":false}), 200).await;
     let preview = call(
         ctx,
         &f.admin,
@@ -655,6 +681,7 @@ async fn partial_offboarding_retry_and_rehire_follow_current_sources(ctx: &mut S
         200,
     )
     .await;
+    call(ctx, &f.admin, "PUT", &client, json!({"enabled":true}), 200).await;
     f.token = create_admin_session_with_user(ctx, "employee@example.com", 1800)
         .await
         .0;
@@ -776,4 +803,119 @@ async fn put_fallback_rechecks_assignment_after_reading_latest_remote_resource(
     tokio::join!(run(ctx), remove);
     server.verify().await;
     assert_eq!(f.portal(ctx).await, json!([]));
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn first_provision_waits_for_uncommitted_disable(ctx: &mut SchemaTestContext) {
+    let f = Fixture::new(ctx).await;
+    let server = MockServer::start().await;
+    configure(ctx, &f, &server).await;
+    let mut tx = ctx.app_state.pool.begin().await.unwrap();
+    sqlx::query("UPDATE account SET status=2 WHERE id=$1::uuid")
+        .bind(&f.uid)
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    let assignment = f.assign(ctx);
+    tokio::pin!(assignment);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut assignment)
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    assignment.await;
+    let active: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM eic_scim_user_links WHERE desired_active)")
+            .fetch_one(&ctx.app_state.pool)
+            .await
+            .unwrap();
+    assert!(!active);
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn reenable_repairs_superseded_intent_once_and_preserves_unknown(
+    ctx: &mut SchemaTestContext,
+) {
+    let f = Fixture::new(ctx).await;
+    let server = MockServer::start().await;
+    let url = configure(ctx, &f, &server).await;
+    f.assign(ctx).await;
+    call(
+        ctx,
+        &f.admin,
+        "PUT",
+        &url,
+        json!({"enabled":false,"baseUrl":server.uri()}),
+        200,
+    )
+    .await;
+    sqlx::query("UPDATE eic_scim_outbound_tasks SET status='superseded',outcome_unknown=true")
+        .execute(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        call(
+            ctx,
+            &f.admin,
+            "PUT",
+            &url,
+            json!({"enabled":true,"baseUrl":server.uri()}),
+            200,
+        )
+        .await;
+    }
+    let tasks: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT status,outcome_unknown FROM eic_scim_outbound_tasks ORDER BY intent_version",
+    )
+    .fetch_all(&ctx.app_state.pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tasks,
+        vec![("superseded".into(), true), ("pending".into(), true)]
+    );
+    let links = call(
+        ctx,
+        &f.admin,
+        "GET",
+        &format!("{url}/links"),
+        Value::Null,
+        200,
+    )
+    .await;
+    let link = &links["items"][0];
+    assert_eq!(link["canRetry"], false);
+    call(
+        ctx,
+        &f.admin,
+        "POST",
+        &format!("{url}/links/{}/retry", link["linkId"].as_str().unwrap()),
+        Value::Null,
+        409,
+    )
+    .await;
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn self_delete_preserves_the_remote_target_for_deactivation(ctx: &mut SchemaTestContext) {
+    use herald_core::domain::user::UserRepository;
+    let f = Fixture::new(ctx).await;
+    let server = MockServer::start().await;
+    configure(ctx, &f, &server).await;
+    f.assign(ctx).await;
+    sqlx::query("UPDATE eic_scim_user_links SET remote_user_id='employee'")
+        .execute(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    ctx.app_state
+        .user_repository
+        .anonymize_user_for_deletion(&ctx._realm_id, f.uid.parse().unwrap())
+        .await
+        .unwrap();
+    let target:(String,String)=sqlx::query_as("SELECT l.remote_user_id,t.operation FROM eic_scim_user_links l JOIN eic_scim_outbound_tasks t ON t.link_id=l.id AND t.intent_version=l.intent_version WHERE NOT l.desired_active AND t.status='pending'").fetch_one(&ctx.app_state.pool).await.unwrap();
+    assert_eq!(target, ("employee".into(), "deactivate".into()));
 }

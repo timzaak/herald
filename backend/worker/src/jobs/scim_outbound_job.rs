@@ -14,6 +14,7 @@ pub struct ScimOutboundJob {
     pub config: OutboundScimConfig,
     pool: PgPool,
     secret: String,
+    tokens: std::sync::Arc<herald_core::infrastructure::authentication::BrowserTokenStore>,
 }
 #[derive(sqlx::FromRow)]
 struct Work {
@@ -42,12 +43,26 @@ enum Outcome {
 }
 
 impl ScimOutboundJob {
-    pub fn new(pool: PgPool, secret: String, config: OutboundScimConfig) -> Self {
+    pub fn new(
+        pool: PgPool,
+        secret: String,
+        config: OutboundScimConfig,
+        tokens: std::sync::Arc<herald_core::infrastructure::authentication::BrowserTokenStore>,
+    ) -> Self {
         Self {
             pool,
             secret,
             config,
+            tokens,
         }
+    }
+    pub async fn retry_revocations(&self) -> anyhow::Result<()> {
+        herald_core::infrastructure::identity_center::revoke_pending_sessions(
+            &self.pool,
+            &*self.tokens,
+            None,
+        )
+        .await
     }
     pub async fn run_once(&self) -> anyhow::Result<bool> {
         let Some(w) = sqlx::query_as::<_, Work>(r#"WITH candidate AS (
@@ -236,10 +251,11 @@ impl ScimOutboundJob {
             // is in_progress); 'superseded' also frees the one-active-task slot below.
             sqlx::query(
                 "UPDATE eic_scim_outbound_tasks
-                SET status='superseded',updated_at=now()
-                WHERE id=$1 AND status='in_progress'",
+                SET status='superseded',locked_until=NULL,updated_at=now()
+                WHERE id=$1 AND locked_until=$2 AND status IN ('in_progress','superseded')",
             )
             .bind(w.id)
+            .bind(w.locked_until)
             .execute(&mut *tx)
             .await?;
             // A superseded write may race a completed compensation. Recheck the latest intent.
@@ -252,7 +268,7 @@ impl ScimOutboundJob {
                     VALUES($1,$2,$3,$4,$5,$6,'pending',true)
                     ON CONFLICT (link_id)
                     WHERE status IN ('pending','in_progress') DO UPDATE
-                    SET outcome_unknown=true,next_run_at=now()")
+                    SET outcome_unknown=true,next_run_at=now(),status='pending',locked_until=NULL")
                     .bind(&w.realm_id)
                     .bind(w.client_app_id)
                     .bind(w.user_id)
@@ -296,13 +312,10 @@ impl ScimOutboundJob {
                 ("paused_conflict", "conflict_pending")
             }
             Ok(Outcome::Stale) => {
-                // The observed world no longer matches the claimed task (disabled or
-                // changed after claim): terminate it — a silent no-op leaves an
-                // in_progress zombie re-claimed forever and blocks admin retry.
-                // No compensation: the current intent dropped this operation.
+                // Eligibility returned before finish (e.g. SCIM was re-enabled).
                 sqlx::query(
                     "UPDATE eic_scim_outbound_tasks
-                    SET status='superseded',updated_at=now()
+                    SET status='pending',locked_until=NULL,updated_at=now()
                     WHERE id=$1 AND status='in_progress'",
                 )
                 .bind(w.id)

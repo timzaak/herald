@@ -1,5 +1,5 @@
 use herald_domain::identity_center::{Access, Eligibility, evaluate_app_access_eligibility};
-use sqlx::{FromRow, PgPool};
+use sqlx::{Executor, FromRow, Postgres};
 use uuid::Uuid;
 
 #[derive(FromRow, Clone)]
@@ -41,8 +41,8 @@ impl AppAccess {
 /// One row per app: assignments, the current intent and its latest task (terminal tasks included).
 /// An account counts as active while not Forbidden/Deleted — WaitVerified (0) stays usable
 /// because social/OAuth logins proceed before email verification completes.
-pub async fn access_rows(
-    pool: &PgPool,
+pub async fn access_rows<'a>(
+    pool: impl Executor<'a, Database = Postgres>,
     realm: &str,
     user: Uuid,
     app: Option<Uuid>,
@@ -64,15 +64,15 @@ pub async fn access_rows(
         .await
 }
 
-/// Caller holds the application row lock. Preserve the version when an overlapping grant survives.
+/// Assignment writers lock the app. Disable already holds the account lock.
 pub async fn reconcile(
     tx: &mut sqlx::PgConnection,
     realm: &str,
     app: Uuid,
     user: Uuid,
 ) -> Result<usize, sqlx::Error> {
-    let link: Option<(Uuid, bool, Option<String>, i64)> = sqlx::query_as(
-        "SELECT id,desired_active,remote_user_id,intent_version
+    let link: Option<(Uuid, bool, Option<String>, i64, String)> = sqlx::query_as(
+        "SELECT id,desired_active,remote_user_id,intent_version,link_status
         FROM eic_scim_user_links
         WHERE realm_id=$1 AND client_app_id=$2 AND user_id=$3 FOR UPDATE",
     )
@@ -81,6 +81,14 @@ pub async fn reconcile(
     .bind(user)
     .fetch_optional(&mut *tx)
     .await?;
+    if link.is_none() {
+        // No link yet to serialize against a concurrent account disable.
+        sqlx::query("SELECT id FROM account WHERE id=$1 AND realm_id=$2 FOR SHARE")
+            .bind(user)
+            .bind(realm)
+            .fetch_one(&mut *tx)
+            .await?;
+    }
     // Re-read after taking the link lock: a pre-lock snapshot can lag committed
     // disable/assignment changes under READ COMMITTED and mint an intent opposite
     // to reality (e.g. provisioning a just-disabled account, which can never terminate).
@@ -101,12 +109,9 @@ pub async fn reconcile(
     if assigned && !enabled {
         return Ok(0);
     }
-    let (id, version, remote, unknown) = if let Some((id, want, remote, version)) = link {
-        if want == assigned {
-            return Ok(0);
-        }
-        let unknown = sqlx::query_scalar::<_, bool>(
-            "SELECT outcome_unknown OR status='in_progress'
+    let (id, version, remote, unknown) = if let Some((id, want, remote, version, state)) = link {
+        let task = sqlx::query_as::<_, (String, bool)>(
+            "SELECT status,outcome_unknown OR status='in_progress'
             FROM eic_scim_outbound_tasks
             WHERE link_id=$1 AND intent_version=$2
             ORDER BY created_at DESC,id DESC
@@ -115,8 +120,23 @@ pub async fn reconcile(
         .bind(id)
         .bind(version)
         .fetch_optional(&mut *tx)
-        .await?
-        .unwrap_or(false);
+        .await?;
+        let unknown = task.as_ref().is_some_and(|(_, unknown)| *unknown);
+        if want == assigned {
+            let status = task.as_ref().map(|(s, _)| s.as_str());
+            if matches!(
+                status,
+                Some("pending" | "in_progress" | "paused_conflict" | "failed_permanent")
+            ) || (!unknown
+                && matches!(
+                    (want, state.as_str(), status),
+                    (true, "ready", Some("succeeded"))
+                        | (false, "deactivated", Some("succeeded") | None)
+                ))
+            {
+                return Ok(0);
+            }
+        }
         sqlx::query(
             "UPDATE eic_scim_outbound_tasks
             SET status='superseded',updated_at=now()
@@ -177,4 +197,40 @@ pub async fn reconcile(
     .execute(tx)
     .await?;
     Ok(1)
+}
+
+/// A crash after the epoch bump can repeat revocation, but cannot lose a pair.
+pub async fn revoke_pending_sessions(
+    pool: &sqlx::PgPool,
+    tokens: &impl herald_domain::authentication::BrowserTokenService,
+    batch: Option<Uuid>,
+) -> anyhow::Result<()> {
+    let mut tx = pool.begin().await?;
+    let rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
+        "SELECT id,user_id,client_app_id FROM eic_session_revocations
+        WHERE ($1::uuid IS NULL AND next_run_at<=now()) OR batch_id=$1
+        ORDER BY next_run_at,id LIMIT CASE WHEN $1 IS NULL THEN 50 END FOR UPDATE SKIP LOCKED",
+    )
+    .bind(batch)
+    .fetch_all(&mut *tx)
+    .await?;
+    let mut failed = false;
+    for (id, user, app) in rows {
+        if let Err(error) = tokens
+            .revoke_user_client_families(&user.to_string(), app)
+            .await
+        {
+            tracing::error!(%error,%user,%app,"Assignment revocation pending");
+            failed = true;
+            sqlx::query("UPDATE eic_session_revocations SET next_run_at=now()+interval '30 seconds' WHERE id=$1").bind(id).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("DELETE FROM eic_session_revocations WHERE id=$1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    anyhow::ensure!(!failed, "Session revocation pending");
+    Ok(())
 }
