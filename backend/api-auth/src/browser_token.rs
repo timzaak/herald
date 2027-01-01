@@ -161,7 +161,22 @@ pub async fn refresh(
             let phone_scope_revoked = family.allowed_scopes.contains(&CredentialScope::PhoneRead)
                 && !client_app.allow_phone_read;
 
-            if !client_app.enabled || !method_allowed || phone_scope_revoked {
+            let uid = uuid::Uuid::parse_str(&current.user_id)
+                .map_err(|_| ApiError::unauthorized("Invalid session"))?;
+            let access = crate::eic_access_gate::enforce_issuance(
+                &state,
+                &family.realm_id,
+                uid,
+                &client_app,
+                family.mfa_verified,
+            )
+            .await;
+            if let Err(error) = &access
+                && error.status().is_server_error()
+            {
+                return Err(error.clone());
+            }
+            if access.is_err() || !client_app.enabled || !method_allowed || phone_scope_revoked {
                 if let Err(error) = service.revoke_family(current.family_id).await {
                     tracing::error!(
                         %error,
@@ -265,11 +280,26 @@ pub async fn switch_client(
         return Err(ApiError::bad_request("target client is unavailable"));
     }
 
+    let mut strong = context.mfa_verified;
+    let require_mfa =
+        crate::eic_access_gate::enforce_client_app_access(&state, &user.realm_id, user.id, &target)
+            .await?;
+    let mfa_required = require_mfa && !strong;
+    if mfa_required && request.reauth_token.is_none() {
+        crate::eic_access_gate::enforce_issuance_prechecked(
+            &state,
+            &user.realm_id,
+            user.id,
+            strong,
+            require_mfa,
+        )
+        .await?;
+    }
     // US-SP-008: check whether the current session's auth_method satisfies the target
     // app's phone_policy. If not, require a valid `sso_reauth` ticket without revoking
     // the source session.
-    let reauth_required =
-        !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
+    let reauth_required = mfa_required
+        || !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
             &state,
             &user.realm_id,
             target.phone_policy,
@@ -353,7 +383,7 @@ pub async fn switch_client(
     // passed: burning it earlier wastes the user's step-up on a request that
     // could not switch anyway (a retry would then demand a fresh step-up).
     if let Some(token) = reauth_ticket {
-        crate::reauth::consume_reauth(
+        let meta = crate::reauth::consume_reauth(
             &state,
             &identity,
             &context,
@@ -361,6 +391,9 @@ pub async fn switch_client(
             TargetOperation::SsoReauth,
         )
         .await?;
+        strong |=
+            crate::eic_access_gate::apply_step_up(&state, context.family_id, &meta, mfa_required)
+                .await?;
     }
     let next_auth_method = if reauth_required {
         AuthMethod::Reauth
@@ -400,6 +433,14 @@ pub async fn switch_client(
             ApiError::internal("Failed to switch client")
         })?;
 
+    if strong {
+        crate::eic_access_gate::mark_issued_family_at(
+            &state,
+            &tokens.access_token,
+            auth_ceremony_at,
+        )
+        .await?;
+    }
     if let Err(error) = token_service.revoke_family(context.family_id).await {
         if let Ok(Some(created)) = token_service
             .lookup_access_token(&tokens.access_token)
@@ -492,6 +533,8 @@ mod tests {
             credential_class,
             allowed_scopes: HashSet::new(),
             auth_method: AuthMethod::Unknown,
+            mfa_verified: false,
+            user_client_epoch: 0,
             audience: None,
         }
     }

@@ -79,6 +79,7 @@ url = { workspace = true }
 pprof = { workspace = true, optional = true }
 
 [dev-dependencies]
+samael = { workspace = true }
 herald-worker = { path = "../worker" }
 herald-infra-iap = { path = "../infra-iap" }
 herald-test-db = { path = "../test-db" }

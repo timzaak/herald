@@ -501,7 +501,11 @@ pub async fn oauth_consent_redirect_if_needed(
         .unwrap_or_default();
 
     let needs_consent = if let Some(client_app) = client_app {
-        if client_app.is_first_party {
+        if crate::eic_access_gate::enforce_client_app_access(state, realm_id, user_id, &client_app)
+            .await?
+        {
+            true
+        } else if client_app.is_first_party {
             false
         } else if let Some(resource_uri) = stored_resource {
             if resource_uri == own_canonical_resource_uri(state, realm_id).await? {

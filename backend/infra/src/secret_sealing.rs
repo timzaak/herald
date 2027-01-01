@@ -223,3 +223,92 @@ mod tests {
         assert!(init_secret_sealing("").is_err());
     }
 }
+
+pub enum SecretScope<'a> {
+    Idp(&'a str),
+    Scim(&'a str, uuid::Uuid),
+}
+impl SecretScope<'_> {
+    fn material(
+        &self,
+        secret: &str,
+    ) -> Result<(&'static str, Aes256Gcm, String), SecretSealingError> {
+        if secret.is_empty() {
+            return Err(SecretSealingError::NotInitialized);
+        }
+        let (prefix, domain, aad) = match self {
+            Self::Idp(r) => ("eic_saml1:", "herald:v1:eic-saml-idp:", r.to_string()),
+            Self::Scim(r, id) => (
+                "eic_scim1:",
+                "herald:v1:eic-scim-outbound:",
+                format!("{r}:{id}"),
+            ),
+        };
+        let key = Sha256::new()
+            .chain_update(domain)
+            .chain_update(secret)
+            .finalize();
+        Ok((prefix, Aes256Gcm::new(&key), aad))
+    }
+}
+pub fn seal_scoped_secret(
+    secret: &str,
+    scope: SecretScope<'_>,
+    value: &str,
+) -> Result<String, SecretSealingError> {
+    let (prefix, cipher, aad) = scope.material(secret)?;
+    let nonce = Nonce::<Aes256Gcm>::generate();
+    let encrypted = cipher
+        .encrypt(
+            &nonce,
+            aes_gcm::aead::Payload {
+                msg: value.as_bytes(),
+                aad: aad.as_bytes(),
+            },
+        )
+        .map_err(|_| SecretSealingError::Crypto("Encryption failed".into()))?;
+    let mut bytes = nonce.to_vec();
+    bytes.extend(encrypted);
+    Ok(format!("{prefix}{}", URL_SAFE_NO_PAD.encode(bytes)))
+}
+pub fn unseal_scoped_secret(
+    secret: &str,
+    scope: SecretScope<'_>,
+    value: &str,
+) -> Result<String, SecretSealingError> {
+    let (prefix, cipher, aad) = scope.material(secret)?;
+    let invalid = || SecretSealingError::Crypto("Invalid scoped ciphertext".into());
+    let bytes = URL_SAFE_NO_PAD
+        .decode(value.strip_prefix(prefix).ok_or_else(invalid)?)
+        .map_err(|_| invalid())?;
+    let (nonce, msg) = bytes.split_at_checked(12).ok_or_else(invalid)?;
+    let plain = cipher
+        .decrypt(
+            nonce.try_into().map_err(|_| invalid())?,
+            aes_gcm::aead::Payload {
+                msg,
+                aad: aad.as_bytes(),
+            },
+        )
+        .map_err(|_| invalid())?;
+    String::from_utf8(plain).map_err(|_| invalid())
+}
+
+#[test]
+fn identity_center_sealed_credentials_cannot_move_between_realms_apps_or_purposes() {
+    let id = uuid::Uuid::now_v7();
+    let scope = || SecretScope::Scim("a", id);
+    let sealed = seal_scoped_secret("secret", scope(), "token").unwrap();
+    assert_eq!(
+        unseal_scoped_secret("secret", scope(), &sealed).unwrap(),
+        "token"
+    );
+    for other in [
+        SecretScope::Idp("a"),
+        SecretScope::Scim("b", id),
+        SecretScope::Scim("a", uuid::Uuid::now_v7()),
+    ] {
+        assert!(unseal_scoped_secret("secret", other, &sealed).is_err());
+    }
+    assert!(unseal_scoped_secret("secret", scope(), "plaintext").is_err());
+}

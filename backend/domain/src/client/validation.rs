@@ -136,6 +136,30 @@ pub fn validate_redirect_uris(uris: &[String], is_development: bool) -> Result<(
     Ok(())
 }
 
+pub fn validate_login_url(value: Option<&str>) -> Result<(), CoreError> {
+    let Some(value) = value.filter(|s| !s.is_empty()) else {
+        return Ok(());
+    };
+    if value.len() <= 2048
+        && value
+            .split_once("://")
+            .is_some_and(|(_, rest)| !rest.starts_with('/'))
+        && !value.contains(['\\', '\r', '\n', '\t'])
+        && Url::parse(value).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+        })
+    {
+        Ok(())
+    } else {
+        Err(CoreError::BadRequest(
+            "Invalid application login URL".into(),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

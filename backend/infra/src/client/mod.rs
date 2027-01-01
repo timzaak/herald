@@ -69,6 +69,9 @@ impl PostgresClientRepository {
             mcp_token_generation: model.mcp_token_generation,
             phone_policy,
             allow_phone_read: model.allow_phone_read,
+            assignment_required: model.assignment_required,
+            require_mfa: model.require_mfa,
+            login_url: model.login_url.clone(),
             default_locale: model.default_locale.clone(),
             created_at: model.created_at.into(),
             updated_at: model.updated_at.into(),
@@ -128,6 +131,9 @@ impl ClientRepository for PostgresClientRepository {
                     .to_string(),
             ),
             allow_phone_read: sea_orm::Set(request.allow_phone_read.unwrap_or(false)),
+            assignment_required: sea_orm::Set(request.assignment_required.unwrap_or(false)),
+            require_mfa: sea_orm::Set(request.require_mfa.unwrap_or(false)),
+            login_url: sea_orm::Set(request.login_url.filter(|s| !s.is_empty())),
             default_locale: sea_orm::Set(request.default_locale.filter(|s| !s.is_empty())),
             created_at: sea_orm::Set(now.into()),
             updated_at: sea_orm::Set(now.into()),
@@ -211,8 +217,11 @@ impl ClientRepository for PostgresClientRepository {
         id: Uuid,
         request: UpdateClientAppRequest,
     ) -> Result<ClientApp, CoreError> {
+        use sea_orm::{ConnectionTrait, QuerySelect, TransactionTrait};
+        let tx = self.db.begin().await?;
         let existing = client_app::Entity::find_by_id(id)
-            .one(&*self.db)
+            .lock_exclusive()
+            .one(&tx)
             .await?
             .ok_or(CoreError::NotFound)?;
 
@@ -225,8 +234,31 @@ impl ClientRepository for PostgresClientRepository {
             ));
         }
 
+        if request.assignment_required == Some(false)
+            && tx
+                .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT 1 FROM eic_scim_outbound_configs WHERE client_app_id=$1 AND enabled",
+                    [id.into()],
+                ))
+                .await?
+                .is_some()
+        {
+            return Err(CoreError::BadRequest(
+                "Disable outbound SCIM before removing assignment requirements".into(),
+            ));
+        }
         let mut active_model: client_app::ActiveModel = existing.into();
 
+        if let Some(v) = request.assignment_required {
+            active_model.assignment_required = sea_orm::Set(v);
+        }
+        if let Some(v) = request.require_mfa {
+            active_model.require_mfa = sea_orm::Set(v);
+        }
+        if let Some(v) = request.login_url {
+            active_model.login_url = sea_orm::Set(Some(v).filter(|s| !s.is_empty()));
+        }
         if let Some(name) = request.name {
             active_model.name = sea_orm::Set(name);
         }
@@ -296,7 +328,8 @@ impl ClientRepository for PostgresClientRepository {
 
         active_model.updated_at = sea_orm::Set(chrono::Utc::now().into());
 
-        let result = active_model.update(&*self.db).await?;
+        let result = active_model.update(&tx).await?;
+        tx.commit().await?;
         Self::to_domain(&result)
     }
 
@@ -422,6 +455,9 @@ impl ClientRepository for PostgresClientRepository {
             mcp_token_generation: sea_orm::Set(0),
             phone_policy: sea_orm::Set(ClientPhonePolicy::Inherit.as_str().to_string()),
             allow_phone_read: sea_orm::Set(false),
+            assignment_required: sea_orm::Set(false),
+            require_mfa: sea_orm::Set(false),
+            login_url: sea_orm::Set(None),
             default_locale: sea_orm::Set(None),
             created_at: sea_orm::Set(now.into()),
             updated_at: sea_orm::Set(now.into()),

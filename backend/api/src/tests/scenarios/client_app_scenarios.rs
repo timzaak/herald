@@ -73,7 +73,7 @@ mod tests {
 
     #[test_context(ClientAppTestContext)]
     #[tokio::test]
-    async fn test_create_client_app_requires_redirect_uri(ctx: &mut ClientAppTestContext) {
+    async fn test_create_client_app_rejects_invalid_redirect_uri(ctx: &mut ClientAppTestContext) {
         let app = ctx.create_unified_test_router();
 
         let admin_token = setup_admin_session(ctx, "test-redirect-uri@test.com").await;
@@ -87,7 +87,7 @@ mod tests {
                 json!({
                     "clientId": "test-app",
                     "name": "Test Application",
-                    "redirectUris": []
+                    "redirectUris": ["javascript:alert(1)"]
                 })
                 .to_string(),
             ))

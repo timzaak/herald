@@ -1,0 +1,161 @@
+use axum::http::StatusCode;
+use herald_api_base::application::http::{server::api_entities::ApiError, state::AppState};
+use herald_core::{domain::client::ClientApp, infrastructure::identity_center::access_rows};
+use uuid::Uuid;
+pub fn denied(code: &str) -> ApiError {
+    ApiError::with_error_code(StatusCode::FORBIDDEN, code, code)
+}
+
+/// Returns the live `require_mfa` policy; consent probes offer step-up once eligibility passes.
+pub async fn enforce_client_app_access(
+    state: &AppState,
+    realm: &str,
+    user: Uuid,
+    app: &ClientApp,
+) -> Result<bool, ApiError> {
+    // The eligibility snapshot folds `enabled` into `active`: a disabled app must
+    // report `client_app_disabled`, not a user-disabled code.
+    if !app.enabled {
+        return Err(ApiError::with_error_code(
+            StatusCode::FORBIDDEN,
+            "client_app_disabled",
+            "client_app_disabled",
+        ));
+    }
+    let row = access_rows(&state.pool, realm, user, Some(app.id))
+        .await
+        .map_err(|_| ApiError::internal("Cannot verify application access"))?
+        .pop()
+        .ok_or_else(|| denied("EIC_USER_DISABLED"))?;
+    if let Some(code) = row.eligibility().error_code() {
+        return Err(denied(code));
+    }
+    Ok(row.require_mfa)
+}
+
+pub async fn require_mfa_or_enrollment(
+    state: &AppState,
+    realm: &str,
+    user: Uuid,
+    app: &ClientApp,
+    has_second_factor: bool,
+) -> Result<(), ApiError> {
+    if enforce_client_app_access(state, realm, user, app).await? && !has_second_factor {
+        return Err(denied("EIC_MFA_ENROLLMENT_REQUIRED"));
+    }
+    Ok(())
+}
+
+/// Factors the user can actually step up with: a passkey counts only when the realm
+/// toggle is on and the credential is realm-scoped, matching the login-chain probe
+/// (`login_second_factor_has_passkey`) — otherwise the advertised factor 404s at step-up.
+pub async fn strong_factors(
+    state: &AppState,
+    realm: &str,
+    user: Uuid,
+) -> Result<Vec<&'static str>, ApiError> {
+    let passkey_toggle = crate::passkey_rp::is_passkey_enabled(state, realm).await?;
+    let (totp, passkey): (bool, bool) = sqlx::query_as(
+        "SELECT EXISTS(SELECT 1
+        FROM user_totp_config
+        WHERE user_id=$2 AND enabled),EXISTS(SELECT 1
+        FROM user_passkey_credential
+        WHERE realm_id=$1 AND user_id=$2)",
+    )
+    .bind(realm)
+    .bind(user)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(|_| ApiError::internal("Cannot verify enrollment"))?;
+    let mut factors = Vec::new();
+    if totp {
+        factors.push("totp")
+    }
+    if passkey && passkey_toggle {
+        factors.push("passkey")
+    }
+    Ok(factors)
+}
+
+pub async fn enforce_issuance(
+    state: &AppState,
+    realm: &str,
+    user: Uuid,
+    app: &ClientApp,
+    strong: bool,
+) -> Result<(), ApiError> {
+    let require_mfa = enforce_client_app_access(state, realm, user, app).await?;
+    enforce_issuance_prechecked(state, realm, user, strong, require_mfa).await
+}
+
+/// [`enforce_issuance`] variant for callers already holding `require_mfa` from [`enforce_client_app_access`].
+pub async fn enforce_issuance_prechecked(
+    state: &AppState,
+    realm: &str,
+    user: Uuid,
+    strong: bool,
+    require_mfa: bool,
+) -> Result<(), ApiError> {
+    if require_mfa && !strong {
+        return Err(denied(
+            if strong_factors(state, realm, user).await?.is_empty() {
+                "EIC_MFA_ENROLLMENT_REQUIRED"
+            } else {
+                "EIC_MFA_STEP_UP_REQUIRED"
+            },
+        ));
+    }
+    Ok(())
+}
+
+pub async fn mark_issued_family(state: &AppState, token: &str) -> Result<(), ApiError> {
+    mark_issued_family_at(state, token, Some(chrono::Utc::now())).await
+}
+
+/// `None` keeps the family's (absent) MFA-ceremony timestamp instead of fabricating one.
+pub async fn mark_issued_family_at(
+    state: &AppState,
+    token: &str,
+    verified_at: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<(), ApiError> {
+    use herald_core::domain::authentication::BrowserTokenService;
+    let data = state
+        .browser_token_service
+        .lookup_access_token(token)
+        .await?
+        .ok_or_else(|| ApiError::unauthorized("Session expired"))?;
+    state
+        .browser_token_service
+        .mark_family_mfa_verified(data.family_id, verified_at)
+        .await?;
+    Ok(())
+}
+pub fn strong_code(code: &str) -> Result<String, ApiError> {
+    let mut record: serde_json::Value = serde_json::from_str(code)
+        .map_err(|_| ApiError::internal("Invalid authorization code record"))?;
+    let Some(record_obj) = record.as_object_mut() else {
+        return Err(ApiError::internal("Invalid authorization code record"));
+    };
+    record_obj.insert("mfa_verified".to_string(), true.into());
+    Ok(record.to_string())
+}
+
+pub async fn apply_step_up(
+    state: &AppState,
+    family: Uuid,
+    meta: &herald_core::domain::authentication::ReauthResult,
+    required: bool,
+) -> Result<bool, ApiError> {
+    use herald_core::domain::authentication::ReauthFactor;
+    if matches!(meta.factor, ReauthFactor::Totp | ReauthFactor::Passkey) {
+        state
+            .browser_token_service
+            .mark_family_mfa_verified(family, Some(meta.verified_at))
+            .await?;
+        Ok(true)
+    } else if required {
+        Err(denied("EIC_MFA_STEP_UP_REQUIRED"))
+    } else {
+        Ok(false)
+    }
+}

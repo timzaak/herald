@@ -2358,6 +2358,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rmcp",
  "rsa",
+ "samael",
  "sea-orm",
  "serde",
  "serde_json",
@@ -2386,14 +2387,17 @@ name = "herald-api-admin"
 version = "0.8.4-rc"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "chrono",
  "herald-api-base",
  "herald-core",
  "herald-entity",
+ "hmac 0.13.0",
  "redis",
  "sea-orm",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sqlx",
  "tokio",
  "tracing",
@@ -2675,6 +2679,7 @@ name = "herald-infra"
 version = "0.8.4-rc"
 dependencies = [
  "aes-gcm",
+ "anyhow",
  "base64 0.23.1",
  "chrono",
  "futures",
@@ -2698,6 +2703,7 @@ dependencies = [
  "rustls",
  "rustls-native-certs",
  "rustls-pki-types",
+ "samael",
  "sea-orm",
  "serde",
  "serde_json",

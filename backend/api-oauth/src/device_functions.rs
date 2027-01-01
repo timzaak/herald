@@ -100,7 +100,7 @@ local function device_confirm_transition(keys, args)\n\
   if approved == '1' then\n\
     new_status = 'authorized'\n\
     if auth_method and auth_method ~= '' then\n\
-      state.auth_method = auth_method\n\
+      state.auth_method = auth_method; state.mfa_verified = args[5] == '1'\n\
     end\n\
   else\n\
     new_status = 'denied'\n\
@@ -151,7 +151,7 @@ local function device_token_poll(keys, args)\n\
       user_id=state.user_id,\n\
       realm_id=state.realm_id,\n\
       client_id=state.client_id,\n\
-      auth_method=state.auth_method\n\
+      auth_method=state.auth_method,mfa_verified=state.mfa_verified or nil\n\
     })\n\
   end\n\
 \n\
@@ -351,6 +351,7 @@ pub async fn device_confirm_transition(
     user_id: &str,
     approved: bool,
     auth_method: Option<&str>,
+    mfa_verified: bool,
 ) -> Result<serde_json::Value, ApiError> {
     let auth_method_arg = auth_method.unwrap_or("");
     match cache {
@@ -364,6 +365,7 @@ pub async fn device_confirm_transition(
                     user_id,
                     if approved { "1" } else { "0" },
                     auth_method_arg,
+                    if mfa_verified { "1" } else { "0" },
                 ],
             )
             .await
@@ -395,6 +397,7 @@ pub async fn device_confirm_transition(
                 serde_json::Value::String(new_status.to_string()),
             );
             if approved && !auth_method_arg.is_empty() {
+                obj.insert("mfa_verified".into(), mfa_verified.into());
                 obj.insert(
                     "auth_method".to_string(),
                     serde_json::Value::String(auth_method_arg.to_string()),
@@ -472,13 +475,19 @@ pub async fn device_token_poll(
                 );
                 obj.insert("last_poll_at".to_string(), serde_json::Value::from(now));
                 device_keepttl(store, device_key, &state).await?;
-                return Ok(serde_json::json!({
+                let mut response = serde_json::json!({
                     "ok": true,
                     "user_id": user_id_v,
                     "realm_id": realm_v,
                     "client_id": client_v,
                     "auth_method": auth_method_v,
-                }));
+                });
+                if state.get("mfa_verified").and_then(|v| v.as_bool()) == Some(true)
+                    && let Some(response_obj) = response.as_object_mut()
+                {
+                    response_obj.insert("mfa_verified".to_string(), true.into());
+                }
+                return Ok(response);
             }
             let interval = obj.get("interval").and_then(|v| v.as_i64()).unwrap_or(0);
             let last_poll_at = obj
@@ -562,10 +571,17 @@ mod memory_tests {
             .await
             .unwrap();
 
-        let confirm =
-            device_confirm_transition(&cache, device_key, "master", "user-1", true, Some("reauth"))
-                .await
-                .unwrap();
+        let confirm = device_confirm_transition(
+            &cache,
+            device_key,
+            "master",
+            "user-1",
+            true,
+            Some("reauth"),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(confirm["ok"], serde_json::json!(true));
         assert_eq!(confirm["status"], serde_json::json!("authorized"));
 
@@ -602,10 +618,17 @@ mod memory_tests {
             .await
             .unwrap();
 
-        let confirm =
-            device_confirm_transition(&cache, device_key, "master", "user-2", true, Some(""))
-                .await
-                .unwrap();
+        let confirm = device_confirm_transition(
+            &cache,
+            device_key,
+            "master",
+            "user-2",
+            true,
+            Some(""),
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(confirm["ok"], serde_json::json!(true));
 
         let poll = device_token_poll(&cache, device_key, 1_700_000_000, "master")

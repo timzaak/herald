@@ -30,6 +30,21 @@ use crate::security_constants::{
     BROWSER_REFRESH_ABSOLUTE_TTL_MAX_SECONDS, BROWSER_REFRESH_ABSOLUTE_TTL_MIN_SECONDS,
 };
 
+// EIC-governed policy switches on built-in clients are seeded contracts, not tenant
+// config: they cannot be enabled through create or update.
+fn ensure_eic_policy_immutable(
+    client_id: &str,
+    require_mfa: Option<bool>,
+    assignment_required: Option<bool>,
+) -> Result<(), CoreError> {
+    if is_system_builtin_client(client_id)
+        && (require_mfa == Some(true) || assignment_required == Some(true))
+    {
+        return Err(CoreError::BadRequest("EIC_BUILTIN_CLIENT_IMMUTABLE".into()));
+    }
+    Ok(())
+}
+
 pub struct ClientServiceImpl<R, P>
 where
     R: ClientRepository,
@@ -84,6 +99,12 @@ where
             ));
         }
 
+        ensure_eic_policy_immutable(
+            &request.client_id,
+            request.require_mfa,
+            request.assignment_required,
+        )?;
+
         // Reserved client ids are seeded per realm and must not be shadowable through the public create path
         if is_system_builtin_client(&request.client_id) {
             return Err(CoreError::Forbidden(
@@ -108,16 +129,17 @@ where
             ));
         }
 
-        if let Some(ref redirect_uris) = request.redirect_uris {
-            let skip_empty =
-                request.device_code_grant_enabled.unwrap_or(false) && redirect_uris.is_empty();
-            if !skip_empty {
-                validate_redirect_uris_if_needed(redirect_uris)?;
-            }
+        // Assignment-gated EIC apps legitimately carry no redirect URIs (access
+        // never flows through /authorize), so only non-empty lists are validated.
+        if let Some(ref redirect_uris) = request.redirect_uris
+            && !redirect_uris.is_empty()
+        {
+            validate_redirect_uris_if_needed(redirect_uris)?;
         }
         if let Some(origins) = request.allowed_origins.take() {
             request.allowed_origins = Some(normalize_origins(&origins)?);
         }
+        super::validation::validate_login_url(request.login_url.as_deref())?;
         validate_icon_url(request.icon_url.as_ref())?;
         for return_url in [
             &request.email_verify_return_url,
@@ -253,6 +275,12 @@ where
             ));
         }
 
+        ensure_eic_policy_immutable(
+            &client.client_id,
+            request.require_mfa,
+            request.assignment_required,
+        )?;
+
         // The built-in MCP client is administrable through `enabled` only — its redirect whitelist,
         // PKCE public shape and no-secret are the MCP authorization contract, not tenant config.
         // The repository guard re-checks so a bypassed service path cannot rewrite callbacks either.
@@ -272,6 +300,7 @@ where
                 && request.turnstile_secret_key.is_none()
                 && request.phone_policy.is_none()
                 && request.allow_phone_read.is_none()
+                && request.login_url.is_none()
                 && request.default_locale.is_none();
             if !only_enabled {
                 return Err(CoreError::BadRequest(
@@ -285,12 +314,15 @@ where
                 .await;
         }
 
-        if let Some(ref redirect_uris) = request.redirect_uris {
+        if let Some(ref redirect_uris) = request.redirect_uris
+            && !redirect_uris.is_empty()
+        {
             validate_redirect_uris_if_needed(redirect_uris)?;
         }
         if let Some(origins) = request.allowed_origins.take() {
             request.allowed_origins = Some(normalize_origins(&origins)?);
         }
+        super::validation::validate_login_url(request.login_url.as_deref())?;
         validate_icon_url(request.icon_url.as_ref())?;
         for return_url in [
             &request.email_verify_return_url,

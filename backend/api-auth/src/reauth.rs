@@ -263,6 +263,7 @@ pub async fn verify_reauth(
         REAUTH_VERIFY_IP_RATE_LIMIT.1,
     )
     .await?;
+    let factor = ReauthFactor::from(&credential);
     match credential {
         ReauthCredential::Password(password) => {
             let hash = user.password_hash.as_ref().ok_or_else(invalid_factor)?;
@@ -347,6 +348,8 @@ pub async fn verify_reauth(
     }
 
     let result = ReauthResult {
+        factor,
+        verified_at: Utc::now(),
         realm_id: user.realm_id.clone(),
         client_app_id: context.client_app_id,
         user_id: user.id.to_string(),
@@ -369,7 +372,7 @@ pub async fn consume_reauth(
     context: &TokenCredentialContext,
     reauth_token: &str,
     target: TargetOperation,
-) -> Result<(), ApiError> {
+) -> Result<ReauthResult, ApiError> {
     let user = identity
         .as_user()
         .ok_or_else(|| ApiError::forbidden("authenticated user token required"))?;
@@ -387,9 +390,11 @@ pub async fn consume_reauth(
     map_consume_result(result)
 }
 
-fn map_consume_result(result: Result<(), ReauthConsumeError>) -> Result<(), ApiError> {
+fn map_consume_result(
+    result: Result<ReauthResult, ReauthConsumeError>,
+) -> Result<ReauthResult, ApiError> {
     match result {
-        Ok(()) => Ok(()),
+        Ok(meta) => Ok(meta),
         Err(ReauthConsumeError::Invalid) => Err(ApiError::unauthorized(
             "Invalid or expired reauthentication token",
         )),

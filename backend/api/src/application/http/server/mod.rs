@@ -89,6 +89,12 @@ fn extract_realm_id_from_path(path: &str) -> Option<&str> {
     if parts.len() < 4 {
         return None;
     }
+    if parts.get(2) == Some(&"saml") && parts.get(3) == Some(&"idp") {
+        return parts.get(4).copied();
+    }
+    if parts.get(2) == Some(&"identity-center") {
+        return None;
+    }
     // Legal: public reads carry the realm at segment 4 (static `public`
     // segment); admin is session-scoped (realm in the token).
     if parts.get(2) == Some(&"legal") {
@@ -158,6 +164,14 @@ mod cors_origin_tests {
 
     #[test]
     fn cors_extracts_realm_id_from_api_paths() {
+        assert_eq!(
+            extract_realm_id_from_path("/api/saml/idp/acme/metadata"),
+            Some("acme")
+        );
+        assert_eq!(
+            extract_realm_id_from_path("/api/identity-center/groups"),
+            None
+        );
         assert_eq!(
             extract_realm_id_from_path("/api/oauth/acme/authorize"),
             Some("acme")
@@ -885,6 +899,31 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
+        .route(
+            "/api/saml/idp/{realmId}/metadata",
+            get(herald_api_auth::saml_idp::metadata),
+        )
+        .route(
+            "/api/saml/idp/{realmId}/sso",
+            get(herald_api_auth::saml_idp::sso),
+        )
+        .route(
+            "/api/saml/idp/{realmId}/transactions/{txId}/passive-abort",
+            post(herald_api_auth::saml_idp::abort),
+        )
+        .nest(
+            "/api/auth/{realmId}/saml-idp",
+            Router::new()
+                .route(
+                    "/transactions/{txId}",
+                    get(herald_api_auth::saml_idp::probe),
+                )
+                .route(
+                    "/transactions/{txId}/decision",
+                    post(herald_api_auth::saml_idp::decide),
+                )
+                .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
+        )
         .nest("/api/auth/{realmId}", auth_routes)
         .nest("/api/auth", herald_api_auth::browser_token_router())
         .nest(
@@ -940,6 +979,12 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .layer(axum::middleware::from_fn(require_admin_console_token))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
         )
+        .nest(
+            "/api/identity-center",
+            herald_api_admin::identity_center::router()
+                .layer(axum::middleware::from_fn(require_admin_console_token))
+                .layer(from_fn_with_state((*state).clone(), inject_token_identity)),
+        )
         .nest("/api/roles", admin_routes)
         // Personal center (no realmId prefix; realm pinned by the bearer
         // token), including the self-service consent endpoints.
@@ -952,6 +997,10 @@ pub fn create_api_routes(state: Arc<AppState>) -> Router<AppState> {
                 .merge(herald_api_auth::user_passkey::router())
                 .merge(herald_api_auth::user_phone::router())
                 .merge(herald_api_auth::reauth_router())
+                .route(
+                    "/portal/apps",
+                    get(herald_api_auth::user_portal::list_portal_apps),
+                )
                 .route("/consent/status", get(legal::get_consent_status))
                 .route("/consent", post(legal::record_consent))
                 .layer(from_fn_with_state((*state).clone(), inject_token_identity)),

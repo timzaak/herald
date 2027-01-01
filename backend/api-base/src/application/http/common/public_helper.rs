@@ -78,6 +78,22 @@ pub async fn realm_public_url(
     }
 }
 
+/// Hosted-SAML-IdP URL set for a realm. Entity id and metadata document share
+/// `{public}/api/saml/idp/{realm}/metadata`; the SSO redirect endpoint is `/sso`.
+pub struct SamlIdpUrls {
+    pub metadata: String,
+    pub sso: String,
+}
+
+pub async fn saml_idp_urls(state: &AppState, realm_id: &str) -> Result<SamlIdpUrls, ApiError> {
+    let (base, _) = realm_public_url_parts(state, realm_id).await?;
+    let base = format!("{base}/api/saml/idp/{realm_id}");
+    Ok(SamlIdpUrls {
+        metadata: format!("{base}/metadata"),
+        sso: format!("{base}/sso"),
+    })
+}
+
 /// Lightweight config read for unauthenticated endpoints; authenticated paths use RealmConfigService.
 pub async fn query_config_value(
     pool: &PgPool,

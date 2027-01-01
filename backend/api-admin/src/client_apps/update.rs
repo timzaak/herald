@@ -70,6 +70,9 @@ pub async fn update_client_app(
         turnstile_secret_key: payload.turnstile_secret_key.clone(),
         phone_policy: payload.phone_policy,
         allow_phone_read: payload.allow_phone_read,
+        assignment_required: payload.assignment_required,
+        require_mfa: payload.require_mfa,
+        login_url: payload.login_url.clone(),
         default_locale: payload.default_locale.clone(),
     };
 
@@ -84,8 +87,7 @@ pub async fn update_client_app(
                 ApiError::not_found("client_app not found")
             }
             herald_core::domain::common::entities::app_errors::CoreError::BadRequest(msg) => {
-                tracing::error!("Bad request: {}", msg);
-                ApiError::bad_request(msg)
+                super::map_client_app_bad_request(msg)
             }
             e => {
                 tracing::error!("Failed to update client app: {}", e);

@@ -8,6 +8,7 @@
 pub mod browser_token;
 pub mod change_email;
 pub mod consent_gate;
+pub mod eic_access_gate;
 pub mod email_otp;
 pub mod enterprise_pending;
 pub mod ldap_login;
@@ -21,6 +22,7 @@ pub mod reauth;
 pub mod register;
 pub mod registration_status;
 pub mod reset_password;
+pub mod saml_idp;
 pub mod saml_login;
 pub mod scim;
 pub mod signup;
@@ -33,6 +35,7 @@ mod totp_secret_keys;
 pub mod turnstile_status;
 pub mod user_passkey;
 pub mod user_phone;
+pub mod user_portal;
 pub mod user_totp;
 pub mod verify_email;
 pub mod verify_passkey;
@@ -104,6 +107,12 @@ pub use verify_totp::__path_handle_verify_totp as __path_verify_totp;
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
+        crate::saml_idp::metadata,
+        crate::saml_idp::sso,
+        crate::saml_idp::abort,
+        crate::saml_idp::probe,
+        crate::saml_idp::decide,
+        crate::user_portal::list_portal_apps,
         crate::login::login,
         crate::browser_token::refresh,
         crate::browser_token::switch_client,

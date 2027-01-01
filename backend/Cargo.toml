@@ -226,7 +226,7 @@ p256 = { version = "0.14", features = ["ecdsa"] }
 ciborium = "0.2"
 
 # Disable default `sha1` feature so SHA-1 signatures are rejected by design.
-samael = { version = "0.1.0", default-features = false, features = ["sp"] }
+samael = { version = "0.1.0", default-features = false, features = ["sp", "idp"] }
 samael-core = "0.1.0"
 
 # Image / avatar compression

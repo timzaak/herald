@@ -15,3 +15,6 @@ pub use payment_event_retry_job::PaymentEventRetryJob;
 pub use points_expiration_job::PointsExpirationJob;
 pub use points_pre_grant_job::PointsQuotaExpirationJob;
 pub use webhook_compensation_job::WebhookCompensationJob;
+
+pub mod scim_outbound_job;
+pub use scim_outbound_job::ScimOutboundJob;

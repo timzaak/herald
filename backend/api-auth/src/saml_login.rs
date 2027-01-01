@@ -653,6 +653,7 @@ pub async fn saml_acs(
                         user_id,
                         Some(client),
                         EnterpriseProtocol::Saml,
+                        false,
                     )
                     .await
                     {
@@ -679,6 +680,7 @@ pub async fn saml_acs(
                 nonce,
                 user_id,
                 EnterpriseProtocol::Saml,
+                false,
             )
             .await
             {

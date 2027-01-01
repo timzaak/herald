@@ -25,7 +25,10 @@ pub struct UserCreateRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema, Validate)]
+#[serde(rename_all = "camelCase")]
 pub struct UserUpdateRequest {
+    pub confirm_restore_assignments: Option<bool>,
+    pub preview_version: Option<String>,
     #[validate(length(max = 50))]
     pub nickname: Option<String>,
     // Same enable/disable-only boundary as UserCreateRequest.status.

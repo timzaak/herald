@@ -632,6 +632,8 @@ mod browser_scope_tests {
             allowed_scopes: HashSet::new(),
             audience: None,
             auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
+            mfa_verified: false,
+            user_client_epoch: 0,
         }
     }
 

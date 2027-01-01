@@ -18,6 +18,76 @@ async fn check(store: BrowserTokenStore) {
     let user = fixture_user();
     let client = fixture_client_app(true);
     let issue = || store.create_first_party_token_family(&user, &client, None, None);
+    // A transfer must revoke this app across rotations without ending the portal session.
+    let other = fixture_client_app(true);
+    let portal = store
+        .create_first_party_token_family(&user, &other, None, None)
+        .await
+        .unwrap();
+    let first = issue().await.unwrap();
+    let weak = store
+        .lookup_access_token(&first.access_token)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!weak.mfa_verified);
+    store
+        .mark_family_mfa_verified(weak.family_id, Some(chrono::Utc::now()))
+        .await
+        .unwrap();
+    assert!(
+        store
+            .lookup_access_token(&first.access_token)
+            .await
+            .unwrap()
+            .unwrap()
+            .mfa_verified
+    );
+    let rotated = store.refresh(&first.refresh_token).await.unwrap();
+    assert!(
+        store
+            .lookup_access_token(&rotated.access_token)
+            .await
+            .unwrap()
+            .unwrap()
+            .mfa_verified
+    );
+    store
+        .revoke_user_client_families(&user.id.to_string(), client.id)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .lookup_access_token(&rotated.access_token)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        store.refresh(&rotated.refresh_token).await.unwrap_err(),
+        RefreshError::Invalid
+    );
+    assert!(
+        !store
+            .lookup_access_token(&portal.access_token)
+            .await
+            .unwrap()
+            .unwrap()
+            .mfa_verified
+    );
+    let survivor = store.refresh(&portal.refresh_token).await.unwrap();
+    store
+        .revoke_family(
+            store
+                .lookup_access_token(&survivor.access_token)
+                .await
+                .unwrap()
+                .unwrap()
+                .family_id,
+        )
+        .await
+        .unwrap();
+
     let tokens = issue().await.unwrap();
     let access = store
         .lookup_access_token(&tokens.access_token)

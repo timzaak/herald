@@ -83,6 +83,23 @@ mod tests {
         .execute(pool)
         .await
         .expect("seed client_app");
+        // Seed every identity-center table, including retained keys and pending work.
+        sqlx::query(
+            "WITH row0 AS (INSERT INTO eic_employee_groups(id,realm_id,name) VALUES ($3,$1,'probe')),
+             row1 AS (INSERT INTO eic_employee_group_members(realm_id,group_id,user_id) VALUES ($1,$3,$3)),
+             row2 AS (INSERT INTO eic_app_assignments(realm_id,client_app_id,principal_type,user_id) VALUES ($1,$2,'user',$3)),
+             row3 AS (INSERT INTO eic_saml_idp_certificates(realm_id,key_id,status,certificate_pem,private_key_ciphertext,fingerprint_sha256,subject_dn,not_before,not_after) VALUES ($1,'probe','active','pem','sealed','hash','cn',now(),now()+interval '1 day')),
+             row4 AS (INSERT INTO eic_saml_sp_apps(realm_id,client_app_id,sp_entity_id,acs_url) VALUES ($1,$2,'sp','https://sp.example/acs')),
+             row5 AS (INSERT INTO eic_saml_subjects(realm_id,client_app_id,user_id,sp_entity_id,persistent_name_id) VALUES ($1,$2,$3,'sp','subject')),
+             row6 AS (INSERT INTO eic_saml_disclosure_grants(realm_id,client_app_id,user_id,sp_entity_id) VALUES ($1,$2,$3,'sp')),
+             row7 AS (INSERT INTO eic_saml_authn_transactions(realm_id,client_app_id,request_id,sp_entity_id,acs_url,sp_config_digest,issue_instant,status,expires_at) VALUES ($1,$2,'req','sp','https://sp.example/acs','digest',now(),'pending',now()+interval '1 hour')),
+             row8 AS (INSERT INTO eic_saml_request_replays(realm_id,client_app_id,sp_entity_id,request_id,expires_at) VALUES ($1,$2,'sp','req',now()+interval '1 hour')),
+             row9 AS (INSERT INTO eic_scim_outbound_configs(realm_id,client_app_id,base_url,bearer_token_ciphertext) VALUES ($1,$2,'https://scim.example','sealed')),
+             row10 AS (INSERT INTO eic_scim_user_links(id,realm_id,client_app_id,user_id,external_id,link_status) VALUES ($3,$1,$2,$3,'probe','provisioning'))
+             INSERT INTO eic_scim_outbound_tasks(realm_id,client_app_id,user_id,link_id,operation,intent_version,status) VALUES ($1,$2,$3,$3,'provision',1,'pending')",
+        )
+        .bind(realm_id).bind(client_id).bind(uid)
+        .execute(pool).await.expect("seed identity center");
         sqlx::query(
             "INSERT INTO client_api_keys (name, api_key_hash, realm_id, client_app_id) VALUES ('wipe-probe-key', 'wipe-probe-api-key-hash', $1, $2)",
         )
@@ -215,6 +232,18 @@ mod tests {
         "profile",
         "client_app",
         "client_api_keys",
+        "eic_employee_groups",
+        "eic_employee_group_members",
+        "eic_app_assignments",
+        "eic_saml_idp_certificates",
+        "eic_saml_sp_apps",
+        "eic_saml_subjects",
+        "eic_saml_disclosure_grants",
+        "eic_saml_authn_transactions",
+        "eic_saml_request_replays",
+        "eic_scim_outbound_configs",
+        "eic_scim_user_links",
+        "eic_scim_outbound_tasks",
         "roles",
         "permissions",
         "user_roles",

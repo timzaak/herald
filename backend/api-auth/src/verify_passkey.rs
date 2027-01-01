@@ -530,6 +530,8 @@ async fn finish_login(
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled"));
     }
+    crate::eic_access_gate::enforce_issuance(state, &user.realm_id, user.id, &client_app, true)
+        .await?;
     if let Some(link) = pending_ldap_link {
         crate::ldap_login::persist_pending_ldap_link(state, &login_state.realm_id, link, user_id)
             .await?;
@@ -618,6 +620,7 @@ async fn finish_login(
                     effective_auth_method,
                 )
                 .await?;
+            crate::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
             if let Err(audit_err) = state
                 .audit_event_repository
                 .create(NewAuditEvent {
@@ -714,7 +717,7 @@ async fn finish_login(
             .cache
             .set_ex(
                 &code_key,
-                code_value.into_bytes(),
+                crate::eic_access_gate::strong_code(&code_value)?.into_bytes(),
                 DEFAULT_OAUTH_CODE_TTL_SECONDS,
             )
             .await
@@ -814,6 +817,7 @@ async fn finish_login(
             effective_auth_method,
         )
         .await?;
+    crate::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
     Ok(Json(BrowserTokenResponse::from(tokens)).into_response())
 }
 

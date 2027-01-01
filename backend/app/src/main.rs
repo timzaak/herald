@@ -207,7 +207,7 @@ async fn main() -> Result<()> {
         tokio::spawn(async move { herald_api::start_server(api_state, api_config).await });
 
     info!("Starting Worker service");
-    let worker_config = WorkerConfig::new(expiration_service, invoice_repo, state.pool.clone())
+    let mut worker_config = WorkerConfig::new(expiration_service, invoice_repo, state.pool.clone())
         .with_event_processor(event_processor)
         .with_quota_expiration(quota_expiration_job)
         .with_payment_attempt_expiry(payment_attempt_expiry_job)
@@ -217,6 +217,11 @@ async fn main() -> Result<()> {
             outbound_delivery_job,
             webhook_delivery_cfg.sweep_interval_secs,
         );
+    worker_config.scim_outbound = Some(Arc::new(herald_worker::ScimOutboundJob::new(
+        state.pool.clone(),
+        state.jwt_secret.clone(),
+        state.outbound_scim_config.clone(),
+    )));
     let worker_handle = herald_worker::start(worker_config)?;
 
     tokio::select! {

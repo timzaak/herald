@@ -137,6 +137,11 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             param_count = param_count.saturating_add(1);
             query.push_str(&format!(" WHERE id = ${} AND status <> 3", param_count));
 
+            // A concurrent disable after the restore check must not let an
+            // ordinary profile update bypass assignment confirmation.
+            if status == Some(1) {
+                query.push_str(" AND status <> 2");
+            }
             let mut query_builder = sqlx::query(sqlx::AssertSqlSafe(query));
 
             if let Some(e) = email {
@@ -147,7 +152,7 @@ impl AdminUserRepository for PostgresAdminUserRepository {
             }
             query_builder = query_builder.bind(user_id);
 
-            query_builder.execute(&mut *tx).await.map_err(|e| {
+            let updated = query_builder.execute(&mut *tx).await.map_err(|e| {
                 if e.to_string().contains("account_email_key") {
                     tracing::debug!("Email already exists on update");
                     UserAdminError::DuplicateEmail("Email already exists".to_string())
@@ -156,8 +161,36 @@ impl AdminUserRepository for PostgresAdminUserRepository {
                     UserAdminError::DatabaseError(format!("Failed to update user: {}", e))
                 }
             })?;
+            if status == Some(1) && updated.rows_affected() == 0 {
+                return Err(UserAdminError::InvalidOperation(
+                    "User status changed".into(),
+                ));
+            }
         }
 
+        if status == Some(2) {
+            let links: Vec<(String, Uuid)> = sqlx::query_as(
+                "SELECT c.realm_id,c.id
+                FROM client_app c
+                JOIN account a ON a.realm_id=c.realm_id
+                WHERE a.id=$1 AND a.status=2 AND (EXISTS(SELECT 1
+                FROM eic_scim_user_links l
+                WHERE l.client_app_id=c.id AND l.user_id=a.id) OR EXISTS(SELECT 1
+                FROM eic_assignment_sources s
+                WHERE s.client_app_id=c.id AND s.user_id=a.id))
+                ORDER BY c.id
+                FOR UPDATE OF c",
+            )
+            .bind(user_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
+            for (realm, app) in links {
+                crate::identity_center::reconcile(&mut tx, &realm, app, user_id)
+                    .await
+                    .map_err(|e| UserAdminError::DatabaseError(e.to_string()))?;
+            }
+        }
         if let Some(nick) = nickname {
             sqlx::query(
                 r#"
