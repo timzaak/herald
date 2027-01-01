@@ -46,24 +46,34 @@ pub async fn require_mfa_or_enrollment(
     Ok(())
 }
 
-/// Factors the user can actually step up with: a passkey counts only when the realm
-/// toggle is on and the credential is realm-scoped, matching the login-chain probe
-/// (`login_second_factor_has_passkey`) — otherwise the advertised factor 404s at step-up.
 pub async fn strong_factors(
     state: &AppState,
     realm: &str,
     user: Uuid,
+    source: Option<(&axum::http::HeaderMap, Uuid)>,
 ) -> Result<Vec<&'static str>, ApiError> {
-    let passkey_toggle = crate::passkey_rp::is_passkey_enabled(state, realm).await?;
+    let (rp, realm_wide) = if let Some((headers, client)) = source {
+        (
+            crate::reauth::reauth_probe_rp(state, realm, headers, Some(client)).await?,
+            false,
+        )
+    } else {
+        (
+            None,
+            crate::passkey_rp::is_passkey_enabled(state, realm).await?,
+        )
+    };
     let (totp, passkey): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1
         FROM user_totp_config
         WHERE user_id=$2 AND enabled),EXISTS(SELECT 1
         FROM user_passkey_credential
-        WHERE realm_id=$1 AND user_id=$2)",
+        WHERE realm_id=$1 AND user_id=$2 AND ($4 OR rp_id=$3))",
     )
     .bind(realm)
     .bind(user)
+    .bind(rp.map(|p| p.id))
+    .bind(realm_wide)
     .fetch_one(&state.pool)
     .await
     .map_err(|_| ApiError::internal("Cannot verify enrollment"))?;
@@ -71,7 +81,7 @@ pub async fn strong_factors(
     if totp {
         factors.push("totp")
     }
-    if passkey && passkey_toggle {
+    if passkey {
         factors.push("passkey")
     }
     Ok(factors)
@@ -85,27 +95,23 @@ pub async fn enforce_issuance(
     strong: bool,
 ) -> Result<(), ApiError> {
     let require_mfa = enforce_client_app_access(state, realm, user, app).await?;
-    enforce_issuance_prechecked(state, realm, user, strong, require_mfa).await
+    if require_mfa && !strong {
+        return Err(mfa_denial(state, realm, user, None).await);
+    }
+    Ok(())
 }
 
-/// [`enforce_issuance`] variant for callers already holding `require_mfa` from [`enforce_client_app_access`].
-pub async fn enforce_issuance_prechecked(
+pub async fn mfa_denial(
     state: &AppState,
     realm: &str,
     user: Uuid,
-    strong: bool,
-    require_mfa: bool,
-) -> Result<(), ApiError> {
-    if require_mfa && !strong {
-        return Err(denied(
-            if strong_factors(state, realm, user).await?.is_empty() {
-                "EIC_MFA_ENROLLMENT_REQUIRED"
-            } else {
-                "EIC_MFA_STEP_UP_REQUIRED"
-            },
-        ));
+    source: Option<(&axum::http::HeaderMap, Uuid)>,
+) -> ApiError {
+    match strong_factors(state, realm, user, source).await {
+        Err(error) => error,
+        Ok(factors) if factors.is_empty() => denied("EIC_MFA_ENROLLMENT_REQUIRED"),
+        Ok(_) => denied("EIC_MFA_STEP_UP_REQUIRED"),
     }
-    Ok(())
 }
 
 pub async fn mark_issued_family(state: &AppState, token: &str) -> Result<(), ApiError> {
@@ -130,13 +136,21 @@ pub async fn mark_issued_family_at(
         .await?;
     Ok(())
 }
-pub fn strong_code(code: &str) -> Result<String, ApiError> {
+pub fn strong_code(
+    code: &str,
+    fresh: bool,
+    inherited: Option<chrono::DateTime<chrono::Utc>>,
+) -> Result<String, ApiError> {
     let mut record: serde_json::Value = serde_json::from_str(code)
         .map_err(|_| ApiError::internal("Invalid authorization code record"))?;
     let Some(record_obj) = record.as_object_mut() else {
         return Err(ApiError::internal("Invalid authorization code record"));
     };
     record_obj.insert("mfa_verified".to_string(), true.into());
+    record_obj.insert("mfa_fresh".to_string(), fresh.into());
+    if !fresh && let Some(at) = inherited {
+        record_obj.insert("inherited_ceremony".to_string(), at.timestamp().into());
+    }
     Ok(record.to_string())
 }
 

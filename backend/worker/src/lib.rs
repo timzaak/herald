@@ -295,7 +295,9 @@ where
             tokio::select! {
                 _ = scim_timer.tick(), if scim.is_some() => {
                     if let Some(job) = scim.clone() {
-                        Self::run_job_tick("outbound_scim", async move { job.run_once().await })
+                        let retry = job.clone();
+                        Self::run_job_tick("assignment_revocations", async move { retry.retry_revocations().await }).await;
+                        Self::run_job_tick("outbound_scim", async move { job.run_batch(50).await })
                             .await;
                     }
                 }

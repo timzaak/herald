@@ -235,6 +235,7 @@ async fn consent_prelude(
     )
 )]
 pub async fn oauth_consent_probe(
+    headers: axum::http::HeaderMap,
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
@@ -397,11 +398,16 @@ pub async fn oauth_consent_probe(
     };
 
     let mut allowed_reauth_factors: Vec<String> = if mfa_required || reauth_required {
-        herald_api_auth::eic_access_gate::strong_factors(&state, &realm_id, user_id)
-            .await?
-            .into_iter()
-            .map(String::from)
-            .collect()
+        herald_api_auth::eic_access_gate::strong_factors(
+            &state,
+            &realm_id,
+            user_id,
+            Some((&headers, credential.client_app_id)),
+        )
+        .await?
+        .into_iter()
+        .map(String::from)
+        .collect()
     } else {
         vec![]
     };
@@ -479,6 +485,7 @@ async fn external_grant_memory(
     )
 )]
 pub async fn oauth_consent_decision(
+    headers: axum::http::HeaderMap,
     Path(realm_id): Path<String>,
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
@@ -506,7 +513,8 @@ pub async fn oauth_consent_decision(
         .await?
         .ok_or_else(|| ApiError::unauthorized("Session expired"))?;
     let mut code_auth_method = family.auth_method;
-    let mut strong = family.mfa_verified;
+    let strong = family.mfa_verified;
+    let mut fresh_mfa = false;
     let mut mfa_required = false;
 
     // The reauth & legal consent gates run BEFORE the state is consumed: a blocked approval must
@@ -543,9 +551,14 @@ pub async fn oauth_consent_decision(
             .await?
                 && !strong;
             if mfa_required
-                && herald_api_auth::eic_access_gate::strong_factors(&state, &realm_id, user_id)
-                    .await?
-                    .is_empty()
+                && herald_api_auth::eic_access_gate::strong_factors(
+                    &state,
+                    &realm_id,
+                    user_id,
+                    Some((&headers, credential.client_app_id)),
+                )
+                .await?
+                .is_empty()
             {
                 return Err(herald_api_auth::eic_access_gate::denied(
                     "EIC_MFA_ENROLLMENT_REQUIRED",
@@ -622,7 +635,7 @@ pub async fn oauth_consent_decision(
                 TargetOperation::SsoReauth,
             )
             .await?;
-            strong |= herald_api_auth::eic_access_gate::apply_step_up(
+            fresh_mfa = herald_api_auth::eic_access_gate::apply_step_up(
                 &state,
                 credential.family_id,
                 &meta,
@@ -710,8 +723,12 @@ pub async fn oauth_consent_decision(
         &state_data,
         Some(code_auth_method.as_str()),
     );
-    let code_value = if strong {
-        herald_api_auth::eic_access_gate::strong_code(&code_value)?
+    let code_value = if strong || fresh_mfa {
+        herald_api_auth::eic_access_gate::strong_code(
+            &code_value,
+            fresh_mfa,
+            family.auth_ceremony_at,
+        )?
     } else {
         code_value
     };

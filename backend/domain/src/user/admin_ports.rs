@@ -64,6 +64,13 @@ pub trait AdminUserRepository: Send + Sync {
         email: Option<&str>,
         nickname: Option<&str>,
         status: Option<i32>,
+        disable_attempt: Option<Uuid>,
+    ) -> impl Future<Output = UserAdminResult<()>> + Send;
+
+    fn confirm_session_revocation(
+        &self,
+        user_id: Uuid,
+        attempt: Uuid,
     ) -> impl Future<Output = UserAdminResult<()>> + Send;
 
     fn get_user_with_profile(

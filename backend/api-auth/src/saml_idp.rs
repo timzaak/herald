@@ -437,6 +437,7 @@ async fn inspect(
     state: &AppState,
     identity: &Identity,
     ctx: &TokenCredentialContext,
+    headers: &axum::http::HeaderMap,
     conn: &mut PgConnection,
     t: &Pending,
     cfg: &Sp,
@@ -446,6 +447,19 @@ async fn inspect(
         .filter(|u| u.realm_id == t.realm_id)
         .ok_or_else(|| ApiError::forbidden("Employee session required"))?;
     let r = &t.realm_id;
+    // Password login also issues CustomUserUi for the employee portal.
+    let trusted: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM client_app
+        WHERE id=$1 AND realm_id=$2 AND enabled AND is_first_party)",
+    )
+    .bind(ctx.client_app_id)
+    .bind(r)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(failure)?;
+    if !trusted {
+        return Err(ApiError::forbidden("Employee portal session required"));
+    }
     let app = state
         .service
         .client_service()
@@ -536,7 +550,10 @@ async fn inspect(
         if !mfa_required && user.password_hash.is_some() {
             allowed_reauth_factors.push(ReauthFactor::Password)
         }
-        for v in eic_access_gate::strong_factors(state, r, user.id).await? {
+        for v in
+            eic_access_gate::strong_factors(state, r, user.id, Some((headers, ctx.client_app_id)))
+                .await?
+        {
             allowed_reauth_factors.push(if v == "totp" {
                 ReauthFactor::Totp
             } else {
@@ -586,10 +603,11 @@ pub async fn probe(
     Path((r, id)): Path<(String, Uuid)>,
     Extension(identity): Extension<Identity>,
     Extension(ctx): Extension<TokenCredentialContext>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Json<SamlIdpTransactionProbeResponse>, ApiError> {
     let mut tx = state.pool.begin().await.map_err(failure)?;
     let (t, cfg) = pending(&mut tx, &r, id).await?;
-    let (mut p, hash) = inspect(&state, &identity, &ctx, &mut tx, &t, &cfg).await?;
+    let (mut p, hash) = inspect(&state, &identity, &ctx, &headers, &mut tx, &t, &cfg).await?;
     if t.probe_digest.as_ref().is_some_and(|v| v != &hash) {
         consume(&mut tx, &t, None, "expired").await?;
         tx.commit().await.map_err(failure)?;
@@ -616,6 +634,7 @@ pub async fn decide(
     Path((r, id)): Path<(String, Uuid)>,
     Extension(identity): Extension<Identity>,
     Extension(ctx): Extension<TokenCredentialContext>,
+    headers: axum::http::HeaderMap,
     Json(q): Json<SamlIdpTransactionDecisionRequest>,
 ) -> Result<Json<SamlIdpTransactionDecisionResponse>, ApiError> {
     let uid = identity
@@ -625,11 +644,20 @@ pub async fn decide(
         .id;
     let mut tx = state.pool.begin().await.map_err(failure)?;
     let (t, cfg) = pending(&mut tx, &r, id).await?;
-    let (p, hash) = inspect(&state, &identity, &ctx, &mut tx, &t, &cfg).await?;
-    if t.probe_digest.as_ref() != Some(&hash) || t.is_passive && interaction(&p) {
+    let (p, hash) = inspect(&state, &identity, &ctx, &headers, &mut tx, &t, &cfg).await?;
+    if t.probe_digest.as_ref() != Some(&hash) {
         consume(&mut tx, &t, None, "expired").await?;
         tx.commit().await.map_err(failure)?;
         return Err(stale());
+    }
+    if t.is_passive && interaction(&p) {
+        consume(&mut tx, &t, None, "passive_failed").await?;
+        let payload = form(&state, &mut tx, &t, None, vec![]).await?;
+        tx.commit().await.map_err(failure)?;
+        return Ok(Json(SamlIdpTransactionDecisionResponse {
+            status: "passive_error".into(),
+            form_post: Some(payload),
+        }));
     }
     let form_post = if q.approved {
         if p.legal_consent_required {

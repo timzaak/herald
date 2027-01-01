@@ -853,10 +853,16 @@ where
                 return Err(e);
             }
         };
-        // Update user fields (email is read-only after creation)
+        let disable_attempt = (request.status == Some(2)).then(Uuid::now_v7);
         if let Err(e) = self
             .user_repository
-            .update_user_fields(user_id, None, request.nickname.as_deref(), request.status)
+            .update_user_fields(
+                user_id,
+                None,
+                request.nickname.as_deref(),
+                request.status,
+                disable_attempt,
+            )
             .await
         {
             self.record_user_audit(
@@ -876,12 +882,9 @@ where
         // sessions. Repeating the write intentionally retries revocation if a
         // prior status update committed but the external token-store call
         // failed.
-        let new_status = request
-            .status
-            .and_then(|s| i16::try_from(s).ok())
-            .map(UserStatus::from);
+
         let mut linkage_triggered = false;
-        if matches!(new_status, Some(UserStatus::Forbidden)) {
+        if let Some(attempt) = disable_attempt {
             self.token_service
                 .revoke_user_families(&user_id.to_string())
                 .await
@@ -893,6 +896,9 @@ where
                     );
                     UserAdminError::InternalError(format!("failed to revoke sessions: {e}"))
                 })?;
+            self.user_repository
+                .confirm_session_revocation(user_id, attempt)
+                .await?;
             linkage_triggered = true;
         }
 
@@ -2283,12 +2289,16 @@ mod tests {
             self.create_calls.fetch_add(1, Ordering::SeqCst);
             Ok(Uuid::nil())
         }
+        async fn confirm_session_revocation(&self, _: Uuid, _: Uuid) -> UserAdminResult<()> {
+            Ok(())
+        }
         async fn update_user_fields(
             &self,
             user_id: Uuid,
             _email: Option<&str>,
             nickname: Option<&str>,
             status: Option<i32>,
+            _: Option<Uuid>,
         ) -> UserAdminResult<()> {
             let row = self.row.clone();
             let calls = self.update_calls.clone();

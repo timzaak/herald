@@ -715,7 +715,7 @@ pub(crate) async fn oauth_redirect(
         .set_ex(
             &format!("oauth:code:{code}"),
             if strong {
-                crate::eic_access_gate::strong_code(&record)?
+                crate::eic_access_gate::strong_code(&record, true, None)?
             } else {
                 record
             }
@@ -755,7 +755,34 @@ pub async fn issue_enterprise_browser_token(
         ));
     };
 
-    crate::eic_access_gate::enforce_issuance(state, realm_id, user_id, &client_app, strong).await?;
+    // Removal takes FOR UPDATE before committing the revocation intent. Read access
+    // in a fresh statement after acquiring the lock and hold it through minting.
+    let db_error = |_| ApiError::internal("Cannot lock enterprise application");
+    let mut tx = state.pool.begin().await.map_err(db_error)?;
+    sqlx::query("SELECT id FROM client_app WHERE id=$1 AND realm_id=$2 FOR SHARE")
+        .bind(client_app.id)
+        .bind(realm_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    let row = herald_core::infrastructure::identity_center::access_rows(
+        &mut *tx,
+        realm_id,
+        user_id,
+        Some(client_app.id),
+    )
+    .await
+    .map_err(db_error)?
+    .pop()
+    .ok_or_else(|| crate::eic_access_gate::denied("EIC_USER_DISABLED"))?;
+    if let Some(code) = row.eligibility().error_code() {
+        return Err(crate::eic_access_gate::denied(code));
+    }
+    if row.require_mfa && !strong {
+        // Denial is final. Release the connection before classifying enrollment.
+        tx.rollback().await.map_err(db_error)?;
+        return Err(crate::eic_access_gate::mfa_denial(state, realm_id, user_id, None).await);
+    }
     let auth_method = match protocol {
         EnterpriseProtocol::Ldap => herald_core::domain::authentication::AuthMethod::Ldap,
         _ => herald_core::domain::authentication::AuthMethod::Oauth,
@@ -763,9 +790,19 @@ pub async fn issue_enterprise_browser_token(
 
     let tokens = state
         .browser_token_service
-        .create_oauth_token_family(&user, &client_app, None, None, false, false, auth_method)
+        .create_oauth_token_family(
+            &user,
+            &client_app,
+            None,
+            None,
+            false,
+            false,
+            auth_method,
+            Some(chrono::Utc::now()),
+        )
         .await
         .map_err(|e| ApiError::internal(format!("create browser token failed: {e}")))?;
+    tx.commit().await.map_err(db_error)?;
     if strong {
         crate::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
     }

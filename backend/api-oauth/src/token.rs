@@ -449,6 +449,10 @@ async fn token_authorization_code(
         ));
     }
 
+    let ceremony_at = stored["mfa_fresh"]
+        .as_bool()
+        .unwrap_or(false)
+        .then(chrono::Utc::now);
     let strong = stored["mfa_verified"].as_bool().unwrap_or(false);
     if let Some(app) = &client_app
         && let Err(err) = herald_api_auth::eic_access_gate::enforce_issuance(
@@ -584,7 +588,7 @@ async fn token_authorization_code(
                     .map_err(|_| ApiError::internal("Cannot verify session"))?
                     .ok_or_else(|| ApiError::unauthorized("Session expired"))?;
                 token_service
-                    .mark_family_mfa_verified(current.family_id, Some(chrono::Utc::now()))
+                    .mark_family_mfa_verified(current.family_id, ceremony_at)
                     .await?;
             }
             // Signed after all family-write inputs are in hand; failable only on
@@ -689,8 +693,12 @@ async fn token_authorization_code(
         };
 
         if strong {
-            herald_api_auth::eic_access_gate::mark_issued_family(state, &tokens.access_token)
-                .await?;
+            herald_api_auth::eic_access_gate::mark_issued_family_at(
+                state,
+                &tokens.access_token,
+                ceremony_at,
+            )
+            .await?;
         }
         return Ok(mcp_token_response(&McpTokenResponse {
             access_token: tokens.access_token,
@@ -759,6 +767,13 @@ async fn token_authorization_code(
             openid_requested,
             phone_scope_granted,
             stored_auth_method,
+            if strong {
+                stored["inherited_ceremony"]
+                    .as_i64()
+                    .and_then(|ts| chrono::DateTime::from_timestamp(ts, 0))
+            } else {
+                Some(chrono::Utc::now())
+            },
         )
         .await
         .map_err(|error| {
@@ -767,7 +782,12 @@ async fn token_authorization_code(
         })?;
 
     if strong {
-        herald_api_auth::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
+        herald_api_auth::eic_access_gate::mark_issued_family_at(
+            state,
+            &tokens.access_token,
+            ceremony_at,
+        )
+        .await?;
     }
     // Best-effort audit after the family write — it never fails the exchange.
     if openid_requested {

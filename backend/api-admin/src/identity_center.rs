@@ -13,7 +13,7 @@ use herald_api_base::application::http::{
 };
 use herald_core::domain::{
     audit::{AuditAction, AuditTargetType},
-    authentication::{BrowserTokenService, Identity},
+    authentication::Identity,
     client::is_system_builtin_client,
     user::UserStatus,
 };
@@ -246,6 +246,7 @@ async fn finish_removal(
     action: AuditAction,
     details: Value,
 ) -> ResultApi<()> {
+    let batch = Uuid::now_v7();
     let mut revoked = Vec::new();
     for (app, users) in before {
         let after = source_users(&mut tx, a.realm_id(), app).await?;
@@ -254,6 +255,8 @@ async fn finish_removal(
                 reconcile(&mut tx, a.realm_id(), app, user)
                     .await
                     .map_err(db)?;
+                sqlx::query("INSERT INTO eic_session_revocations(batch_id,user_id,client_app_id,next_run_at) VALUES($1,$2,$3,now()+interval '30 seconds')")
+                    .bind(batch).bind(user).bind(app).execute(&mut *tx).await.map_err(db)?;
                 revoked.push((user, app));
             }
         }
@@ -272,17 +275,20 @@ async fn finish_removal(
     )
     .await?;
     tx.commit().await.map_err(db)?;
-    // Best-effort post-commit revocation: a re-run cannot recover skipped pairs (the
-    // rows are already gone), so continue on Redis errors — failures expire with the
-    // 900s access-token TTL and the audit row above records the intended pairs.
-    for (user, app) in revoked {
-        if let Err(error) = state
-            .browser_token_service
-            .revoke_user_client_families(&user.to_string(), app)
-            .await
-        {
-            tracing::error!(%error, user_id = %user, client_app_id = %app, "Post-commit session revocation failed");
-        }
+    if !revoked.is_empty() {
+        herald_core::infrastructure::identity_center::revoke_pending_sessions(
+            &state.pool,
+            &*state.browser_token_service,
+            Some(batch),
+        )
+        .await
+        .map_err(|_| {
+            ApiError::with_error_code(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "EIC_REVOCATION_PENDING",
+                "Assignment removed, session revocation queued",
+            )
+        })?;
     }
     Ok(ApiResult::no_content())
 }
@@ -717,8 +723,8 @@ pub async fn list_app_assignments(
     let r = a.realm_id();
     assignments(&state, r, id).await
 }
-async fn account(state: &AppState, r: &str, id: Uuid) -> Result<(String, i16), ApiError> {
-    sqlx::query_as("SELECT email,status FROM account WHERE realm_id=$1 AND id=$2")
+async fn account(state: &AppState, r: &str, id: Uuid) -> Result<(String, i16, bool), ApiError> {
+    sqlx::query_as("SELECT email,status,sessions_revoked FROM account WHERE realm_id=$1 AND id=$2")
         .bind(r)
         .bind(id)
         .fetch_one(&state.pool)
@@ -1005,7 +1011,7 @@ pub async fn list_user_app_assignments(
 ) -> ResultApi<UserAppAssignmentsResponse> {
     let a = authorize(&state, identity, &["users", "clients"], "view").await?;
     let r = a.realm_id();
-    let (_, st) = account(&state, r, id).await?;
+    let (_, st, _) = account(&state, r, id).await?;
     let mut apps = vec![];
     for row in access_rows(&state.pool, r, id, None)
         .await
@@ -1254,11 +1260,7 @@ async fn link_info(
         remote_user_id: x.get("remote_user_id"),
         remote_user_name: x.get("remote_user_name"),
         remote_active: x.get("remote_active"),
-        // Mirrors change_link's rejection: an in_progress task is refused by retry.
-        can_retry: (link_status.ends_with("_failed")
-            || link_status == "conflict_cancelled"
-            || outcome_unknown)
-            && task_status.as_deref() != Some("in_progress"),
+        can_retry: retryable(&link_status, task_status.as_deref(), outcome_unknown),
         can_resolve_conflict: link_status.starts_with("conflict_"),
         link_status,
         task_status,
@@ -1274,6 +1276,14 @@ async fn link_info(
         updated_at: x.get("updated_at"),
     })
 }
+fn retryable(link: &str, task: Option<&str>, unknown: bool) -> bool {
+    !matches!(task, Some("pending" | "in_progress"))
+        && (link.ends_with("_failed")
+            || link == "conflict_cancelled"
+            || unknown
+            || task == Some("superseded"))
+}
+
 async fn change_link(
     state: &AppState,
     a: &AdminIdentity,
@@ -1346,9 +1356,8 @@ async fn change_link(
                 .map_err(db)?;
             ("confirm_link", "reactivating")
         } else {
-            if (!st.ends_with("_failed") && st != "conflict_cancelled" && !unknown)
-                || l.get::<Option<&str>, _>("task_status") == Some("in_progress")
-            {
+            let task = l.get::<Option<&str>, _>("task_status");
+            if !retryable(st, task, unknown) {
                 return Err(bad());
             }
             match l.get::<Option<&str>, _>("operation") {
@@ -1448,7 +1457,7 @@ pub async fn get_user_offboarding_summary(
 ) -> ResultApi<UserOffboardingSummaryResponse> {
     let a = authorize(&state, identity, &["users", "clients"], "view").await?;
     let r = a.realm_id();
-    let (email, st) = account(&state, r, id).await?;
+    let (email, st, revoked) = account(&state, r, id).await?;
     let mut apps = vec![];
     for row in access_rows(&state.pool, r, id, None).await.map_err(db)? {
         if !row.assigned && row.link_status.is_none() {
@@ -1479,7 +1488,7 @@ pub async fn get_user_offboarding_summary(
             herald_access_status,
             outbound_scim_enabled: row.scim,
             scim_link_id: x.as_ref().map(|x| x.get("id")),
-            can_retry: unknown || st.ends_with("_failed"),
+            can_retry: retryable(&st, row.task_status.as_deref(), unknown),
             downstream_account_status: st,
             outcome_unknown: unknown,
             downstream_session_note: x
@@ -1495,7 +1504,7 @@ pub async fn get_user_offboarding_summary(
         user_id: id,
         email,
         user_status: UserStatus::from(st),
-        herald_sessions_revoked: st == 2,
+        herald_sessions_revoked: st == 2 && revoked,
         apps,
     }))
 }
@@ -1522,12 +1531,12 @@ async fn preview(
     if st != 2 {
         return Err(conflict("EIC_USER_NOT_DISABLED"));
     }
-    let rows = sqlx::query("SELECT c.id,c.client_id,c.name,c.assignment_required,COALESCE(cfg.enabled,false) scim,
+    let rows = sqlx::query("SELECT c.id,c.client_id,c.name,c.enabled,c.assignment_required,COALESCE(cfg.enabled,false) scim,
         COALESCE(sp.enabled,false) saml,l.remote_user_id
         FROM client_app c LEFT JOIN eic_scim_outbound_configs cfg ON cfg.client_app_id=c.id LEFT JOIN
         eic_saml_sp_apps sp ON sp.client_app_id=c.id LEFT JOIN eic_scim_user_links l ON
         l.client_app_id=c.id AND l.user_id=$2
-        WHERE c.realm_id=$1 AND c.enabled AND EXISTS(SELECT 1
+        WHERE c.realm_id=$1 AND (c.enabled OR l.id IS NOT NULL) AND EXISTS(SELECT 1
         FROM eic_assignment_sources s
         WHERE s.realm_id=c.realm_id AND s.client_app_id=c.id AND s.user_id=$2)
         ORDER BY c.id
@@ -1542,7 +1551,9 @@ async fn preview(
         let app = x.get("id");
         let scim = x.get("scim");
         let remote: Option<String> = x.get("remote_user_id");
-        let action = if !scim {
+        let action = if !x.get::<bool, _>("enabled") && !scim {
+            "app_disabled"
+        } else if !scim {
             "immediate_access"
         } else if remote.is_some() {
             "scim_reactivate_required"
@@ -1680,7 +1691,11 @@ pub(crate) async fn restore(
     Ok(Some(UserRestoreResponse {
         user_id: id,
         status: UserStatus::Normal,
-        immediate_ready_app_count: p.retained_apps.len().saturating_sub(scim),
+        immediate_ready_app_count: p
+            .retained_apps
+            .iter()
+            .filter(|item| item.restore_action == "immediate_access")
+            .count(),
         scim_reactivating_app_count: scim,
     }))
 }
