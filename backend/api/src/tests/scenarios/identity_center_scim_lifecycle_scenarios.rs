@@ -1,4 +1,4 @@
-// US-ESI-006 场景 1 仅作返岗语义对照。restore_requires、partial_offboarding、first_provision、self_delete 测试 Realm 账号。
+// US-ESI-006 场景 1 仅作返岗语义对照。restore_requires、partial_offboarding、first_provision、self_delete、disabled_app 测试 Realm 账号。
 // US-ESI-005 描述入站同步。出站 only_confirmed、lost_create、conflict_requires、credential_failure 无直接对应。
 // late_creation、reassignment_during、last_attempt、put_fallback、reenable_repairs 同属未覆盖的出站 SCIM 场景。
 
@@ -934,4 +934,120 @@ async fn self_delete_preserves_the_remote_target_for_deactivation(ctx: &mut Sche
         .unwrap();
     let target:(String,String)=sqlx::query_as("SELECT l.remote_user_id,t.operation FROM eic_scim_user_links l JOIN eic_scim_outbound_tasks t ON t.link_id=l.id AND t.intent_version=l.intent_version WHERE NOT l.desired_active AND t.status='pending'").fetch_one(&ctx.app_state.pool).await.unwrap();
     assert_eq!(target, ("employee".into(), "deactivate".into()));
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn self_delete_only_compensates_possible_remote_writes(ctx: &mut SchemaTestContext) {
+    use herald_core::domain::user::UserRepository;
+    let f = Fixture::new(ctx).await;
+    let server = MockServer::start().await;
+    configure(ctx, &f, &server).await;
+    f.assign(ctx).await;
+    for (i, task, unknown) in [(1, "in_progress", false), (2, "pending", true)] {
+        let (_, uid) = crate::tests::helpers::auth_helpers::create_admin_session_with_user(
+            ctx,
+            &format!("employee{i}@example.com"),
+            1800,
+        )
+        .await;
+        call(
+            ctx,
+            &f.admin,
+            "POST",
+            &format!("{}/assignments", f.base),
+            json!({"userIds":[uid]}),
+            200,
+        )
+        .await;
+        sqlx::query("UPDATE eic_scim_outbound_tasks SET status=$2,outcome_unknown=$3 WHERE user_id=$1::uuid")
+            .bind(&uid).bind(task).bind(unknown).execute(&ctx.app_state.pool).await.unwrap();
+        ctx.app_state
+            .user_repository
+            .anonymize_user_for_deletion(&ctx._realm_id, uid.parse().unwrap())
+            .await
+            .unwrap();
+    }
+    ctx.app_state
+        .user_repository
+        .anonymize_user_for_deletion(&ctx._realm_id, f.uid.parse().unwrap())
+        .await
+        .unwrap();
+    let rows: Vec<(String, Option<String>, Option<bool>)> = sqlx::query_as(
+        "SELECT l.link_status,t.operation,t.outcome_unknown FROM eic_scim_user_links l
+         LEFT JOIN eic_scim_outbound_tasks t ON t.link_id=l.id AND t.intent_version=l.intent_version
+         ORDER BY (l.user_id=$1::uuid) DESC",
+    )
+    .bind(&f.uid)
+    .fetch_all(&ctx.app_state.pool)
+    .await
+    .unwrap();
+    assert_eq!(rows[0], ("deactivated".into(), None, None));
+    assert_eq!(rows.len(), 3);
+    for row in &rows[1..] {
+        assert_eq!(
+            *row,
+            ("deactivating".into(), Some("deactivate".into()), Some(true))
+        );
+    }
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn disabled_app_with_paused_scim_is_retained_but_not_immediately_ready(
+    ctx: &mut SchemaTestContext,
+) {
+    let f = Fixture::new(ctx).await;
+    let server = MockServer::start().await;
+    let url = configure(ctx, &f, &server).await;
+    f.assign(ctx).await;
+    call(
+        ctx,
+        &f.admin,
+        "PUT",
+        &format!("/api/users/{}", f.uid),
+        json!({"status":"forbidden"}),
+        200,
+    )
+    .await;
+    call(
+        ctx,
+        &f.admin,
+        "PUT",
+        &url,
+        json!({"enabled":false,"baseUrl":server.uri()}),
+        200,
+    )
+    .await;
+    call(
+        ctx,
+        &f.admin,
+        "PUT",
+        &format!("/api/client/{}", f.app),
+        json!({"enabled":false}),
+        200,
+    )
+    .await;
+    let restore = format!("{ROOT}/users/{}/restore", f.uid);
+    let preview = call(
+        ctx,
+        &f.admin,
+        "GET",
+        &format!("{restore}-preview"),
+        Value::Null,
+        200,
+    )
+    .await;
+    assert_eq!(preview["retainedApps"][0]["restoreAction"], "app_disabled");
+    let result = call(
+        ctx,
+        &f.admin,
+        "POST",
+        &restore,
+        json!({"previewVersion":preview["previewVersion"],"confirmed":true}),
+        200,
+    )
+    .await;
+    assert_eq!(result["immediateReadyAppCount"], 0);
+    assert_eq!(result["scimReactivatingAppCount"], 0);
 }

@@ -559,22 +559,39 @@ impl UserRepository for PostgresUserRepository {
         acc_model.updated_at = Set(now.into());
         acc_model.update(&txn).await?;
 
-        // Self-deletion retains the account tombstone. Queue compensation before
-        // releasing its lock, including creates whose remote id is not known yet.
+        // Lock links before tasks as in reconcile. Preserve uncertainty when a
+        // creator has already claimed the task but has not recorded a remote id.
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "SELECT id FROM eic_scim_user_links
+             WHERE realm_id=$1 AND user_id=$2 AND desired_active FOR UPDATE",
+            [realm_id.into(), user_id.into()],
+        ))
+        .await?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE eic_scim_outbound_tasks t SET status='superseded',updated_at=now(),
+                outcome_unknown=t.outcome_unknown OR t.status='in_progress'
+            FROM eic_scim_user_links l WHERE l.realm_id=$1 AND l.user_id=$2 AND l.desired_active
+                AND t.link_id=l.id AND t.status IN ('pending','in_progress')",
+            [realm_id.into(), user_id.into()],
+        ))
+        .await?;
         txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "WITH links AS (
-                UPDATE eic_scim_user_links SET desired_active=false,intent_version=intent_version+1,
-                    link_status='deactivating',downstream_session_note='unverified_independent_session',updated_at=now()
+                UPDATE eic_scim_user_links l SET desired_active=false,intent_version=intent_version+1,
+                    link_status=CASE WHEN remote_user_id IS NOT NULL OR COALESCE((
+                        SELECT outcome_unknown FROM eic_scim_outbound_tasks
+                        WHERE link_id=l.id AND intent_version=l.intent_version
+                        ORDER BY created_at DESC,id DESC LIMIT 1
+                    ),false) THEN 'deactivating' ELSE 'deactivated' END,
+                    downstream_session_note='unverified_independent_session',updated_at=now()
                 WHERE realm_id=$1 AND user_id=$2 AND desired_active RETURNING *
-            ), cancelled AS (
-                UPDATE eic_scim_outbound_tasks t SET status='superseded',updated_at=now()
-                FROM links l WHERE t.link_id=l.id AND t.status IN ('pending','in_progress')
-                RETURNING t.link_id
             )
             INSERT INTO eic_scim_outbound_tasks(realm_id,client_app_id,user_id,link_id,operation,intent_version,status,outcome_unknown)
-            SELECT l.realm_id,l.client_app_id,l.user_id,l.id,'deactivate',l.intent_version,'pending',l.remote_user_id IS NULL
-            FROM links l LEFT JOIN cancelled c ON c.link_id=l.id",
+            SELECT realm_id,client_app_id,user_id,id,'deactivate',intent_version,'pending',remote_user_id IS NULL
+            FROM links WHERE link_status='deactivating'",
             [realm_id.into(), user_id.into()],
         )).await?;
 

@@ -402,8 +402,7 @@ pub async fn oauth_consent_probe(
             &state,
             &realm_id,
             user_id,
-            &headers,
-            Some(credential.client_app_id),
+            Some((&headers, credential.client_app_id)),
         )
         .await?
         .into_iter()
@@ -556,8 +555,7 @@ pub async fn oauth_consent_decision(
                     &state,
                     &realm_id,
                     user_id,
-                    &headers,
-                    Some(credential.client_app_id),
+                    Some((&headers, credential.client_app_id)),
                 )
                 .await?
                 .is_empty()

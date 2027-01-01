@@ -206,14 +206,23 @@ pub async fn revoke_pending_sessions(
     batch: Option<Uuid>,
 ) -> anyhow::Result<()> {
     let mut tx = pool.begin().await?;
-    let rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-        "SELECT id,user_id,client_app_id FROM eic_session_revocations
-        WHERE ($1::uuid IS NULL AND next_run_at<=now()) OR batch_id=$1
-        ORDER BY next_run_at,id LIMIT CASE WHEN $1 IS NULL THEN 50 END FOR UPDATE SKIP LOCKED",
-    )
-    .bind(batch)
-    .fetch_all(&mut *tx)
-    .await?;
+    let rows: Vec<(Uuid, Uuid, Uuid)> = if let Some(batch) = batch {
+        // A synchronous 204 must include rows already claimed by the sweeper.
+        sqlx::query_as(
+            "SELECT id,user_id,client_app_id FROM eic_session_revocations
+            WHERE batch_id=$1 ORDER BY next_run_at,id FOR UPDATE",
+        )
+        .bind(batch)
+        .fetch_all(&mut *tx)
+        .await?
+    } else {
+        sqlx::query_as(
+            "SELECT id,user_id,client_app_id FROM eic_session_revocations
+            WHERE next_run_at<=now() ORDER BY next_run_at,id LIMIT 50 FOR UPDATE SKIP LOCKED",
+        )
+        .fetch_all(&mut *tx)
+        .await?
+    };
     let mut failed = false;
     for (id, user, app) in rows {
         if let Err(error) = tokens

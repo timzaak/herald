@@ -64,6 +64,7 @@ pub async fn device_confirm(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
     Extension(credential): Extension<TokenCredentialContext>,
+    headers: axum::http::HeaderMap,
     Json(payload): Json<DeviceConfirmRequest>,
 ) -> Result<Json<DeviceConfirmResponse>, ApiError> {
     if identity.realm_id() != realm_id {
@@ -141,14 +142,13 @@ pub async fn device_confirm(
                     .await?;
                     mfa_required = require_mfa && !strong;
                     if mfa_required && payload.reauth_token.is_none() {
-                        herald_api_auth::eic_access_gate::enforce_issuance_prechecked(
+                        return Err(herald_api_auth::eic_access_gate::mfa_denial(
                             &state,
                             &realm_id,
                             user.id,
-                            strong,
-                            require_mfa,
+                            Some((&headers, credential.client_app_id)),
                         )
-                        .await?;
+                        .await);
                     }
                     reauth_required = mfa_required ||
                         !herald_api_base::application::http::auth::util::client_allows_session_auth_method(

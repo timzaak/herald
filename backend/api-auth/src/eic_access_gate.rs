@@ -50,20 +50,30 @@ pub async fn strong_factors(
     state: &AppState,
     realm: &str,
     user: Uuid,
-    headers: &axum::http::HeaderMap,
-    client: Option<Uuid>,
+    source: Option<(&axum::http::HeaderMap, Uuid)>,
 ) -> Result<Vec<&'static str>, ApiError> {
-    let rp = crate::reauth::reauth_probe_rp(state, realm, headers, client).await?;
+    let (rp, realm_wide) = if let Some((headers, client)) = source {
+        (
+            crate::reauth::reauth_probe_rp(state, realm, headers, Some(client)).await?,
+            false,
+        )
+    } else {
+        (
+            None,
+            crate::passkey_rp::is_passkey_enabled(state, realm).await?,
+        )
+    };
     let (totp, passkey): (bool, bool) = sqlx::query_as(
         "SELECT EXISTS(SELECT 1
         FROM user_totp_config
         WHERE user_id=$2 AND enabled),EXISTS(SELECT 1
         FROM user_passkey_credential
-        WHERE realm_id=$1 AND user_id=$2 AND rp_id=$3)",
+        WHERE realm_id=$1 AND user_id=$2 AND ($4 OR rp_id=$3))",
     )
     .bind(realm)
     .bind(user)
     .bind(rp.map(|p| p.id))
+    .bind(realm_wide)
     .fetch_one(&state.pool)
     .await
     .map_err(|_| ApiError::internal("Cannot verify enrollment"))?;
@@ -85,30 +95,23 @@ pub async fn enforce_issuance(
     strong: bool,
 ) -> Result<(), ApiError> {
     let require_mfa = enforce_client_app_access(state, realm, user, app).await?;
-    enforce_issuance_prechecked(state, realm, user, strong, require_mfa).await
+    if require_mfa && !strong {
+        return Err(mfa_denial(state, realm, user, None).await);
+    }
+    Ok(())
 }
 
-/// [`enforce_issuance`] variant for callers already holding `require_mfa` from [`enforce_client_app_access`].
-pub async fn enforce_issuance_prechecked(
+pub async fn mfa_denial(
     state: &AppState,
     realm: &str,
     user: Uuid,
-    strong: bool,
-    require_mfa: bool,
-) -> Result<(), ApiError> {
-    if require_mfa && !strong {
-        return Err(denied(
-            if strong_factors(state, realm, user, &axum::http::HeaderMap::new(), None)
-                .await?
-                .is_empty()
-            {
-                "EIC_MFA_ENROLLMENT_REQUIRED"
-            } else {
-                "EIC_MFA_STEP_UP_REQUIRED"
-            },
-        ));
+    source: Option<(&axum::http::HeaderMap, Uuid)>,
+) -> ApiError {
+    match strong_factors(state, realm, user, source).await {
+        Err(error) => error,
+        Ok(factors) if factors.is_empty() => denied("EIC_MFA_ENROLLMENT_REQUIRED"),
+        Ok(_) => denied("EIC_MFA_STEP_UP_REQUIRED"),
     }
-    Ok(())
 }
 
 pub async fn mark_issued_family(state: &AppState, token: &str) -> Result<(), ApiError> {

@@ -286,14 +286,13 @@ pub async fn switch_client(
             .await?;
     let mfa_required = require_mfa && !strong;
     if mfa_required && request.reauth_token.is_none() {
-        crate::eic_access_gate::enforce_issuance_prechecked(
+        return Err(crate::eic_access_gate::mfa_denial(
             &state,
             &user.realm_id,
             user.id,
-            strong,
-            require_mfa,
+            Some((&headers, context.client_app_id)),
         )
-        .await?;
+        .await);
     }
     // US-SP-008: check whether the current session's auth_method satisfies the target
     // app's phone_policy. If not, require a valid `sso_reauth` ticket without revoking

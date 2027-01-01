@@ -1,6 +1,6 @@
 // US-ESI-009 场景 1 对应 directory_and_social 的组织 LDAP 登录分支，社交登录无直接对应。
 // US-ESI-006 场景 1 仅作权限隔离对照。union_preserves、direct_login、failed_epoch_bumps 测试应用分配而非组织目录。
-// weak_reauth、device_confirmation、tenant_boundary、enterprise_issuance 在该故事集无直接对应。
+// weak_reauth、device_confirmation、tenant_boundary、enterprise_issuance、enterprise_mfa、synchronous_revocation 在该故事集无直接对应。
 
 use crate::tests::helpers::{
     auth_helpers::{create_admin_session_with_role, create_admin_session_with_user},
@@ -424,7 +424,18 @@ async fn device_confirmation_can_retry_step_up_and_reuse_strong_session(
     .execute(&ctx.app_state.pool)
     .await
     .unwrap();
-    sqlx::query("INSERT INTO user_totp_config(id,user_id,realm_id,secret_hash,enabled,created_at,updated_at) VALUES(uuidv7(),$1::uuid,$2,'fixture',true,now(),now())").bind(&f.uid).bind(r).execute(&ctx.app_state.pool).await.unwrap();
+    unsafe {
+        std::env::set_var("RP_ID", "localhost");
+        std::env::set_var("RP_ORIGIN", "https://localhost");
+    }
+    crate::tests::helpers::passkey_flow_helpers::setup_realm_passkey_config(ctx, r, true).await;
+    sqlx::query("UPDATE client_app SET allowed_origins=$2 WHERE id=$1::uuid")
+        .bind(&ctx._client_app_id)
+        .bind(json!(["https://portal.example"]))
+        .execute(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO user_passkey_credential(user_id,realm_id,rp_id,credential_id,credential_public_key) VALUES($1::uuid,$2,'portal.example','id','key')").bind(&f.uid).bind(r).execute(&ctx.app_state.pool).await.unwrap();
     let path = format!("/api/device/{r}/confirm");
     for first in [true, false] {
         let auth: Value = response_json(device_authorize(ctx, r, "managed-app").await).await;
@@ -438,13 +449,23 @@ async fn device_confirmation_can_retry_step_up_and_reuse_strong_session(
         if first {
             assert_eq!(
                 call(ctx, &f.token, "POST", &path, body.clone(), 403).await["code"],
-                "EIC_MFA_STEP_UP_REQUIRED"
+                "EIC_MFA_ENROLLMENT_REQUIRED"
             );
+            let req = Request::post(&path)
+                .header("authorization", format!("Bearer {}", f.token))
+                .header("origin", "https://portal.example")
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let response = ctx.create_unified_test_router().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), 403);
+            let error: Value = response_json(response).await;
+            assert_eq!(error["code"], "EIC_MFA_STEP_UP_REQUIRED");
             body["reauthToken"] = ctx
                 .app_state
                 .reauth_store
                 .issue(ReauthResult {
-                    factor: ReauthFactor::Totp,
+                    factor: ReauthFactor::Passkey,
                     verified_at: chrono::Utc::now(),
                     realm_id: r.clone(),
                     client_app_id: ctx._client_app_id.parse().unwrap(),
@@ -812,4 +833,66 @@ async fn enterprise_issuance_waits_for_removal_before_reading_access(ctx: &mut S
     );
     tx.commit().await.unwrap();
     assert!(issue.await.is_err());
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn enterprise_mfa_denial_needs_only_one_connection(ctx: &mut SchemaTestContext) {
+    use herald_core::domain::enterprise_identity::EnterpriseProtocol;
+    let f = Fixture::new(ctx).await;
+    f.assign(ctx).await;
+    let mut state = (*ctx.app_state).clone();
+    state.pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*state.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    sqlx::query("UPDATE client_app SET require_mfa=true WHERE id=$1::uuid")
+        .bind(&f.app)
+        .execute(&state.pool)
+        .await
+        .unwrap();
+    let issue = herald_api_auth::enterprise_pending::issue_enterprise_browser_token(
+        &state,
+        &ctx._realm_id,
+        f.uid.parse().unwrap(),
+        Some("managed-app"),
+        EnterpriseProtocol::Ldap,
+        false,
+    );
+    let error = tokio::time::timeout(std::time::Duration::from_secs(3), issue)
+        .await
+        .unwrap()
+        .err()
+        .unwrap();
+    assert_eq!(error.status(), 403);
+}
+
+#[test_context(SchemaTestContext)]
+#[tokio::test]
+async fn synchronous_revocation_cannot_skip_a_worker_claim(ctx: &mut SchemaTestContext) {
+    use herald_core::infrastructure::identity_center::revoke_pending_sessions;
+    let state = &ctx.app_state;
+    let batch:uuid::Uuid=sqlx::query_scalar("INSERT INTO eic_session_revocations(batch_id,user_id,client_app_id) VALUES(uuidv7(),uuidv7(),uuidv7()) RETURNING batch_id").fetch_one(&state.pool).await.unwrap();
+    let mut worker = state.pool.begin().await.unwrap();
+    sqlx::query("SELECT id FROM eic_session_revocations FOR UPDATE")
+        .execute(&mut *worker)
+        .await
+        .unwrap();
+    let revoke = revoke_pending_sessions(&state.pool, &*state.browser_token_service, Some(batch));
+    tokio::pin!(revoke);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(300), &mut revoke)
+            .await
+            .is_err()
+    );
+    worker.rollback().await.unwrap();
+    revoke.await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM eic_session_revocations")
+            .fetch_one(&state.pool)
+            .await
+            .unwrap(),
+        0
+    );
 }

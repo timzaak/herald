@@ -551,7 +551,7 @@ async fn inspect(
             allowed_reauth_factors.push(ReauthFactor::Password)
         }
         for v in
-            eic_access_gate::strong_factors(state, r, user.id, headers, Some(ctx.client_app_id))
+            eic_access_gate::strong_factors(state, r, user.id, Some((headers, ctx.client_app_id)))
                 .await?
         {
             allowed_reauth_factors.push(if v == "totp" {

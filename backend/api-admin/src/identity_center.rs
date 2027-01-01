@@ -1531,7 +1531,7 @@ async fn preview(
     if st != 2 {
         return Err(conflict("EIC_USER_NOT_DISABLED"));
     }
-    let rows = sqlx::query("SELECT c.id,c.client_id,c.name,c.assignment_required,COALESCE(cfg.enabled,false) scim,
+    let rows = sqlx::query("SELECT c.id,c.client_id,c.name,c.enabled,c.assignment_required,COALESCE(cfg.enabled,false) scim,
         COALESCE(sp.enabled,false) saml,l.remote_user_id
         FROM client_app c LEFT JOIN eic_scim_outbound_configs cfg ON cfg.client_app_id=c.id LEFT JOIN
         eic_saml_sp_apps sp ON sp.client_app_id=c.id LEFT JOIN eic_scim_user_links l ON
@@ -1551,7 +1551,9 @@ async fn preview(
         let app = x.get("id");
         let scim = x.get("scim");
         let remote: Option<String> = x.get("remote_user_id");
-        let action = if !scim {
+        let action = if !x.get::<bool, _>("enabled") && !scim {
+            "app_disabled"
+        } else if !scim {
             "immediate_access"
         } else if remote.is_some() {
             "scim_reactivate_required"
@@ -1689,7 +1691,11 @@ pub(crate) async fn restore(
     Ok(Some(UserRestoreResponse {
         user_id: id,
         status: UserStatus::Normal,
-        immediate_ready_app_count: p.retained_apps.len().saturating_sub(scim),
+        immediate_ready_app_count: p
+            .retained_apps
+            .iter()
+            .filter(|item| item.restore_action == "immediate_access")
+            .count(),
         scim_reactivating_app_count: scim,
     }))
 }

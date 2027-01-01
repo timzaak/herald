@@ -778,14 +778,11 @@ pub async fn issue_enterprise_browser_token(
     if let Some(code) = row.eligibility().error_code() {
         return Err(crate::eic_access_gate::denied(code));
     }
-    crate::eic_access_gate::enforce_issuance_prechecked(
-        state,
-        realm_id,
-        user_id,
-        strong,
-        row.require_mfa,
-    )
-    .await?;
+    if row.require_mfa && !strong {
+        // Denial is final. Release the connection before classifying enrollment.
+        tx.rollback().await.map_err(db_error)?;
+        return Err(crate::eic_access_gate::mfa_denial(state, realm_id, user_id, None).await);
+    }
     let auth_method = match protocol {
         EnterpriseProtocol::Ldap => herald_core::domain::authentication::AuthMethod::Ldap,
         _ => herald_core::domain::authentication::AuthMethod::Oauth,
