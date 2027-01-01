@@ -39,6 +39,8 @@ impl AppAccess {
 }
 
 /// One row per app: assignments, the current intent and its latest task (terminal tasks included).
+/// An account counts as active while not Forbidden/Deleted — WaitVerified (0) stays usable
+/// because social/OAuth logins proceed before email verification completes.
 pub async fn access_rows(
     pool: &PgPool,
     realm: &str,
@@ -46,7 +48,7 @@ pub async fn access_rows(
     app: Option<Uuid>,
 ) -> Result<Vec<AppAccess>, sqlx::Error> {
     sqlx::query_as(r#"SELECT c.id,c.client_id,c.name,c.description,c.icon_url,c.login_url,c.enabled,c.require_mfa,c.assignment_required,
-        a.status=1 active,COALESCE(sp.enabled,false) saml,COALESCE(cfg.enabled,false) scim,
+        a.status IN (0,1) active,COALESCE(sp.enabled,false) saml,COALESCE(cfg.enabled,false) scim,
         EXISTS(SELECT 1 FROM eic_assignment_sources s WHERE s.realm_id=c.realm_id AND s.client_app_id=c.id AND s.user_id=a.id) assigned,
         COALESCE(l.desired_active,false) desired_active,l.link_status,l.id link_id,t.status task_status,COALESCE(t.outcome_unknown,false) outcome_unknown
         FROM client_app c JOIN account a ON a.realm_id=c.realm_id AND a.id=$2
@@ -83,7 +85,7 @@ pub async fn reconcile(
     // disable/assignment changes under READ COMMITTED and mint an intent opposite
     // to reality (e.g. provisioning a just-disabled account, which can never terminate).
     let (assigned, enabled): (bool, bool) = sqlx::query_as(
-        "SELECT a.status=1 AND EXISTS(SELECT 1
+        "SELECT a.status IN (0,1) AND EXISTS(SELECT 1
         FROM eic_assignment_sources
         WHERE realm_id=$1 AND client_app_id=$2 AND user_id=$3), EXISTS(SELECT 1
         FROM eic_scim_outbound_configs

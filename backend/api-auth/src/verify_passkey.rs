@@ -525,13 +525,13 @@ async fn finish_login(
     }
 
     let user = state.user_repository.get_user_by_id(user_id).await?;
-    crate::eic_access_gate::enforce_issuance(state, &user.realm_id, user.id, &client_app, true)
-        .await?;
     // Disabled/soft-deleted accounts must not complete login or even receive a consent-restricted
     // session. WaitVerified still passes so email verification can continue.
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled"));
     }
+    crate::eic_access_gate::enforce_issuance(state, &user.realm_id, user.id, &client_app, true)
+        .await?;
     if let Some(link) = pending_ldap_link {
         crate::ldap_login::persist_pending_ldap_link(state, &login_state.realm_id, link, user_id)
             .await?;

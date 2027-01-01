@@ -461,7 +461,7 @@ async fn inspect(
     let account = sqlx::query(
         "SELECT a.email,a.email_verified,p.nickname
         FROM account a LEFT JOIN profile p ON p.id=a.id AND p.realm_id=a.realm_id
-        WHERE a.realm_id=$1 AND a.id=$2 AND a.status=1 FOR SHARE OF a",
+        WHERE a.realm_id=$1 AND a.id=$2 AND a.status IN (0,1) FOR SHARE OF a",
     )
     .bind(r)
     .bind(user.id)

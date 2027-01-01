@@ -425,11 +425,11 @@ pub async fn handle_verify_totp(
         .await?;
 
     let user = state.user_repository.get_user_by_id(user_id).await?;
-    crate::eic_access_gate::enforce_issuance(&state, &user.realm_id, user.id, &client_app, true)
-        .await?;
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled".to_string()));
     }
+    crate::eic_access_gate::enforce_issuance(&state, &user.realm_id, user.id, &client_app, true)
+        .await?;
 
     if temp_session.flow == "enterprise" {
         use crate::enterprise_pending::EnterpriseCompletion;
