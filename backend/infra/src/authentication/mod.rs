@@ -85,7 +85,18 @@ local function browser_token_refresh(keys, args)
     return 'INVALID'
   end
   redis.call('SET', keys[1], cjson.encode(current), 'KEEPTTL')
-  redis.call('SETEX', keys[3], args[3], args[4])
+  -- Step-up may have completed since the Rust caller read the family.
+  local access = args[4]
+  if family.mfa_verified then
+    local record = cjson.decode(access)
+    -- cjson re-encodes a decoded empty table as {} (serde rejects that for a set).
+    if next(record.allowed_scopes or {}) == nil then
+      record.allowed_scopes = cjson.empty_array
+    end
+    record.mfa_verified = true
+    access = cjson.encode(record)
+  end
+  redis.call('SETEX', keys[3], args[3], access)
   redis.call('SETEX', keys[4], args[5], args[6])
   table.insert(family.access_digests, args[7])
   table.insert(family.refresh_digests, args[2])
@@ -195,7 +206,18 @@ local function browser_token_refresh_mcp(keys, args)
     return 'INVALID'
   end
   redis.call('SET', keys[1], cjson.encode(current), 'KEEPTTL')
-  redis.call('SETEX', keys[3], args[3], args[4])
+  -- Step-up may have completed since the Rust caller read the family.
+  local access = args[4]
+  if family.mfa_verified then
+    local record = cjson.decode(access)
+    -- cjson re-encodes a decoded empty table as {} (serde rejects that for a set).
+    if next(record.allowed_scopes or {}) == nil then
+      record.allowed_scopes = cjson.empty_array
+    end
+    record.mfa_verified = true
+    access = cjson.encode(record)
+  end
+  redis.call('SETEX', keys[3], args[3], access)
   redis.call('SETEX', keys[4], args[5], args[6])
   table.insert(family.access_digests, args[7])
   table.insert(family.refresh_digests, args[2])
@@ -218,7 +240,7 @@ if result.consumed then return 'CONSUMED' end
 if result.target_operation ~= args[4] then return 'TARGET_MISMATCH' end
 result.consumed = true
 redis.call('SET', keys[1], cjson.encode(result), 'KEEPTTL')
-return 'OK'
+return cjson.encode(result)
 end
 
 -- Atomic epoch bump + kept-family advance for revoke_user_families_except:
@@ -265,6 +287,36 @@ redis.register_function('browser_token_refresh_mcp', browser_token_refresh_mcp)
 redis.register_function('browser_token_create_family_external', browser_token_create_family_external)
 redis.register_function('browser_token_refresh_mcp_external', browser_token_refresh_mcp_external)
 redis.register_function('revoke_user_families_except', revoke_user_families_except)
+local function mark_mfa(keys,args)
+ local raw=redis.call('GET',keys[1])
+ if not raw then return 0 end
+ local f=cjson.decode(raw)
+ if f.revoked then return 0 end
+ f.mfa_verified=true
+ redis.call('SET',keys[1],cjson.encode(f),'KEEPTTL')
+ for _,d in ipairs(f.access_digests or {}) do
+  local key='bt:at:'..d
+  local v=redis.call('GET',key)
+  if v then
+   local at=cjson.decode(v)
+   -- cjson re-encodes a decoded empty table as {} (serde rejects that for a set).
+   if next(at.allowed_scopes or {}) == nil then
+    at.allowed_scopes=cjson.empty_array
+   end
+   at.mfa_verified=true
+   redis.call('SET',key,cjson.encode(at),'KEEPTTL')
+  end
+ end
+ local meta=redis.call('GET',keys[2])
+ if meta then
+  local m=cjson.decode(meta)
+  if args[1] ~= '' then m.auth_ceremony_at=tonumber(args[1]) end
+  m.mfa_verified=true
+  redis.call('SET',keys[2],cjson.encode(m),'KEEPTTL')
+ end
+ return 1
+end
+redis.register_function('mark_mfa',mark_mfa)
 redis.register_function('reauth_consume', reauth_consume)
 "#;
 
@@ -321,7 +373,45 @@ pub struct McpFamilyContext {
     pub cimd_client_id: Option<String>,
     pub auth_method: AuthMethod,
     pub user_epoch: u64,
+    pub user_client_epoch: u64,
+    pub mfa_verified: bool,
     pub client_epoch: u64,
+}
+
+/// Epochs minted at issuance; supersession compares them against the epochs
+/// live at check time, uniformly across record types.
+trait RevocationMintedEpochs {
+    fn minted_epochs(&self) -> (u64, u64, u64);
+}
+
+impl RevocationMintedEpochs for BrowserTokenFamilyData {
+    fn minted_epochs(&self) -> (u64, u64, u64) {
+        (self.user_epoch, self.client_epoch, self.user_client_epoch)
+    }
+}
+
+impl RevocationMintedEpochs for McpFamilyContext {
+    fn minted_epochs(&self) -> (u64, u64, u64) {
+        (self.user_epoch, self.client_epoch, self.user_client_epoch)
+    }
+}
+
+impl<T: RevocationMintedEpochs> RevocationMintedEpochs for &T {
+    fn minted_epochs(&self) -> (u64, u64, u64) {
+        (**self).minted_epochs()
+    }
+}
+
+impl RevocationMintedEpochs for BrowserAccessTokenData {
+    fn minted_epochs(&self) -> (u64, u64, u64) {
+        (self.user_epoch, self.client_epoch, self.user_client_epoch)
+    }
+}
+
+fn epochs_superseded(cur: (u64, u64, u64), minted: &impl RevocationMintedEpochs) -> bool {
+    let (cur_user_epoch, cur_client_epoch, cur_uc) = cur;
+    let (user_epoch, client_epoch, user_client_epoch) = minted.minted_epochs();
+    cur_uc > user_client_epoch || cur_user_epoch > user_epoch || cur_client_epoch > client_epoch
 }
 
 fn browser_token_digest(token: &str) -> String {
@@ -503,7 +593,7 @@ impl RedisReauthStore {
         client_app_id: Uuid,
         user_id: &str,
         target: TargetOperation,
-    ) -> Result<Result<(), ReauthConsumeError>, CoreError> {
+    ) -> Result<Result<ReauthResult, ReauthConsumeError>, CoreError> {
         let mut connection = self.manager.get().await.map_err(|error| {
             CoreError::InternalServerError(format!("Redis connection error: {error}"))
         })?;
@@ -518,7 +608,7 @@ impl RedisReauthStore {
             .query_async(&mut connection)
             .await?;
         Ok(match result.as_str() {
-            "OK" => Ok(()),
+            json if json.starts_with('{') => Ok(serde_json::from_str(json)?),
             "CONSUMED" => Err(ReauthConsumeError::Consumed),
             "TARGET_MISMATCH" => Err(ReauthConsumeError::TargetMismatch),
             _ => Err(ReauthConsumeError::Invalid),
@@ -561,6 +651,10 @@ struct BrowserTokenFamilyData {
     #[serde(default)]
     user_epoch: u64,
     #[serde(default)]
+    user_client_epoch: u64,
+    #[serde(default)]
+    mfa_verified: bool,
+    #[serde(default)]
     client_epoch: u64,
     absolute_expires_at_ts: i64,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -589,6 +683,8 @@ struct BrowserTokenFamilyMeta {
     /// `None` for non-ceremony issuances (device grant, or legacy records).
     #[serde(default)]
     auth_ceremony_at: Option<i64>,
+    #[serde(default)]
+    mfa_verified: bool,
 }
 
 pub struct RedisBrowserTokenService {
@@ -676,10 +772,11 @@ impl RedisBrowserTokenService {
         connection: &mut redis::aio::ConnectionManager,
         user_id: &str,
         client_app_id: Uuid,
-    ) -> Result<(u64, u64), CoreError> {
+    ) -> Result<(u64, u64, u64), CoreError> {
         let keys = [
             browser_user_epoch_key(user_id),
             browser_client_epoch_key(client_app_id),
+            format!("bt:uc_epoch:{user_id}:{client_app_id}"),
         ];
         let values: Vec<Option<u64>> = redis::cmd("MGET")
             .arg(&keys)
@@ -687,7 +784,8 @@ impl RedisBrowserTokenService {
             .await?;
         let user_epoch = values.first().copied().flatten().unwrap_or(0);
         let client_epoch = values.get(1).copied().flatten().unwrap_or(0);
-        Ok((user_epoch, client_epoch))
+        let user_client_epoch = values.get(2).copied().flatten().unwrap_or(0);
+        Ok((user_epoch, client_epoch, user_client_epoch))
     }
 
     pub async fn create_first_party_token_family_with_ceremony_at(
@@ -834,7 +932,7 @@ impl RedisBrowserTokenService {
         auth_ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
         let mut connection = self.get_connection().await?;
-        let (user_epoch, client_epoch) =
+        let (user_epoch, client_epoch, user_client_epoch) =
             Self::read_epochs(&mut connection, &user_id, client_app_id).await?;
         let now = Utc::now();
         let family_id = Uuid::now_v7();
@@ -861,6 +959,8 @@ impl RedisBrowserTokenService {
             mcp_token_generation,
             cimd_client_id: cimd_client_id.clone(),
             user_epoch,
+            user_client_epoch,
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             client_epoch,
             expires_at: access_expires_at,
         };
@@ -889,6 +989,8 @@ impl RedisBrowserTokenService {
             client_generation: None,
             cimd_client_id,
             user_epoch,
+            user_client_epoch,
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             client_epoch,
             absolute_expires_at_ts: absolute_expires_at.timestamp(),
             access_digests: vec![access_digest.clone()],
@@ -900,6 +1002,7 @@ impl RedisBrowserTokenService {
             user_agent,
             client_ip,
             created_at: now.timestamp(),
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             auth_ceremony_at: auth_ceremony_at.map(|dt| dt.timestamp()),
         };
 
@@ -1088,14 +1191,14 @@ impl RedisBrowserTokenService {
         }
 
         // Reject families superseded by a concurrent user- or client-level revocation epoch.
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             Self::read_epochs(&mut connection, &family.user_id, family.client_app_id)
                 .await
                 .map_err(|error| {
                     tracing::error!(%error, "Failed to read revocation epochs during refresh");
                     RefreshError::Invalid
                 })?;
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
 
@@ -1133,6 +1236,8 @@ impl RedisBrowserTokenService {
             mcp_token_generation: family.mcp_token_generation,
             cimd_client_id: None,
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
@@ -1218,6 +1323,8 @@ impl RedisBrowserTokenService {
             cimd_client_id: family.cimd_client_id,
             auth_method: family.auth_method,
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
         }))
     }
@@ -1242,14 +1349,14 @@ impl RedisBrowserTokenService {
         if family.credential_class != CredentialClass::Mcp {
             return Err(RefreshError::Invalid);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             Self::read_epochs(&mut connection, &current.user_id, family.client_app_id)
                 .await
                 .map_err(|error| {
                     tracing::error!(%error, "Failed to read revocation epochs during MCP refresh");
                     RefreshError::Invalid
                 })?;
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
 
@@ -1285,6 +1392,8 @@ impl RedisBrowserTokenService {
             // credential (no client_app row to fall back to).
             cimd_client_id: family.cimd_client_id.clone(),
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
@@ -1413,7 +1522,7 @@ impl RedisBrowserTokenService {
             revoked: false,
         };
         let mut connection = self.get_connection().await?;
-        let (user_epoch, client_epoch) =
+        let (user_epoch, client_epoch, user_client_epoch) =
             Self::read_epochs(&mut connection, &user_id, client_app_id).await?;
         let family_data = BrowserTokenFamilyData {
             family_id,
@@ -1430,6 +1539,8 @@ impl RedisBrowserTokenService {
             client_generation,
             cimd_client_id: None,
             user_epoch,
+            user_client_epoch,
+            mfa_verified: false,
             client_epoch,
             absolute_expires_at_ts: absolute_expires_at.timestamp(),
             access_digests: Vec::new(),
@@ -1461,6 +1572,7 @@ impl RedisBrowserTokenService {
             user_agent,
             client_ip,
             created_at: now.timestamp(),
+            mfa_verified: false,
             auth_ceremony_at: None,
         };
         Self::write_family_meta_best_effort(
@@ -1496,7 +1608,7 @@ impl RedisBrowserTokenService {
         if family.credential_class != CredentialClass::Mcp {
             return Err(RefreshError::Invalid);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             Self::read_epochs(&mut connection, &current.user_id, family.client_app_id)
                 .await
                 .map_err(|error| {
@@ -1506,7 +1618,7 @@ impl RedisBrowserTokenService {
                     );
                     RefreshError::Invalid
                 })?;
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
         if family.audience.is_none() || family.mcp_token_generation.is_none() {
@@ -1598,9 +1710,9 @@ impl BrowserTokenService for RedisBrowserTokenService {
         if data.expires_at <= Utc::now() {
             return Ok(None);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             Self::read_epochs(&mut connection, &data.user_id, data.client_app_id).await?;
-        if cur_user_epoch > data.user_epoch || cur_client_epoch > data.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &data) {
             return Ok(None);
         }
         Ok(Some(data))
@@ -1705,6 +1817,32 @@ impl BrowserTokenService for RedisBrowserTokenService {
         Ok(())
     }
 
+    async fn revoke_user_client_families(
+        &self,
+        user_id: &str,
+        client_app_id: Uuid,
+    ) -> Result<(), CoreError> {
+        let mut conn = self.get_connection().await?;
+        let epoch: u64 = conn
+            .incr(format!("bt:uc_epoch:{user_id}:{client_app_id}"), 1)
+            .await?;
+        for id in self
+            .prune_stale_family_ids(&browser_user_families_key(user_id))
+            .await?
+        {
+            let raw: Option<String> = conn.get(browser_family_key(id)).await?;
+            if let Some(raw) = raw {
+                let f: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
+                if f.user_id == user_id
+                    && f.client_app_id == client_app_id
+                    && f.user_client_epoch < epoch
+                {
+                    self.revoke_family(id).await?;
+                }
+            }
+        }
+        Ok(())
+    }
     async fn revoke_user_families(&self, user_id: &str) -> Result<(), CoreError> {
         let mut connection = self.get_connection().await?;
         let _: i64 = connection.incr(browser_user_epoch_key(user_id), 1).await?;
@@ -1775,12 +1913,11 @@ impl BrowserTokenService for RedisBrowserTokenService {
                 continue;
             };
             let family: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
-            let (cur_user_epoch, cur_client_epoch) =
+            let (cur_user_epoch, cur_client_epoch, cur_uc) =
                 Self::read_epochs(&mut connection, user_id, family.client_app_id).await?;
             if family.revoked
                 || family.absolute_expires_at_ts <= now_ts
-                || cur_user_epoch > family.user_epoch
-                || cur_client_epoch > family.client_epoch
+                || epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family)
             {
                 let _: usize = connection.srem(&set_key, family_id_str.as_str()).await?;
                 continue;
@@ -1889,7 +2026,14 @@ impl MemoryBrowserTokenService {
         }
     }
 
-    fn current_epochs(&self, user_id: &str, client_app_id: Uuid) -> (u64, u64) {
+    fn current_epochs(&self, user_id: &str, client_app_id: Uuid) -> (u64, u64, u64) {
+        let user_client_epoch = self
+            .user_epochs
+            .read()
+            .expect("user_epochs lock poisoned")
+            .get(&format!("uc:{user_id}:{client_app_id}"))
+            .copied()
+            .unwrap_or(0);
         let user_epoch = self
             .user_epochs
             .read()
@@ -1904,7 +2048,7 @@ impl MemoryBrowserTokenService {
             .get(&client_app_id)
             .copied()
             .unwrap_or(0);
-        (user_epoch, client_epoch)
+        (user_epoch, client_epoch, user_client_epoch)
     }
 
     fn bump_user_epoch(&self, user_id: &str) -> u64 {
@@ -2124,7 +2268,8 @@ impl MemoryBrowserTokenService {
         cimd_client_id: Option<String>,
         auth_ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
-        let (user_epoch, client_epoch) = self.current_epochs(&user_id, client_app_id);
+        let (user_epoch, client_epoch, user_client_epoch) =
+            self.current_epochs(&user_id, client_app_id);
         let now = Utc::now();
         let family_id = Uuid::now_v7();
         let absolute_expires_at = now
@@ -2150,6 +2295,8 @@ impl MemoryBrowserTokenService {
             mcp_token_generation,
             cimd_client_id: cimd_client_id.clone(),
             user_epoch,
+            user_client_epoch,
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             client_epoch,
             expires_at: access_expires_at,
         };
@@ -2178,6 +2325,8 @@ impl MemoryBrowserTokenService {
             client_generation: None,
             cimd_client_id,
             user_epoch,
+            user_client_epoch,
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             client_epoch,
             absolute_expires_at_ts: absolute_expires_at.timestamp(),
             access_digests: vec![access_digest.clone()],
@@ -2225,6 +2374,7 @@ impl MemoryBrowserTokenService {
             user_agent,
             client_ip,
             created_at: now.timestamp(),
+            mfa_verified: matches!(auth_method, AuthMethod::Passkey),
             auth_ceremony_at: auth_ceremony_at.map(|dt| dt.timestamp()),
         };
         if let Err(error) = self
@@ -2343,9 +2493,9 @@ impl MemoryBrowserTokenService {
             return Err(RefreshError::Invalid);
         }
 
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&family.user_id, family.client_app_id);
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
 
@@ -2378,6 +2528,8 @@ impl MemoryBrowserTokenService {
             mcp_token_generation: family.mcp_token_generation,
             cimd_client_id: None,
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
@@ -2476,9 +2628,9 @@ impl MemoryBrowserTokenService {
         if remaining <= 0 {
             return Err(RefreshError::Invalid);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&current.user_id, family.client_app_id);
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
         let access_ttl = BROWSER_ACCESS_TOKEN_TTL_SECONDS.min(remaining as u64);
@@ -2499,6 +2651,8 @@ impl MemoryBrowserTokenService {
             mcp_token_generation: Some(family_generation),
             cimd_client_id: family.cimd_client_id.clone(),
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
             expires_at: now
                 .checked_add_signed(Duration::seconds(access_ttl as i64))
@@ -2514,9 +2668,9 @@ impl MemoryBrowserTokenService {
         let _guard = self.cache.flow_guard().await;
         let live = self.read_refresh_record(refresh_token).await?;
         let live_family = self.read_family_record(current.family_id).await?;
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&current.user_id, live_family.client_app_id);
-        if cur_user_epoch > live_family.user_epoch || cur_client_epoch > live_family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &live_family) {
             return Err(RefreshError::Invalid);
         }
         self.check_reuse_locked(current.family_id, &live.1, &live_family, now.timestamp())
@@ -2602,9 +2756,9 @@ impl MemoryBrowserTokenService {
         if family.credential_class != CredentialClass::Mcp {
             return Err(RefreshError::Invalid);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&current.user_id, family.client_app_id);
-        if cur_user_epoch > family.user_epoch || cur_client_epoch > family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family) {
             return Err(RefreshError::Invalid);
         }
         if family.audience.is_none() || family.mcp_token_generation.is_none() {
@@ -2631,9 +2785,9 @@ impl MemoryBrowserTokenService {
         let _guard = self.cache.flow_guard().await;
         let live = self.read_refresh_record(refresh_token).await?;
         let live_family = self.read_family_record(current.family_id).await?;
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&current.user_id, live_family.client_app_id);
-        if cur_user_epoch > live_family.user_epoch || cur_client_epoch > live_family.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &live_family) {
             return Err(RefreshError::Invalid);
         }
         self.check_reuse_locked(current.family_id, &live.1, &live_family, now.timestamp())
@@ -2733,6 +2887,8 @@ impl MemoryBrowserTokenService {
             cimd_client_id: family.cimd_client_id,
             auth_method: family.auth_method,
             user_epoch: family.user_epoch,
+            user_client_epoch: family.user_client_epoch,
+            mfa_verified: family.mfa_verified,
             client_epoch: family.client_epoch,
         }))
     }
@@ -2924,7 +3080,8 @@ impl MemoryBrowserTokenService {
             absolute_expires_at,
             revoked: false,
         };
-        let (user_epoch, client_epoch) = self.current_epochs(&user_id, client_app_id);
+        let (user_epoch, client_epoch, user_client_epoch) =
+            self.current_epochs(&user_id, client_app_id);
         let family_data = BrowserTokenFamilyData {
             family_id,
             realm_id,
@@ -2940,6 +3097,8 @@ impl MemoryBrowserTokenService {
             client_generation,
             cimd_client_id: None,
             user_epoch,
+            user_client_epoch,
+            mfa_verified: false,
             client_epoch,
             absolute_expires_at_ts: absolute_expires_at.timestamp(),
             access_digests: Vec::new(),
@@ -2978,6 +3137,7 @@ impl MemoryBrowserTokenService {
             user_agent,
             client_ip,
             created_at: now.timestamp(),
+            mfa_verified: false,
             auth_ceremony_at: None,
         };
         if let Err(error) = self
@@ -3062,9 +3222,9 @@ impl BrowserTokenService for MemoryBrowserTokenService {
         if data.expires_at <= Utc::now() {
             return Ok(None);
         }
-        let (cur_user_epoch, cur_client_epoch) =
+        let (cur_user_epoch, cur_client_epoch, cur_uc) =
             self.current_epochs(&data.user_id, data.client_app_id);
-        if cur_user_epoch > data.user_epoch || cur_client_epoch > data.client_epoch {
+        if epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &data) {
             return Ok(None);
         }
         Ok(Some(data))
@@ -3145,6 +3305,26 @@ impl BrowserTokenService for MemoryBrowserTokenService {
         Ok(())
     }
 
+    async fn revoke_user_client_families(
+        &self,
+        user_id: &str,
+        client_app_id: Uuid,
+    ) -> Result<(), CoreError> {
+        let epoch = self.bump_user_epoch(&format!("uc:{user_id}:{client_app_id}"));
+        for id in self
+            .prune_stale_family_ids(&browser_user_families_key(user_id))
+            .await?
+        {
+            if let Ok(f) = self.read_family_record(id).await
+                && f.user_id == user_id
+                && f.client_app_id == client_app_id
+                && f.user_client_epoch < epoch
+            {
+                self.revoke_family_inner(id).await?;
+            }
+        }
+        Ok(())
+    }
     async fn revoke_user_families(&self, user_id: &str) -> Result<(), CoreError> {
         self.bump_user_epoch(user_id);
         let set_key = browser_user_families_key(user_id);
@@ -3237,12 +3417,11 @@ impl BrowserTokenService for MemoryBrowserTokenService {
                 continue;
             };
             let family: BrowserTokenFamilyData = serde_json::from_str(&raw)?;
-            let (cur_user_epoch, cur_client_epoch) =
+            let (cur_user_epoch, cur_client_epoch, cur_uc) =
                 self.current_epochs(user_id, family.client_app_id);
             if family.revoked
                 || family.absolute_expires_at_ts <= now_ts
-                || cur_user_epoch > family.user_epoch
-                || cur_client_epoch > family.client_epoch
+                || epochs_superseded((cur_user_epoch, cur_client_epoch, cur_uc), &family)
             {
                 let _: Result<_, _> = self.cache.srem(&set_key, &family_id_str).map_err(cache_err);
                 continue;
@@ -3382,7 +3561,7 @@ impl MemoryReauthStore {
         client_app_id: Uuid,
         user_id: &str,
         target: TargetOperation,
-    ) -> Result<Result<(), ReauthConsumeError>, CoreError> {
+    ) -> Result<Result<ReauthResult, ReauthConsumeError>, CoreError> {
         let key = Self::key(token);
         let _guard = self.cache.flow_guard().await;
         let raw = self.cache.get(&key).await.map_err(cache_err)?;
@@ -3406,7 +3585,7 @@ impl MemoryReauthStore {
         self.set_keepttl(&key, &serde_json::to_string(&result)?)
             .await?;
         drop(_guard);
-        Ok(Ok(()))
+        Ok(Ok(result))
     }
 
     async fn set_keepttl(&self, key: &str, json: &str) -> Result<(), CoreError> {
@@ -3522,6 +3701,16 @@ impl BrowserTokenService for BrowserTokenStore {
         }
     }
 
+    async fn revoke_user_client_families(
+        &self,
+        user_id: &str,
+        client_app_id: Uuid,
+    ) -> Result<(), CoreError> {
+        match self {
+            Self::Redis(s) => s.revoke_user_client_families(user_id, client_app_id).await,
+            Self::Memory(s) => s.revoke_user_client_families(user_id, client_app_id).await,
+        }
+    }
     async fn revoke_user_families(&self, user_id: &str) -> Result<(), CoreError> {
         match self {
             Self::Redis(s) => s.revoke_user_families(user_id).await,
@@ -3568,7 +3757,103 @@ impl BrowserTokenService for BrowserTokenStore {
     }
 }
 
+pub struct FamilyAuthState {
+    pub mfa_verified: bool,
+    pub auth_ceremony_at: Option<DateTime<Utc>>,
+    pub auth_method: AuthMethod,
+}
+
 impl BrowserTokenStore {
+    pub async fn family_auth_state(&self, id: Uuid) -> Result<Option<FamilyAuthState>, CoreError> {
+        let Some(family) = self.lookup_refresh_family(id).await? else {
+            return Ok(None);
+        };
+        Ok(Some(FamilyAuthState {
+            mfa_verified: family.mfa_verified,
+            auth_ceremony_at: self.family_auth_ceremony_at(id).await?,
+            auth_method: family.auth_method,
+        }))
+    }
+
+    pub async fn mark_family_mfa_verified(
+        &self,
+        id: Uuid,
+        at: Option<DateTime<Utc>>,
+    ) -> Result<(), CoreError> {
+        self.update_family_mfa(id, at).await
+    }
+
+    /// Delegated issuance inherits strength without becoming a fresh login.
+    pub async fn inherit_family_mfa(&self, id: Uuid) -> Result<(), CoreError> {
+        self.update_family_mfa(id, None).await
+    }
+
+    async fn update_family_mfa(
+        &self,
+        id: Uuid,
+        at: Option<DateTime<Utc>>,
+    ) -> Result<(), CoreError> {
+        let key = browser_family_key(id);
+        let meta = browser_family_meta_key(id);
+        match self {
+            Self::Redis(s) => {
+                let mut conn = s.get_connection().await?;
+                let ok: i64 = redis::cmd("FCALL")
+                    .arg("mark_mfa")
+                    .arg(2)
+                    .arg(key)
+                    .arg(meta)
+                    .arg(at.map(|t| t.timestamp().to_string()).unwrap_or_default())
+                    .query_async(&mut conn)
+                    .await?;
+                if ok != 1 {
+                    return Err(CoreError::NotFound);
+                }
+            }
+            Self::Memory(s) => {
+                let _guard = s.cache.flow_guard().await;
+                let mut f = s
+                    .read_family_record(id)
+                    .await
+                    .map_err(|_| CoreError::NotFound)?;
+                if f.revoked {
+                    return Err(CoreError::NotFound);
+                }
+                f.mfa_verified = true;
+                s.cache
+                    .set_keepttl(&key, serde_json::to_vec(&f)?)
+                    .await
+                    .map_err(cache_err)?;
+                for digest in f.access_digests {
+                    let k = browser_token_key("at", &digest);
+                    if let Some(raw) = s.cache.get(&k).await.map_err(cache_err)? {
+                        let mut token: BrowserAccessTokenData = serde_json::from_str(&raw)?;
+                        token.mfa_verified = true;
+                        s.cache
+                            .set_keepttl(&k, serde_json::to_vec(&token)?)
+                            .await
+                            .map_err(cache_err)?;
+                    }
+                }
+                if let Some(raw) = s.cache.get(&meta).await.map_err(cache_err)? {
+                    let mut value: serde_json::Value = serde_json::from_str(&raw)?;
+                    let Some(meta_obj) = value.as_object_mut() else {
+                        return Err(CoreError::NotFound);
+                    };
+                    if let Some(at) = at {
+                        meta_obj.insert("auth_ceremony_at".to_string(), at.timestamp().into());
+                    }
+                    meta_obj.insert("mfa_verified".to_string(), true.into());
+                    s.cache
+                        .set_keepttl(&meta, serde_json::to_vec(&value)?)
+                        .await
+                        .map_err(cache_err)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn create_first_party_token_family_with_ceremony_and_ttl(
         &self,
@@ -3945,7 +4230,7 @@ impl ReauthStore {
         client_app_id: Uuid,
         user_id: &str,
         target: TargetOperation,
-    ) -> Result<Result<(), ReauthConsumeError>, CoreError> {
+    ) -> Result<Result<ReauthResult, ReauthConsumeError>, CoreError> {
         match self {
             Self::Redis(s) => {
                 s.consume(token, realm_id, client_app_id, user_id, target)
@@ -3998,6 +4283,8 @@ mod browser_token_tests {
 
     fn reauth_result(client_app_id: Uuid, target: TargetOperation) -> ReauthResult {
         ReauthResult {
+            factor: herald_domain::authentication::ReauthFactor::Password,
+            verified_at: chrono::Utc::now(),
             realm_id: "reauth-realm".to_string(),
             client_app_id,
             user_id: "reauth-user".to_string(),
@@ -4029,8 +4316,9 @@ mod browser_token_tests {
                     TargetOperation::ChangePassword,
                 )
                 .await
-                .unwrap(),
-            Ok(())
+                .unwrap()
+                .map(|r| r.factor),
+            Ok(herald_domain::authentication::ReauthFactor::Password)
         );
         assert_eq!(
             store
@@ -4639,6 +4927,9 @@ mod memory_backend_tests {
             mcp_token_generation: 0,
             phone_policy: herald_domain::client::entities::ClientPhonePolicy::Inherit,
             allow_phone_read: false,
+            assignment_required: false,
+            require_mfa: false,
+            login_url: None,
             default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -4655,6 +4946,8 @@ mod memory_backend_tests {
 
     fn reauth_result(client_app_id: Uuid, target: TargetOperation) -> ReauthResult {
         ReauthResult {
+            factor: herald_domain::authentication::ReauthFactor::Password,
+            verified_at: chrono::Utc::now(),
             realm_id: "reauth-realm".to_string(),
             client_app_id,
             user_id: "reauth-user".to_string(),

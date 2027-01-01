@@ -14,6 +14,45 @@ pub enum AuditCategory {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuditAction {
+    #[serde(rename = "identity_center.group_create")]
+    EicGroupCreate,
+    #[serde(rename = "identity_center.group_update")]
+    EicGroupUpdate,
+    #[serde(rename = "identity_center.group_delete")]
+    EicGroupDelete,
+    #[serde(rename = "identity_center.group_member_add")]
+    EicGroupMemberAdd,
+    #[serde(rename = "identity_center.group_member_remove")]
+    EicGroupMemberRemove,
+    #[serde(rename = "identity_center.assignment_create")]
+    EicAppAssignmentCreate,
+    #[serde(rename = "identity_center.assignment_delete")]
+    EicAppAssignmentDelete,
+    #[serde(rename = "identity_center.user_restore")]
+    EicUserRestore,
+    #[serde(rename = "identity_center.saml_cert_generate")]
+    EicSamlIdpCertGenerate,
+    #[serde(rename = "identity_center.saml_cert_activate")]
+    EicSamlIdpCertActivate,
+    #[serde(rename = "identity_center.saml_cert_retire")]
+    EicSamlIdpCertRetire,
+    #[serde(rename = "identity_center.saml_sp_upsert")]
+    EicSamlSpUpsert,
+    #[serde(rename = "identity_center.saml_sp_delete")]
+    EicSamlSpDelete,
+    #[serde(rename = "identity_center.saml_assertion_issue")]
+    EicSamlAssertionIssue,
+    #[serde(rename = "identity_center.saml_sso_denied")]
+    EicSamlSsoDenied,
+    #[serde(rename = "identity_center.scim_config_upsert")]
+    EicScimConfigUpsert,
+    #[serde(rename = "identity_center.scim_conflict_confirm")]
+    EicScimConflictConfirm,
+    #[serde(rename = "identity_center.scim_conflict_cancel")]
+    EicScimConflictCancel,
+    #[serde(rename = "identity_center.scim_task_transition")]
+    EicScimTaskTransition,
+
     #[serde(rename = "user.create")]
     UserCreate,
     #[serde(rename = "user.update")]
@@ -186,6 +225,10 @@ pub enum AuditAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AuditTargetType {
+    EmployeeGroup,
+    ClientApp,
+    SamlIdpCertificate,
+    ScimUserLink,
     User,
     Role,
     Permission,

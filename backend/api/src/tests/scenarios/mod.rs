@@ -129,3 +129,6 @@ mod registration_guard {
         );
     }
 }
+mod identity_center_assignment_scenarios;
+mod identity_center_saml_idp_scenarios;
+mod identity_center_scim_lifecycle_scenarios;

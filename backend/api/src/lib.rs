@@ -180,6 +180,16 @@ pub async fn build_app_state_with_migrations(
     info!("Database migrations completed");
 
     if herald_core::config::is_production(&config.server.app_env) {
+        for url in sqlx::query_scalar::<_, String>(
+            "SELECT base_url FROM eic_scim_outbound_configs WHERE enabled",
+        )
+        .fetch_all(pg_pool)
+        .await?
+        {
+            if herald_core::infrastructure::scim_outbound_client::endpoint(&url, false).is_none() {
+                anyhow::bail!("Invalid production SCIM endpoint")
+            }
+        }
         let mut override_count: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM realm_config
              WHERE enabled = true
@@ -595,6 +605,7 @@ pub async fn build_app_state_with_migrations(
         webhook_outbound: webhook_outbound_service,
         user_attribute_service,
         enterprise_identity_enabled: config.enterprise_identity.enabled,
+        outbound_scim_config: config.outbound_scim.clone(),
         enterprise_identity_repo,
     });
 

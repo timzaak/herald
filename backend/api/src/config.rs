@@ -30,6 +30,8 @@ pub struct ApiConfig {
     pub webhook_delivery: herald_core::domain::webhook_outbound::WebhookDeliveryConfig,
     #[serde(default)]
     pub enterprise_identity: EnterpriseIdentityConfig,
+    #[serde(default)]
+    pub outbound_scim: herald_core::domain::identity_center::OutboundScimConfig,
 }
 
 #[derive(serde::Deserialize, Clone, Debug, Default)]
@@ -303,6 +305,11 @@ impl ApiConfig {
     }
 
     pub fn validate_security(&self) -> anyhow::Result<()> {
+        if herald_core::config::is_production(&self.server.app_env)
+            && self.outbound_scim.allow_loopback_in_non_prod
+        {
+            anyhow::bail!("Outbound SCIM loopback is not permitted in production")
+        }
         if !herald_core::config::is_production(&self.server.app_env) {
             return Ok(());
         }

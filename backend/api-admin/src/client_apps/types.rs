@@ -67,6 +67,9 @@ pub struct ClientAppCreateRequest {
     pub phone_policy: Option<ClientPhonePolicy>,
     /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
     pub allow_phone_read: Option<bool>,
+    pub assignment_required: Option<bool>,
+    pub require_mfa: Option<bool>,
+    pub login_url: Option<String>,
     /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
     pub default_locale: Option<String>,
 }
@@ -123,6 +126,9 @@ pub struct ClientAppUpdateRequest {
     pub phone_policy: Option<ClientPhonePolicy>,
     /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
     pub allow_phone_read: Option<bool>,
+    pub assignment_required: Option<bool>,
+    pub require_mfa: Option<bool>,
+    pub login_url: Option<String>,
     /// Optional BCP 47 default locale fallback for SMS templates; empty string clears to NULL.
     pub default_locale: Option<String>,
 }
@@ -156,6 +162,9 @@ pub struct ClientAppDbModel {
 
     pub phone_policy: String,
     pub allow_phone_read: bool,
+    pub assignment_required: bool,
+    pub require_mfa: bool,
+    pub login_url: Option<String>,
     pub default_locale: Option<String>,
 }
 
@@ -221,6 +230,9 @@ pub struct ClientAppItem {
     pub phone_policy: ClientPhonePolicy,
     /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
     pub allow_phone_read: bool,
+    pub assignment_required: bool,
+    pub require_mfa: bool,
+    pub login_url: Option<String>,
     /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
     pub default_locale: Option<String>,
 }
@@ -251,6 +263,9 @@ impl From<ClientApp> for ClientAppItem {
             is_system_builtin: herald_core::domain::client::is_system_builtin_client(&client_id),
             phone_policy: app.phone_policy,
             allow_phone_read: app.allow_phone_read,
+            assignment_required: app.assignment_required,
+            require_mfa: app.require_mfa,
+            login_url: app.login_url,
             default_locale: app.default_locale,
         }
     }
@@ -283,6 +298,9 @@ impl From<ClientAppDbModel> for ClientAppItem {
             phone_policy: ClientPhonePolicy::from_db_str(&db_model.phone_policy)
                 .unwrap_or(ClientPhonePolicy::Disabled),
             allow_phone_read: db_model.allow_phone_read,
+            assignment_required: db_model.assignment_required,
+            require_mfa: db_model.require_mfa,
+            login_url: db_model.login_url,
             default_locale: db_model.default_locale,
         }
     }

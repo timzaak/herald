@@ -249,6 +249,7 @@ pub async fn org_ldap_login(
                             .as_deref()
                             .or(Some(req.client_id.as_str())),
                         EnterpriseProtocol::Ldap,
+                        false,
                     )
                     .await?;
                     return Ok(ApiResult::ok(OrgLdapLoginResponse {
@@ -267,6 +268,7 @@ pub async fn org_ldap_login(
                     nonce,
                     user_id,
                     EnterpriseProtocol::Ldap,
+                    false,
                 )
                 .await?;
                 return Ok(ApiResult::ok(OrgLdapLoginResponse {
@@ -285,6 +287,7 @@ pub async fn org_ldap_login(
                     .as_deref()
                     .or(Some(req.client_id.as_str())),
                 EnterpriseProtocol::Ldap,
+                false,
             )
             .await?;
             Ok(ApiResult::ok(OrgLdapLoginResponse {

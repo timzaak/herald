@@ -67,6 +67,59 @@ pub async fn update_user(
         return Err(ApiError::bad_request("status must be normal or forbidden"));
     }
 
+    if payload.status == Some(UserStatus::Normal) {
+        if payload.confirm_restore_assignments.unwrap_or(false) != payload.preview_version.is_some()
+        {
+            let code = "EIC_RESTORE_CONFIRMATION_REQUIRED";
+            return Err(ApiError::with_error_code(
+                axum::http::StatusCode::CONFLICT,
+                code,
+                code,
+            ));
+        }
+        let version = if payload.confirm_restore_assignments == Some(true) {
+            payload.preview_version.as_deref()
+        } else {
+            None
+        };
+        if crate::identity_center::restore(
+            &state,
+            &admin,
+            target_user_id,
+            version,
+            payload.nickname.as_deref(),
+            false,
+        )
+        .await?
+        .is_some()
+        {
+            let (email, nickname, phone, created): (
+                String,
+                Option<String>,
+                Option<String>,
+                chrono::DateTime<chrono::Utc>,
+            ) = sqlx::query_as(
+                "SELECT a.email,p.nickname,a.phone,a.created_at
+                FROM account a LEFT JOIN profile p ON p.id=a.id AND a.realm_id=p.realm_id
+                WHERE a.realm_id=$1 AND a.id=$2",
+            )
+            .bind(&realm_id)
+            .bind(target_user_id)
+            .fetch_one(&state.pool)
+            .await
+            .map_err(|_| ApiError::internal("Failed to read restored user"))?;
+            return Ok(ApiResult::ok(UserResponse {
+                id: target_user_id,
+                realm_id,
+                email,
+                nickname,
+                status: UserStatus::Normal,
+                phone_masked: phone.as_deref().and_then(mask_phone),
+                created_at: created.to_rfc3339(),
+                roles: vec![],
+            }));
+        }
+    }
     let disabling = payload.status == Some(UserStatus::Forbidden);
     let request = UpdateUserAdminRequest {
         nickname: payload.nickname,
@@ -152,6 +205,9 @@ pub async fn update_user(
                 );
                 ApiError::internal(msg)
             }
+            // rows_affected == 0 from the restore guard means the target row was
+            // concurrently disabled: a stale-state conflict, not a server fault.
+            UserAdminError::InvalidOperation(msg) => ApiError::bad_request(msg),
             _ => {
                 tracing::error!(
                     realm_id = %realm_id,

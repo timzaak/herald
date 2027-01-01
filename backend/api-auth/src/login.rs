@@ -373,6 +373,14 @@ pub async fn login(
         second_factors.push("passkey");
     }
 
+    crate::eic_access_gate::require_mfa_or_enrollment(
+        &state,
+        &user.realm_id,
+        user.id,
+        &client_app,
+        !second_factors.is_empty(),
+    )
+    .await?;
     if !second_factors.is_empty() {
         tracing::debug!(
             user_id = %user.id,

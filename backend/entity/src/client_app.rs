@@ -39,6 +39,9 @@ pub struct Model {
     pub phone_policy: String,
     /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
     pub allow_phone_read: bool,
+    pub assignment_required: bool,
+    pub require_mfa: bool,
+    pub login_url: Option<String>,
     /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
     pub default_locale: Option<String>,
 
@@ -108,6 +111,9 @@ mod tests {
             mcp_token_generation: 0,
             phone_policy: "inherit".to_string(),
             allow_phone_read: false,
+            assignment_required: false,
+            require_mfa: false,
+            login_url: None,
             default_locale: None,
             created_at: "2026-01-01T00:00:00Z".parse().unwrap(),
             updated_at: "2026-01-01T00:00:00Z".parse().unwrap(),

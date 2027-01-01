@@ -741,6 +741,14 @@ pub async fn verify(
         second_factors.push("passkey");
     }
 
+    crate::eic_access_gate::require_mfa_or_enrollment(
+        &state,
+        &user.realm_id,
+        user.id,
+        &client_app,
+        !second_factors.is_empty(),
+    )
+    .await?;
     if !second_factors.is_empty() {
         let temp_token = format!("totp_login_{}", Uuid::now_v7());
         let temp_key = format!("totp:temp:{}", temp_token);

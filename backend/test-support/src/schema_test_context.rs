@@ -388,6 +388,10 @@ impl SchemaTestContext {
                 herald_core::infrastructure::client::cimd_fetcher::ReqwestCimdMetadataFetcher::new(),
             ),
             enterprise_identity_enabled: false,
+            outbound_scim_config: herald_core::domain::identity_center::OutboundScimConfig {
+                allow_loopback_in_non_prod: true,
+                ..Default::default()
+            },
             enterprise_identity_repo: std::sync::Arc::new(
                 herald_core::infrastructure::enterprise_identity::PostgresEnterpriseIdentityRepository::new(
                     pool_with_schema.clone(),
@@ -502,6 +506,8 @@ impl SchemaTestContext {
             .reauth_store
             .issue_with_ttl(
                 ReauthResult {
+                    factor: herald_core::domain::authentication::ReauthFactor::Password,
+                    verified_at: chrono::Utc::now(),
                     realm_id: self._realm_id.clone(),
                     client_app_id,
                     user_id: user_id.to_owned(),

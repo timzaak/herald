@@ -425,6 +425,8 @@ pub async fn handle_verify_totp(
         .await?;
 
     let user = state.user_repository.get_user_by_id(user_id).await?;
+    crate::eic_access_gate::enforce_issuance(&state, &user.realm_id, user.id, &client_app, true)
+        .await?;
     if user.status.is_disabled() {
         return Err(ApiError::unauthorized("Account is disabled".to_string()));
     }
@@ -552,6 +554,7 @@ pub async fn handle_verify_totp(
                     effective_auth_method,
                 )
                 .await?;
+            crate::eic_access_gate::mark_issued_family(&state, &tokens.access_token).await?;
             record_totp_login_audit(
                 &state,
                 &temp_session,
@@ -640,7 +643,7 @@ pub async fn handle_verify_totp(
             .cache
             .set_ex(
                 &code_key,
-                code_value.into_bytes(),
+                crate::eic_access_gate::strong_code(&code_value)?.into_bytes(),
                 DEFAULT_OAUTH_CODE_TTL_SECONDS,
             )
             .await
@@ -704,6 +707,7 @@ pub async fn handle_verify_totp(
             effective_auth_method,
         )
         .await?;
+    crate::eic_access_gate::mark_issued_family(&state, &tokens.access_token).await?;
     record_totp_login_audit(
         &state,
         &temp_session,

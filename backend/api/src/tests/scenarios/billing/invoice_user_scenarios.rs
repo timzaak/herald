@@ -519,6 +519,8 @@ mod tests {
             allowed_scopes: std::collections::HashSet::new(),
             audience: None,
             auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
+            mfa_verified: false,
+            user_client_epoch: 0,
         };
         let err = match get_my_invoice(
             State((*ctx.app_state).clone()),

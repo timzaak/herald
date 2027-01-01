@@ -122,6 +122,9 @@ pub struct ClientApp {
     /// Independent authorization for OIDC `phone` scope (`phone_number` / `phone_number_verified`).
     #[serde(default)]
     pub allow_phone_read: bool,
+    pub assignment_required: bool,
+    pub require_mfa: bool,
+    pub login_url: Option<String>,
     /// Optional BCP 47 default locale fallback for SMS templates sent for this client app.
     #[serde(default)]
     pub default_locale: Option<String>,

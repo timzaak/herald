@@ -119,6 +119,8 @@ pub struct TokenCredentialContext {
     pub allowed_scopes: HashSet<CredentialScope>,
     /// Authentication method that established this browser session family.
     pub auth_method: AuthMethod,
+    pub mfa_verified: bool,
+    pub user_client_epoch: u64,
     /// RFC 8707 audience; `Some` only for `CredentialClass::Mcp`, `None` for browser credentials
     pub audience: Option<String>,
 }
@@ -309,6 +311,9 @@ mod tests {
             mcp_token_generation: 0,
             phone_policy: crate::client::entities::ClientPhonePolicy::Inherit,
             allow_phone_read: false,
+            assignment_required: false,
+            require_mfa: false,
+            login_url: None,
             default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),

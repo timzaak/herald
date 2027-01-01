@@ -52,3 +52,6 @@ pub use user::{
     PostgresAdminUserRepository, PostgresRolePolicyRepository, PostgresUserRepository,
     PostgresUserRoleRepository, PostgresVerificationRepository,
 };
+pub mod identity_center;
+pub mod saml_idp_crypto;
+pub mod scim_outbound_client;

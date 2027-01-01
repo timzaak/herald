@@ -168,6 +168,18 @@ pub async fn device_token(
             ));
         }
 
+        let strong = parsed
+            .get("mfa_verified")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        herald_api_auth::eic_access_gate::enforce_issuance(
+            &state,
+            &realm_id,
+            user.id,
+            &client_app,
+            strong,
+        )
+        .await?;
         let effective_auth_method = parsed
             .get("auth_method")
             .and_then(|v| v.as_str())
@@ -227,6 +239,13 @@ pub async fn device_token(
                 })?
         };
 
+        if strong {
+            let access = token_service
+                .lookup_access_token(&tokens.access_token)
+                .await?
+                .ok_or_else(|| ApiError::unauthorized("Session expired"))?;
+            token_service.inherit_family_mfa(access.family_id).await?;
+        }
         audit_oauth_login_success(
             &state,
             &realm_id,

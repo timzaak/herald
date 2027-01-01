@@ -77,6 +77,11 @@ pub trait BrowserTokenService: Send + Sync {
         client_app_id: Uuid,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
+    fn revoke_user_client_families(
+        &self,
+        user_id: &str,
+        client_app_id: Uuid,
+    ) -> impl Future<Output = Result<(), CoreError>> + Send;
     fn revoke_user_families(
         &self,
         user_id: &str,

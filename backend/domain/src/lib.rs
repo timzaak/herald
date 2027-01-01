@@ -44,3 +44,4 @@ pub use audit::{
 pub use authentication::Identity;
 pub use custom_domain::{CustomDomainMappingRepository, MappingRow};
 pub use totp_key_management::{RealmTotpKeyRepository, RealmTotpKeyService};
+pub mod identity_center;

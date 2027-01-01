@@ -102,6 +102,8 @@ pub async fn device_confirm(
     };
 
     let device_key = format!("device:{}", device_code);
+    let mut strong = credential.mfa_verified;
+    let mut mfa_required = false;
     let mut approved_auth_method = credential.auth_method;
 
     // Legal consent gate + target Client App phone_policy SSO reauth gate (US-SP-008):
@@ -109,14 +111,11 @@ pub async fn device_confirm(
     // and phone sessions cannot launder into DeviceCode.
     if payload.approved {
         // Non-destructive read of the device record to check target client phone_policy.
-        // Non-phone sessions are always allowed by phone_policy, so skip the pre-read & DB lookups.
         let mut reauth_required = false;
-        if credential.auth_method.is_phone_auth()
-            && let Some(raw) = state.cache.get(&device_key).await.map_err(|e| {
-                tracing::error!(error = %e, "GET failed: device state lookup");
-                ApiError::internal("Internal server error")
-            })?
-            && let Ok(state_val) = serde_json::from_str::<serde_json::Value>(&raw)
+        if let Some(raw) = state.cache.get(&device_key).await.map_err(|e| {
+            tracing::error!(error = %e, "GET failed: device state lookup");
+            ApiError::internal("Internal server error")
+        })? && let Ok(state_val) = serde_json::from_str::<serde_json::Value>(&raw)
             && state_val.get("realm_id").and_then(|v| v.as_str()) == Some(realm_id.as_str())
             && state_val.get("status").and_then(|v| v.as_str()) == Some("verified")
             && state_val.get("user_id").and_then(|v| v.as_str())
@@ -130,7 +129,28 @@ pub async fn device_confirm(
                 .await
             {
                 Ok(target_client) => {
-                    reauth_required =
+                    let user = identity
+                        .as_user()
+                        .ok_or_else(|| ApiError::unauthorized("Invalid session"))?;
+                    let require_mfa = herald_api_auth::eic_access_gate::enforce_client_app_access(
+                        &state,
+                        &realm_id,
+                        user.id,
+                        &target_client,
+                    )
+                    .await?;
+                    mfa_required = require_mfa && !strong;
+                    if mfa_required && payload.reauth_token.is_none() {
+                        herald_api_auth::eic_access_gate::enforce_issuance_prechecked(
+                            &state,
+                            &realm_id,
+                            user.id,
+                            strong,
+                            require_mfa,
+                        )
+                        .await?;
+                    }
+                    reauth_required = mfa_required ||
                         !herald_api_base::application::http::auth::util::client_allows_session_auth_method(
                             &state,
                             &realm_id,
@@ -194,12 +214,19 @@ pub async fn device_confirm(
         }
 
         if let Some(token) = pending_reauth_token {
-            herald_api_auth::reauth::consume_reauth(
+            let meta = herald_api_auth::reauth::consume_reauth(
                 &state,
                 &identity,
                 &credential,
                 token,
                 TargetOperation::SsoReauth,
+            )
+            .await?;
+            strong |= herald_api_auth::eic_access_gate::apply_step_up(
+                &state,
+                credential.family_id,
+                &meta,
+                mfa_required,
             )
             .await?;
             approved_auth_method = AuthMethod::Reauth;
@@ -216,6 +243,7 @@ pub async fn device_confirm(
         &identity.user_id(),
         payload.approved,
         payload.approved.then_some(approved_auth_method.as_str()),
+        strong,
     )
     .await?;
 

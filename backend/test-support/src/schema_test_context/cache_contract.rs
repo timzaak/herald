@@ -127,8 +127,17 @@ async fn idempotency(cache: &CacheBackend, key: &str) {
 async fn device(cache: &CacheBackend, key: &str) {
     let poll = |now| device_token_poll(cache, key, now, "realm");
     let verify = |user| device_verify_transition(cache, key, "realm", user);
-    let confirm =
-        |approve| device_confirm_transition(cache, key, "realm", "user", approve, Some("password"));
+    let confirm = |approve| {
+        device_confirm_transition(
+            cache,
+            key,
+            "realm",
+            "user",
+            approve,
+            Some("password"),
+            false,
+        )
+    };
     let pending = json!({"realm_id":"realm", "client_id":"app", "status":"pending", "interval":5, "last_poll_at":0});
     assert_eq!(poll(10).await.unwrap()["error"], "expired_token");
     for approve in [false, true] {
@@ -176,6 +185,8 @@ async fn reauth(ctx: &SchemaTestContext) {
     let target = TargetOperation::ChangePassword;
     let ticket = store
         .issue(ReauthResult {
+            factor: herald_core::domain::authentication::ReauthFactor::Password,
+            verified_at: chrono::Utc::now(),
             client_app_id: client,
             realm_id: realm.clone(),
             user_id: "user".into(),
@@ -192,7 +203,10 @@ async fn reauth(ctx: &SchemaTestContext) {
     );
     let (a, b) = tokio::join!(consume(target), consume(target));
     let results = [a.unwrap(), b.unwrap()];
-    assert!(results.contains(&Ok(())));
+    assert!(results.iter().any(|r| {
+        r.as_ref()
+            .is_ok_and(|v| v.factor == herald_core::domain::authentication::ReauthFactor::Password)
+    }));
     assert!(results.contains(&Err(ReauthConsumeError::Consumed)));
     let expired = ctx.issue_expired_reauth(client, "user", target).await;
     assert_eq!(

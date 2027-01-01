@@ -240,6 +240,7 @@ pub struct AppState {
 
     pub purchase_service: Arc<PurchaseServiceImpl>,
 
+    pub outbound_scim_config: herald_core::domain::identity_center::OutboundScimConfig,
     pub jwt_secret: String,
 
     pub user_role_repository: Arc<PostgresUserRoleRepository>,

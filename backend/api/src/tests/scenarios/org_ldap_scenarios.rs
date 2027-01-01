@@ -22,7 +22,7 @@ use crate::tests::helpers::test_setup_helpers::create_test_user;
 use crate::tests::response_json;
 use crate::tests::schema_test_context::SchemaTestContext as TestContext;
 
-fn router_with_org_ldap(
+pub(super) fn router_with_org_ldap(
     ctx: &TestContext,
     ldap_auth: Arc<MockLdapAuthenticator>,
 ) -> (Router, Arc<crate::AppState>) {

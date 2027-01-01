@@ -514,6 +514,14 @@ pub async fn issue_callback_token_response(
     // challenge for the second factor before recording consent or minting a session.
     let second_factors =
         probe_user_second_factors(state, &user, headers, Some(client_app.id)).await?;
+    herald_api_auth::eic_access_gate::require_mfa_or_enrollment(
+        state,
+        realm_id,
+        user.id,
+        &client_app,
+        !second_factors.is_empty(),
+    )
+    .await?;
     if !second_factors.is_empty() {
         let challenge = create_oauth_2fa_challenge(
             state,
@@ -682,6 +690,14 @@ pub async fn issue_downstream_authorization_with_consent(
     // Keep `oauth:state:{downstream_state}` intact until 2FA succeeds.
     let second_factors =
         probe_user_second_factors(state, &user, headers, Some(client_app.id)).await?;
+    herald_api_auth::eic_access_gate::require_mfa_or_enrollment(
+        state,
+        realm_id,
+        user.id,
+        &client_app,
+        !second_factors.is_empty(),
+    )
+    .await?;
     if !second_factors.is_empty() {
         let Some(downstream) = peek_downstream_state(&state.cache, downstream_state).await? else {
             return Err(ApiError::bad_request(
@@ -802,6 +818,15 @@ pub async fn issue_downstream_authorization_with_consent(
         }
     }
 
+    if let Some(pending) = peek_downstream_state(&state.cache, downstream_state).await?
+        && !herald_core::domain::client::is_cimd_client_id(&pending.client_id)
+    {
+        let target = load_enabled_client_app(state, realm_id, &pending.client_id).await?;
+        herald_api_auth::eic_access_gate::enforce_issuance(
+            state, realm_id, user_id, &target, false,
+        )
+        .await?;
+    }
     let redirect_uri =
         issue_downstream_authorization_code(state, realm_id, user_id, downstream_state).await?;
     audit_oauth_login_success(

@@ -31,6 +31,9 @@ pub struct CreateClientAppRequest {
     // Phone policy & OIDC phone-read authorization (US-SP-007)
     pub phone_policy: Option<ClientPhonePolicy>,
     pub allow_phone_read: Option<bool>,
+    pub assignment_required: Option<bool>,
+    pub require_mfa: Option<bool>,
+    pub login_url: Option<String>,
     pub default_locale: Option<String>,
 }
 
@@ -59,5 +62,8 @@ pub struct UpdateClientAppRequest {
     // Phone policy & OIDC phone-read authorization (US-SP-007)
     pub phone_policy: Option<ClientPhonePolicy>,
     pub allow_phone_read: Option<bool>,
+    pub assignment_required: Option<bool>,
+    pub require_mfa: Option<bool>,
+    pub login_url: Option<String>,
     pub default_locale: Option<String>,
 }

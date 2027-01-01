@@ -27,6 +27,7 @@ pub use jobs::PaymentAttemptExpiryJob;
 pub use jobs::PaymentEventRetryJob;
 pub use jobs::PointsExpirationJob;
 pub use jobs::PointsQuotaExpirationJob;
+pub use jobs::ScimOutboundJob;
 pub use jobs::WebhookCompensationJob;
 
 #[derive(Clone)]
@@ -57,6 +58,7 @@ where
     pub iap_reconciliation_interval_secs: u64,
     /// The only delivery path (API never sends inline); interval from `[webhook_delivery]
     /// sweep_interval_secs` (default 10s), which bounds the first-delivery latency contract.
+    pub scim_outbound: Option<Arc<ScimOutboundJob>>,
     pub outbound_delivery: Option<Arc<OutboundDeliveryJob>>,
     pub outbound_delivery_interval_secs: u64,
 }
@@ -109,6 +111,7 @@ where
             payment_attempt_expiry: None,
             iap_reconciliation: None,
             iap_reconciliation_interval_secs,
+            scim_outbound: None,
             outbound_delivery: None,
             outbound_delivery_interval_secs: 10,
         }
@@ -189,6 +192,7 @@ where
         let iap_reconciliation_interval =
             Duration::from_secs(self.config.iap_reconciliation_interval_secs);
         let payment_attempt_expiry = self.config.payment_attempt_expiry.clone();
+        let scim = self.config.scim_outbound.clone();
         let outbound_delivery = self.config.outbound_delivery.clone();
         let outbound_delivery_interval =
             Duration::from_secs(self.config.outbound_delivery_interval_secs);
@@ -209,6 +213,7 @@ where
                 iap_reconciliation,
                 iap_reconciliation_interval,
                 payment_attempt_expiry,
+                scim,
                 outbound_delivery,
                 outbound_delivery_interval,
             )
@@ -234,6 +239,7 @@ where
         iap_reconciliation: Option<Arc<IapReconciliationJob>>,
         iap_reconciliation_interval: Duration,
         payment_attempt_expiry: Option<Arc<PaymentAttemptExpiryJob>>,
+        scim: Option<Arc<ScimOutboundJob>>,
         outbound_delivery: Option<Arc<OutboundDeliveryJob>>,
         outbound_delivery_interval: Duration,
     ) {
@@ -273,6 +279,12 @@ where
         } else {
             Duration::MAX
         });
+        let mut scim_timer = tokio::time::interval(
+            scim.as_ref()
+                .map(|job| Duration::from_secs(job.config.sweep_interval_secs.max(1)))
+                .unwrap_or(Duration::MAX),
+        );
+        scim_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut outbound_delivery_timer = tokio::time::interval(if outbound_delivery.is_some() {
             outbound_delivery_interval
         } else {
@@ -281,6 +293,12 @@ where
 
         loop {
             tokio::select! {
+                _ = scim_timer.tick(), if scim.is_some() => {
+                    if let Some(job) = scim.clone() {
+                        Self::run_job_tick("outbound_scim", async move { job.run_once().await })
+                            .await;
+                    }
+                }
                 _ = expiration_timer.tick() => {
                     info!("Running background jobs...");
 

@@ -677,11 +677,16 @@ pub(crate) async fn oauth_redirect(
     nonce: &str,
     user: Uuid,
     protocol: EnterpriseProtocol,
+    strong: bool,
 ) -> Result<String, ApiError> {
     use crate::oauth_oidc;
     use herald_core::domain::{
         authentication::AuthMethod, security_constants::DEFAULT_OAUTH_CODE_TTL_SECONDS,
     };
+    if !herald_core::domain::client::is_cimd_client_id(client) {
+        let app = crate::mailflow::require_enabled_client(state, realm, client).await?;
+        crate::eic_access_gate::enforce_issuance(state, realm, user, &app, strong).await?;
+    }
     oauth_oidc::ensure_mcp_client_still_enabled(state, realm, client).await?;
     let data =
         oauth_oidc::load_and_match_state(&state.cache, client, uri, nonce, realm, true).await?;
@@ -709,7 +714,12 @@ pub(crate) async fn oauth_redirect(
         .cache
         .set_ex(
             &format!("oauth:code:{code}"),
-            record.into_bytes(),
+            if strong {
+                crate::eic_access_gate::strong_code(&record)?
+            } else {
+                record
+            }
+            .into_bytes(),
             DEFAULT_OAUTH_CODE_TTL_SECONDS,
         )
         .await
@@ -729,6 +739,7 @@ pub async fn issue_enterprise_browser_token(
     user_id: Uuid,
     client_id: Option<&str>,
     protocol: EnterpriseProtocol,
+    strong: bool,
 ) -> Result<herald_core::domain::authentication::BrowserTokenSet, ApiError> {
     let user = state
         .user_repository
@@ -744,6 +755,7 @@ pub async fn issue_enterprise_browser_token(
         ));
     };
 
+    crate::eic_access_gate::enforce_issuance(state, realm_id, user_id, &client_app, strong).await?;
     let auth_method = match protocol {
         EnterpriseProtocol::Ldap => herald_core::domain::authentication::AuthMethod::Ldap,
         _ => herald_core::domain::authentication::AuthMethod::Oauth,
@@ -754,6 +766,9 @@ pub async fn issue_enterprise_browser_token(
         .create_oauth_token_family(&user, &client_app, None, None, false, false, auth_method)
         .await
         .map_err(|e| ApiError::internal(format!("create browser token failed: {e}")))?;
+    if strong {
+        crate::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
+    }
     crate::consent_gate::record_enterprise_login_consent(state, realm_id, user_id).await;
     Ok(tokens)
 }
@@ -882,6 +897,7 @@ async fn complete_enterprise_session(
     redirect_uri: Option<&String>,
     oauth_state: Option<&String>,
     protocol: EnterpriseProtocol,
+    strong: bool,
 ) -> Result<EnterpriseCompletion, ApiError> {
     if let (Some(uri), Some(nonce)) = (redirect_uri, oauth_state) {
         if let Some(consent_url) = crate::oauth_oidc::oauth_consent_redirect_if_needed(
@@ -889,19 +905,27 @@ async fn complete_enterprise_session(
         )
         .await?
         {
-            let tokens =
-                issue_enterprise_browser_token(state, realm, user_id, Some(client), protocol)
-                    .await?;
+            let tokens = issue_enterprise_browser_token(
+                state,
+                realm,
+                user_id,
+                Some(client),
+                protocol,
+                strong,
+            )
+            .await?;
             return Ok(EnterpriseCompletion::DeferredConsent {
                 tokens,
                 redirect_url: consent_url,
             });
         }
-        let url = oauth_redirect(state, realm, client, uri, nonce, user_id, protocol).await?;
+        let url =
+            oauth_redirect(state, realm, client, uri, nonce, user_id, protocol, strong).await?;
         Ok(EnterpriseCompletion::Redirect(url))
     } else {
         Ok(EnterpriseCompletion::Tokens(
-            issue_enterprise_browser_token(state, realm, user_id, Some(client), protocol).await?,
+            issue_enterprise_browser_token(state, realm, user_id, Some(client), protocol, strong)
+                .await?,
         ))
     }
 }
@@ -979,6 +1003,7 @@ pub(crate) async fn finish_mfa(
         ch.redirect_uri.as_ref(),
         ch.state.as_ref(),
         ch.protocol,
+        true,
     )
     .await?;
     emit_login_audit(
@@ -1028,6 +1053,7 @@ async fn finalize_pending_login(
         challenge.redirect_uri.as_ref(),
         challenge.state.as_ref(),
         challenge.protocol,
+        false,
     )
     .await?
     {

@@ -42,3 +42,6 @@ jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
 
 [enterprise_identity]
 enabled = true
+
+[outbound_scim]
+allow_loopback_in_non_prod = true

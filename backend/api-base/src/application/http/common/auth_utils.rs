@@ -399,6 +399,9 @@ mod tests {
             mcp_token_generation: 0,
             phone_policy: herald_core::domain::client::entities::ClientPhonePolicy::Inherit,
             allow_phone_read: false,
+            assignment_required: false,
+            require_mfa: false,
+            login_url: None,
             default_locale: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
@@ -421,6 +424,8 @@ mod tests {
             credential_class,
             allowed_scopes: HashSet::from_iter(allowed_scopes),
             auth_method: herald_core::domain::authentication::AuthMethod::Unknown,
+            mfa_verified: false,
+            user_client_epoch: 0,
             audience: None,
         }
     }

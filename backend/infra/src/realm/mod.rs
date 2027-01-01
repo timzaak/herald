@@ -252,6 +252,19 @@ impl RealmRepository for PostgresRealmRepository {
 /// `app/migrations/*.sql`; table names static — only `realm_id` is bound).
 /// `oidc_signing_key` is platform-level and deliberately untouched.
 const WIPE_TABLE_STATEMENTS: &[&str] = &[
+    // Enterprise Identity Center (0017): tasks -> links -> configs; SAML runtime -> SP/IdP certs; assignments -> group members -> groups
+    "DELETE FROM eic_scim_outbound_tasks WHERE realm_id = $1",
+    "DELETE FROM eic_scim_user_links WHERE realm_id = $1",
+    "DELETE FROM eic_scim_outbound_configs WHERE realm_id = $1",
+    "DELETE FROM eic_saml_request_replays WHERE realm_id = $1",
+    "DELETE FROM eic_saml_authn_transactions WHERE realm_id = $1",
+    "DELETE FROM eic_saml_disclosure_grants WHERE realm_id = $1",
+    "DELETE FROM eic_saml_subjects WHERE realm_id = $1",
+    "DELETE FROM eic_saml_sp_apps WHERE realm_id = $1",
+    "DELETE FROM eic_saml_idp_certificates WHERE realm_id = $1",
+    "DELETE FROM eic_app_assignments WHERE realm_id = $1",
+    "DELETE FROM eic_employee_group_members WHERE realm_id = $1",
+    "DELETE FROM eic_employee_groups WHERE realm_id = $1",
     // Outbound webhooks: delivery → event → subscription (delivery RESTRICTs both)
     "DELETE FROM outbound_delivery WHERE realm_id = $1",
     "DELETE FROM outbound_event WHERE realm_id = $1",

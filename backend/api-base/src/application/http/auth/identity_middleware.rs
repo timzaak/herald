@@ -148,6 +148,8 @@ pub async fn authenticate_bearer_for(
         credential_class: token_data.credential_class,
         allowed_scopes: token_data.allowed_scopes,
         auth_method: token_data.auth_method,
+        mfa_verified: token_data.mfa_verified,
+        user_client_epoch: token_data.user_client_epoch,
         audience: token_data.audience,
     };
     Ok((Identity::User(user), credential_context))

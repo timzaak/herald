@@ -2650,6 +2650,9 @@ mod tests {
         async fn revoke_client_families(&self, _client_app_id: Uuid) -> Result<(), CoreError> {
             Ok(())
         }
+        async fn revoke_user_client_families(&self, _: &str, _: Uuid) -> Result<(), CoreError> {
+            unreachable!()
+        }
         async fn revoke_user_families(&self, _user_id: &str) -> Result<(), CoreError> {
             let calls = self.revoke_calls.clone();
             let err = self.revoke_err.clone();

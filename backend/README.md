@@ -12,6 +12,13 @@ Rust workspace（22 crate，`backend/Cargo.toml` 为根），Herald 多租户认
 - **测试支撑** — `test-db`（测试数据库连接）、`test-support`（schema 隔离测试上下文与公共 helper）、`integration-tests`（SDK 集成测试，见下）。
 - `config/` 为运行配置 TOML，非 crate。
 
+## 企业统一身份中心
+
+- `api-admin/src/identity_center.rs` 管理员工组、应用分配、返岗确认、Realm 签名证书、SP 信任和出站 SCIM 配置。
+- `api-auth/src/user_portal.rs` 提供员工门户，`saml_idp.rs` 处理 SP 发起的 SSO，`eic_access_gate.rs` 供各登录与发码入口核验准入。
+- `domain/src/identity_center.rs` 定义准入判定，`infra/src/identity_center.rs` 读取当前分配并在事务中生成供给任务。
+- `worker/src/jobs/scim_outbound_job.rs` 处理下游开通和停用。`outbound_scim.allow_loopback_in_non_prod` 仅供非生产环境连接本机服务。
+
 ## Webhook：入站与出站是两套能力（文件同名，语义相反）
 
 - **入站**（支付 Provider → Herald，回调验签与履约）：`api-billing/src/webhooks.rs` 及同目录 `webhook_*` 文件；补偿任务 `worker/src/jobs/webhook_compensation_job.rs`。场景测试在 `api/src/tests/scenarios/billing/`。

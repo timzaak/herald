@@ -90,6 +90,10 @@ pub struct BrowserAccessTokenData {
     /// Per-user revocation epoch at family creation; stale vs current epoch = revoked.
     #[serde(default)]
     pub user_epoch: u64,
+    #[serde(default)]
+    pub user_client_epoch: u64,
+    #[serde(default)]
+    pub mfa_verified: bool,
     /// Per-client revocation epoch at family creation; stale vs current epoch = revoked.
     #[serde(default)]
     pub client_epoch: u64,
@@ -226,8 +230,20 @@ pub enum ReauthCredential {
     },
 }
 
+impl From<&ReauthCredential> for ReauthFactor {
+    fn from(credential: &ReauthCredential) -> Self {
+        match credential {
+            ReauthCredential::Password(_) => Self::Password,
+            ReauthCredential::Totp(_) => Self::Totp,
+            ReauthCredential::Passkey { .. } => Self::Passkey,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct ReauthResult {
+    pub factor: ReauthFactor,
+    pub verified_at: DateTime<Utc>,
     pub realm_id: String,
     pub client_app_id: Uuid,
     pub user_id: String,

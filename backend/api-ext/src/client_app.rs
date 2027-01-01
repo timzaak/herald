@@ -131,6 +131,9 @@ pub async fn create_client_app(
         turnstile_secret_key: None,
         phone_policy: None,
         allow_phone_read: None,
+        assignment_required: None,
+        require_mfa: None,
+        login_url: None,
         default_locale: None,
     };
     match state

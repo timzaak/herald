@@ -6,6 +6,8 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
+samael = { workspace = true }
 herald-domain = { path = "../domain" }
 herald-entity = { path = "../entity" }
 herald-infra-stripe = { path = "../infra-stripe" }

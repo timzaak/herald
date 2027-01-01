@@ -233,6 +233,15 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
         }
     }
 
+    // Deparse against the destination search path so references to template
+    // tables are always qualified, even on the migration connection.
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"SET LOCAL search_path TO "{new_schema}""#
+    )))
+    .execute(&mut *tx)
+    .await
+    .unwrap();
     let views: Vec<(String, String)> = sqlx::query_as(
         r#"
         SELECT table_name, view_definition
@@ -242,11 +251,14 @@ pub async fn clone_schema_from_template(pool: &PgPool, template_schema: &str, ne
         "#,
     )
     .bind(template_schema)
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await
-    .unwrap_or_default();
+    .unwrap();
+    tx.commit().await.unwrap();
 
     for (view_name, view_definition) in views {
+        let view_definition =
+            view_definition.replace(&format!("{template_schema}."), &format!("{new_schema}."));
         let create_view_sql = format!(
             r#"CREATE VIEW "{}".{} AS {}"#,
             new_schema, view_name, view_definition
@@ -405,7 +417,7 @@ async fn execute_sql_batch_with_do_blocks(
             current_statement.push_str(line);
             current_statement.push('\n');
 
-            if trimmed.contains("$$") && trimmed.contains("END") {
+            if trimmed.ends_with("$$;") {
                 in_do_block = false;
                 execute_statement(conn, &current_statement).await;
                 current_statement.clear();

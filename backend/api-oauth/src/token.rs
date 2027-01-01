@@ -442,13 +442,28 @@ async fn token_authorization_code(
     }
     // The code outlives the login by up to its TTL; a user disabled in
     // between must not receive credentials of any face.
-    if stored_resource.is_some() && user.status.is_disabled() {
+    if user.status.is_disabled() {
         return Ok(token_grant_error(
             "invalid_grant",
             "authorization code user is invalid",
         ));
     }
 
+    let strong = stored["mfa_verified"].as_bool().unwrap_or(false);
+    if let Some(app) = &client_app
+        && let Err(err) = herald_api_auth::eic_access_gate::enforce_issuance(
+            state, realm_id, user.id, app, strong,
+        )
+        .await
+    {
+        if stored_resource.is_some() && !err.status().is_server_error() {
+            return Ok(token_grant_error(
+                "invalid_grant",
+                "Application access denied",
+            ));
+        }
+        return Err(err);
+    }
     let stored_auth_method = stored["auth_method"]
         .as_str()
         .map(AuthMethod::from_str_or_unknown)
@@ -562,6 +577,16 @@ async fn token_authorization_code(
                     ApiError::internal("Internal server error")
                 })?;
 
+            if strong {
+                let current = token_service
+                    .lookup_refresh_context(&issuance.refresh_token)
+                    .await
+                    .map_err(|_| ApiError::internal("Cannot verify session"))?
+                    .ok_or_else(|| ApiError::unauthorized("Session expired"))?;
+                token_service
+                    .mark_family_mfa_verified(current.family_id, Some(chrono::Utc::now()))
+                    .await?;
+            }
             // Signed after all family-write inputs are in hand; failable only on
             // key material, already exercised by the pre-fetch above.
             let scope_wire = granted.join(" ");
@@ -663,6 +688,10 @@ async fn token_authorization_code(
             }
         };
 
+        if strong {
+            herald_api_auth::eic_access_gate::mark_issued_family(state, &tokens.access_token)
+                .await?;
+        }
         return Ok(mcp_token_response(&McpTokenResponse {
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
@@ -737,6 +766,9 @@ async fn token_authorization_code(
             ApiError::internal("Internal server error")
         })?;
 
+    if strong {
+        herald_api_auth::eic_access_gate::mark_issued_family(state, &tokens.access_token).await?;
+    }
     // Best-effort audit after the family write — it never fails the exchange.
     if openid_requested {
         crate::oidc_id_token::audit_id_token_issued(state, realm_id, &user, &request_client_id, ip)
@@ -933,6 +965,31 @@ async fn token_refresh(
         ));
     }
 
+    if !herald_core::domain::client::is_cimd_client_id(request_client_id) {
+        let app = state
+            .service
+            .client_service()
+            .get_client_app_by_client_id(realm_id, request_client_id)
+            .await
+            .map_err(map_client_error)?;
+        if let Err(err) = herald_api_auth::eic_access_gate::enforce_issuance(
+            state,
+            realm_id,
+            user_id,
+            &app,
+            family.mfa_verified,
+        )
+        .await
+        {
+            if err.status().is_server_error() {
+                return Err(err);
+            }
+            return Ok(token_grant_error(
+                "invalid_grant",
+                "Application access denied",
+            ));
+        }
+    }
     if family_audience == canonical {
         // CIMD: no client_app row; the Lua binding re-checks (realm/client/
         // audience/generation) remain authoritative; user checks above still ran.

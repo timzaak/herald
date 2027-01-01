@@ -12,6 +12,7 @@ pub mod audit;
 pub mod client_apps;
 pub mod dashboard;
 pub mod enterprise_identity;
+pub mod identity_center;
 pub mod mcp_resources;
 pub mod permission;
 pub mod role_definitions;
@@ -25,6 +26,36 @@ pub use admin::admin_router_with_middleware;
 #[derive(utoipa::OpenApi)]
 #[openapi(
     paths(
+        crate::identity_center::get_realm_saml_idp_config,
+        crate::identity_center::generate_standby_saml_idp_cert,
+        crate::identity_center::activate_standby_saml_idp_cert,
+        crate::identity_center::retire_saml_idp_cert,
+        crate::identity_center::get_app_saml_sp_config,
+        crate::identity_center::parse_saml_sp_metadata_xml,
+        crate::identity_center::upsert_app_saml_sp_config,
+        crate::identity_center::delete_app_saml_sp_config,
+        crate::identity_center::get_user_restore_preview,
+        crate::identity_center::confirm_user_restore,
+        crate::identity_center::get_user_offboarding_summary,
+        crate::identity_center::get_app_scim_outbound_config,
+        crate::identity_center::upsert_app_scim_outbound_config,
+        crate::identity_center::list_app_scim_provisioning_links,
+        crate::identity_center::retry_scim_provisioning_link,
+        crate::identity_center::confirm_scim_conflict_link,
+        crate::identity_center::cancel_scim_conflict_link,
+        crate::identity_center::list_user_app_assignments,
+        crate::identity_center::list_group_app_assignments,
+        crate::identity_center::list_employee_groups,
+        crate::identity_center::create_employee_group,
+        crate::identity_center::update_employee_group,
+        crate::identity_center::get_employee_group,
+        crate::identity_center::list_user_groups,
+        crate::identity_center::delete_employee_group,
+        crate::identity_center::add_employee_group_members,
+        crate::identity_center::remove_employee_group_member,
+        crate::identity_center::create_app_assignments,
+        crate::identity_center::delete_app_assignment,
+        crate::identity_center::list_app_assignments,
         crate::admin::admin_users::list_users,
         crate::admin::admin_users::create_user,
         crate::admin::admin_users::get_user,
