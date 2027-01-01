@@ -337,6 +337,65 @@ mod creem_compensation_refund_scenarios {
         .expect("payment_refunds rows")
     }
 
+    /// Seeds the payment-granted role a fulfilled purchase attaches to the
+    /// attempt (source='payment', source_id=attempt id).
+    async fn seed_payment_role(
+        ctx: &SchemaTestContext,
+        realm_id: &str,
+        user_id: Uuid,
+        source_id: &str,
+    ) {
+        let pool = &ctx.app_state.pool;
+        let role_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO roles (id, name, realm_id, client_id, is_builtin) \
+             VALUES ($1, $2, $3, $4, false)",
+        )
+        .bind(role_id)
+        .bind(format!("comp-role-{}", Uuid::now_v7().simple()))
+        .bind(realm_id)
+        .bind(&ctx._client_id)
+        .execute(pool)
+        .await
+        .expect("seed role");
+
+        sqlx::query(
+            "INSERT INTO user_roles \
+                 (id, user_id, role_id, realm_id, client_id, \
+                  principal_type, principal_id, source, source_id) \
+             VALUES ($1, $2, $3, $4, $5, 'user', $6, 'payment', $7)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(user_id)
+        .bind(role_id)
+        .bind(realm_id)
+        .bind(&ctx._client_id)
+        .bind(user_id.to_string())
+        .bind(source_id)
+        .execute(pool)
+        .await
+        .expect("seed payment-granted role");
+    }
+
+    /// Payment-granted roles still attached to the given attempt source.
+    async fn payment_role_count(
+        ctx: &SchemaTestContext,
+        realm_id: &str,
+        user_id: Uuid,
+        source_id: &str,
+    ) -> i64 {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM user_roles \
+             WHERE realm_id = $1 AND user_id = $2 AND source = 'payment' AND source_id = $3",
+        )
+        .bind(realm_id)
+        .bind(user_id)
+        .bind(source_id)
+        .fetch_one(&ctx.app_state.pool)
+        .await
+        .expect("payment role count")
+    }
+
     async fn payment_event_processed(
         ctx: &SchemaTestContext,
         realm_id: &str,
@@ -455,5 +514,134 @@ mod creem_compensation_refund_scenarios {
             "no second synthetic refund row may be recorded for the same refund"
         );
         assert_eq!(rows[0].0, "re_live_partial");
+    }
+
+    /// FIX #6 (role-revoke replay): a full refund commits its refund row and
+    /// CREDIT revocation, then the role revoke fails — the event stays pending.
+    /// The retry sweep must NOT tombstone it as "already reconciled": it
+    /// replays the recorded refund row through the primitive's duplicate path
+    /// (no credit re-revoke, no second row) and retries the role revoke.
+    #[test_context(SchemaTestContext)]
+    #[tokio::test]
+    async fn test_creem_compensation_replays_recorded_full_refund_to_retry_role_revoke(
+        ctx: &mut SchemaTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        // bucket_key allows only [a-z0-9-]; keep the tag separator a hyphen.
+        let tag = format!("replay-{}", Uuid::now_v7().simple());
+        let fixture = seed_fulfilled_creem_topup(ctx, &tag).await;
+
+        // Role granted by the purchase; the live full refund recorded its row
+        // and revoked the credits, but the role revoke never committed.
+        let attempt_source = fixture.attempt_id.to_string();
+        seed_payment_role(ctx, &realm_id, fixture.user_id, &attempt_source).await;
+        ctx.app_state
+            .points_service
+            .revoke_topup_refund(TopupRefundRevokeRequest {
+                realm_id: &realm_id,
+                user_id: fixture.user_id,
+                payment_attempt_id: fixture.attempt_id,
+                payment_provider: "creem",
+                refund_id: "re_live_full",
+                refund_amount: 1000,
+                original_payment_amount: 1000,
+                provider_cumulative_refunded: None,
+            })
+            .await
+            .expect("live full refund must record its row and revoke credits");
+        assert_eq!(
+            payment_role_count(ctx, &realm_id, fixture.user_id, &attempt_source).await,
+            1,
+            "precondition: the role revoke was missed"
+        );
+
+        // The retry sweep sees the same cumulative figure — already recorded.
+        let sweep_event = sweep_refund_created(&fixture.tx_id, &fixture.order_id, 1000);
+        WebhookEventProcessorImpl::new((*ctx.app_state).clone())
+            .reprocess_event(&realm_id, "creem", "refund.created", &sweep_event)
+            .await
+            .expect("the replay must succeed so the missed role revoke is retried");
+
+        assert!(
+            payment_event_processed(ctx, &realm_id, &format!("{}:refund.created", fixture.tx_id))
+                .await,
+            "the event settles as processed only after the role revoke ran"
+        );
+        assert_eq!(
+            payment_role_count(ctx, &realm_id, fixture.user_id, &attempt_source).await,
+            0,
+            "a fully-refunded topup must not keep payment-granted roles (FIX #6)"
+        );
+        let (revoked, remaining) =
+            topup_ledger_totals(ctx, &realm_id, fixture.user_id, fixture.attempt_id).await;
+        assert_eq!(
+            (revoked, remaining),
+            (10000, 0),
+            "the replay rides the duplicate path — already-revoked credits are never re-revoked"
+        );
+        let rows = refund_rows(ctx, fixture.attempt_id).await;
+        assert_eq!(
+            rows.len(),
+            1,
+            "the replay must not record a second refund row"
+        );
+        assert_eq!(rows[0].0, "re_live_full");
+    }
+
+    /// Divergence pin (FIX #7 accepted race): when the recorded refund total
+    /// EXCEEDS the sweep's cumulative figure — the aftermath of a live commit
+    /// landing between the sweep's read and its insert — the increment is
+    /// unknowable: the event must stay pending for review/alerting, never
+    /// tombstone, and never revoke a fuzzy corrective amount.
+    #[test_context(SchemaTestContext)]
+    #[tokio::test]
+    async fn test_creem_compensation_recorded_total_above_cumulative_stays_pending(
+        ctx: &mut SchemaTestContext,
+    ) {
+        let realm_id = ctx._realm_id.clone();
+        // bucket_key allows only [a-z0-9-]; keep the tag separator a hyphen.
+        let tag = format!("div-{}", Uuid::now_v7().simple());
+        let fixture = seed_fulfilled_creem_topup(ctx, &tag).await;
+
+        // The race aftermath: rows the live path recorded sum to 1000 while the
+        // (stale) sweep payload still carries a 500 cumulative figure.
+        ctx.app_state
+            .points_service
+            .revoke_topup_refund(TopupRefundRevokeRequest {
+                realm_id: &realm_id,
+                user_id: fixture.user_id,
+                payment_attempt_id: fixture.attempt_id,
+                payment_provider: "creem",
+                refund_id: "re_race_live",
+                refund_amount: 1000,
+                original_payment_amount: 1000,
+                provider_cumulative_refunded: None,
+            })
+            .await
+            .expect("live full refund must record its row");
+
+        let sweep_event = sweep_refund_created(&fixture.tx_id, &fixture.order_id, 500);
+        let result = WebhookEventProcessorImpl::new((*ctx.app_state).clone())
+            .reprocess_event(&realm_id, "creem", "refund.created", &sweep_event)
+            .await;
+        assert!(
+            result.is_err(),
+            "a negative remainder must fail loudly instead of guessing an increment"
+        );
+        assert!(
+            !payment_event_processed(ctx, &realm_id, &format!("{}:refund.created", fixture.tx_id))
+                .await,
+            "divergence stays pending for manual review (revocation events alert after 24h)"
+        );
+        let (revoked, remaining) =
+            topup_ledger_totals(ctx, &realm_id, fixture.user_id, fixture.attempt_id).await;
+        assert_eq!(
+            (revoked, remaining),
+            (10000, 0),
+            "divergence must not trigger a corrective (fuzzy) revoke or a re-grant"
+        );
+        let rows = refund_rows(ctx, fixture.attempt_id).await;
+        assert_eq!(rows.len(), 1, "no additional refund row on divergence");
+        assert_eq!(rows[0].0, "re_race_live");
     }
 }

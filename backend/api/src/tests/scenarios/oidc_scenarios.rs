@@ -619,6 +619,16 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         .await
         .expect("Failed to disable user");
 
+    // The deferred-consent login already minted the session family the
+    // consent page rides on; the pinned invariant is that the rejected
+    // exchange mints nothing new for the disabled user.
+    let conn = &ctx._app_state.cache;
+    let mut families_before: Vec<String> = conn
+        .smembers(&format!("bt:user_fams:{user_id}"))
+        .await
+        .expect("SMEMBERS on the user family index must succeed");
+    families_before.sort();
+
     let token_response = oauth_token_exchange(
         ctx,
         &realm_id,
@@ -643,14 +653,14 @@ async fn test_scenario_oidc_disabled_user_rejected_in_exchange(ctx: &mut SchemaT
         "no tokens of any kind may be issued; got {error_json}"
     );
 
-    let conn = &ctx._app_state.cache;
-    let families: Vec<String> = conn
+    let mut families_after: Vec<String> = conn
         .smembers(&format!("bt:user_fams:{user_id}"))
         .await
         .expect("SMEMBERS on the user family index must succeed");
-    assert!(
-        families.is_empty(),
-        "a rejected exchange must not leave a browser token family behind; got {families:?}"
+    families_after.sort();
+    assert_eq!(
+        families_after, families_before,
+        "a rejected exchange must not mint any new browser token family; got {families_after:?}"
     );
 }
 

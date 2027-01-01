@@ -2502,6 +2502,27 @@ async fn recorded_creem_refund_total(
     .map_err(|e| CoreError::DatabaseError(e.to_string()))
 }
 
+/// The attempt's recorded refund row that closed the full-refund gate
+/// (`cumulative_refunded_after >= original_payment_amount`), if any: proof the
+/// credit clawback committed under the gate the role revoke depends on.
+async fn fully_refunded_creem_refund_row(
+    app_state: &AppState,
+    realm_id: &str,
+    attempt_id: Uuid,
+) -> Result<Option<(String, i64, i64)>, CoreError> {
+    sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT refund_id, amount, original_payment_amount FROM payment_refunds \
+         WHERE payment_attempt_id = $1 AND realm_id = $2 AND payment_provider = 'creem' \
+           AND cumulative_refunded_after >= original_payment_amount \
+         ORDER BY cumulative_refunded_after DESC, created_at DESC LIMIT 1",
+    )
+    .bind(attempt_id)
+    .bind(realm_id)
+    .fetch_optional(&app_state.pool)
+    .await
+    .map_err(|e| CoreError::DatabaseError(e.to_string()))
+}
+
 struct ResolvedCreemRefundTarget {
     payment_id: String,
     attempt_id: Uuid,
@@ -2513,7 +2534,9 @@ struct ResolvedCreemRefundTarget {
 /// `refund.created` payloads from local billing records. The REST sweep only carries
 /// the transaction's CUMULATIVE `refundedAmount`, so the increment handed to
 /// `handle_refund_created` is that figure minus refunds already recorded locally;
-/// `None` means the clawback is already complete (nothing left to revoke).
+/// `None` means every recorded refund is partial (nothing left to revoke, the
+/// full-refund role gate never opened). A recorded FULL refund instead replays
+/// under its recorded refund id so a missed role revoke is retried.
 /// Unresolvable events stay incomplete so `reprocess_creem_event` keeps them
 /// un-tombstoned for retry/review.
 async fn enrich_creem_compensation_refund_event(
@@ -2638,19 +2661,49 @@ async fn enrich_creem_compensation_refund_event(
         // `paymentId` absent so the parse fails and the row stays pending —
         // proceeding with the payload's ORIGINAL amount would full-revoke.
         let mut refund_increment_unresolved = false;
+        // (refund_id, amount, original_payment_amount) of a recorded FULL refund
+        // the replay must carry — see the remainder == 0 arm below.
+        let mut recorded_full_refund_replay: Option<(String, i64, i64)> = None;
         if let Some(target) = &resolved {
             if let Some(cumulative) = cumulative_refunded {
+                // Accepted race: this read sits outside the primitive's
+                // per-attempt advisory lock — a live-webhook refund committing
+                // before the insert double-records; the next sweep detects it
+                // (recorded > cumulative → pending, never a fuzzy revoke).
                 match recorded_creem_refund_total(app_state, realm_id, target.attempt_id).await {
                     Ok(recorded) => {
                         let remainder = cumulative.saturating_sub(recorded);
                         if remainder == 0 {
-                            info!(
-                                realm_id = %realm_id,
-                                payment_attempt_id = %target.attempt_id,
-                                cumulative_refunded = cumulative,
-                                "Creem compensation refund fully recorded by earlier deliveries — nothing left to revoke"
-                            );
-                            return None;
+                            // A refund row proves the CREDIT revoke committed,
+                            // not the ROLE revoke that runs after it: a recorded
+                            // full refund must replay to retry that role revoke.
+                            match fully_refunded_creem_refund_row(
+                                app_state,
+                                realm_id,
+                                target.attempt_id,
+                            )
+                            .await
+                            {
+                                Ok(Some(row)) => recorded_full_refund_replay = Some(row),
+                                Ok(None) => {
+                                    info!(
+                                        realm_id = %realm_id,
+                                        payment_attempt_id = %target.attempt_id,
+                                        cumulative_refunded = cumulative,
+                                        "Creem compensation refund fully recorded by earlier deliveries — nothing left to revoke"
+                                    );
+                                    return None;
+                                }
+                                Err(e) => {
+                                    warn!(
+                                        realm_id = %realm_id,
+                                        payment_attempt_id = %target.attempt_id,
+                                        error = %e,
+                                        "Creem compensation refund: cannot read recorded refund rows — resolving nothing so the row stays pending"
+                                    );
+                                    refund_increment_unresolved = true;
+                                }
+                            }
                         }
                         if remainder > 0 {
                             object.insert("amount".to_string(), Value::from(remainder));
@@ -2694,6 +2747,16 @@ async fn enrich_creem_compensation_refund_event(
 
         if !has_original_amount && let Some(original) = original_amount {
             object.insert("originalAmount".to_string(), Value::from(original));
+        }
+
+        // Replay an already-recorded FULL refund under its recorded refund id
+        // and figures: the primitive's ON CONFLICT duplicate path re-reports the
+        // row's own gate state (fully_refunded, no credit re-revoke), so
+        // `handle_refund_created` retries the missed role revoke idempotently.
+        if let Some((refund_id, amount, original)) = recorded_full_refund_replay {
+            object.insert("amount".to_string(), Value::from(amount));
+            object.insert("originalAmount".to_string(), Value::from(original));
+            object.insert("id".to_string(), Value::String(refund_id));
         }
 
         if object
@@ -2806,9 +2869,12 @@ pub(crate) async fn reprocess_creem_event(
         match enrich_creem_compensation_refund_event(&app_state, realm_id, event).await {
             Some(enriched) => std::borrow::Cow::Owned(enriched),
             None => {
-                // The cumulative refundedAmount is fully covered by refund rows
-                // the live webhook (or an earlier sweep) already recorded; the
-                // clawback is complete, so tombstone instead of re-revoking.
+                // The cumulative refundedAmount is fully covered by PARTIAL
+                // refund rows the live webhook (or an earlier sweep) already
+                // recorded — the full-refund role gate never opened, so the
+                // clawback is complete: tombstone instead of re-revoking. (A
+                // recorded FULL refund replays through the handler instead, to
+                // retry a possibly-missed role revoke.)
                 if let Err(mark_err) = app_state
                     .billing_repository
                     .mark_payment_event_processed(saved_event.id)

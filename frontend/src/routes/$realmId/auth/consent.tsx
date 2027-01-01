@@ -157,7 +157,9 @@ export function OAuthConsentPage() {
       router.navigate({ to: realmPath(realmContext, '/auth/login'), params: { realmId } })
       return
     }
-    if (!flowAuthenticated && oauthParams) {
+    if ((!flowAuthenticated || ticketFailed) && oauthParams) {
+      // A failed ticket handoff cannot borrow the restored session: consent
+      // must continue as the account that freshly logs in.
       router.navigate({
         to: realmPath(realmContext, '/auth/login'),
         params: { realmId },
@@ -172,9 +174,9 @@ export function OAuthConsentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flowAuthenticated, ticketFailed])
 
-  // A present, unredeemed ticket is a pending session handoff: the probe must
-  // not run against the restored session while the exchange is in flight.
-  const ticketHandoff = !!search.consentTicket && !ticketFailed
+  // A ticket param marks a pending (or failed) session handoff: the probe
+  // must not run against the restored session while it is unresolved.
+  const ticketHandoff = !!search.consentTicket
 
   const probeQuery = useQuery({
     queryKey: ['oauth-consent-probe', realmId, oauthParams?.state],

@@ -769,32 +769,35 @@ async fn find_or_create_user_by_email(
             Ok(user.id)
         }
         Err(herald_core::domain::common::entities::app_errors::CoreError::NotFound) => {
-            // First-time signup must not key the account by a provider-UNverified real
-            // email (the same squatting defect class the linking gate above blocks):
-            // continue on the subject-derived placeholder — the form no-email social
-            // logins mint — so the real email never becomes an account key.
-            let create_email = if !user_info.verified {
-                match provider_owned_placeholder_email_of(user_info) {
-                    Some(placeholder) => {
-                        tracing::info!(
-                            realm_id = %realm_id,
-                            provider = %user_info.provider_type.as_str(),
-                            "OAuth auto-register continues on the subject-derived placeholder: provider email not verified"
-                        );
-                        placeholder
-                    }
-                    None => {
-                        // No placeholder form for this provider: stay fail-closed.
-                        tracing::warn!(
-                            realm_id = %realm_id,
-                            provider = %user_info.provider_type.as_str(),
-                            "Blocked OAuth auto-register: provider email not verified"
-                        );
-                        return Err(AuthError::Forbidden(
-                            "Provider email is not verified; cannot create an account with it"
-                                .to_string(),
-                        ));
-                    }
+            // Facebook forces `verified=false` (Graph exposes no per-email
+            // verification): signup continues on the subject-derived placeholder
+            // instead of the real email. Other providers' unverified flags are
+            // authoritative signals — they stay fail-closed (no-email placeholder
+            // logins keep creating as before).
+            let create_email = if !user_info.verified
+                && !is_provider_owned_placeholder_email(user_info)
+            {
+                if user_info.provider_type == ProviderType::Facebook
+                    && let Some(placeholder) = provider_owned_placeholder_email_of(user_info)
+                {
+                    tracing::info!(
+                        realm_id = %realm_id,
+                        provider = %user_info.provider_type.as_str(),
+                        "OAuth auto-register continues on the subject-derived placeholder: provider email not verified"
+                    );
+                    // The recovery lookup normalizes; store the account key
+                    // in that same form so subject case cannot break it.
+                    normalize_email(&placeholder)
+                } else {
+                    tracing::warn!(
+                        realm_id = %realm_id,
+                        provider = %user_info.provider_type.as_str(),
+                        "Blocked OAuth auto-register: provider email not verified"
+                    );
+                    return Err(AuthError::Forbidden(
+                        "Provider email is not verified; cannot create an account with it"
+                            .to_string(),
+                    ));
                 }
             } else {
                 user_info.email.clone()
