@@ -2530,17 +2530,20 @@ async fn test_scenario_totp_concurrent_reauth_single_ticket(ctx: &mut TestContex
     let password = "password123";
     create_test_user(ctx, email, password).await;
     setup_realm_totp_config(ctx, true, false).await;
-    let (secret, _) = enable_totp_for_concurrency_test(ctx, email, password).await;
+    let (secret, backup_codes) = enable_totp_for_concurrency_test(ctx, email, password).await;
 
-    // Complete one login ceremony to obtain a full browser session (reauth
-    // verifies carry a Bearer token, not the ceremony temp token).
+    // Keep login independent of the 30-second window used by both reauth requests.
     let (temp_token, _) = create_temp_totp_session(ctx, email, password).await;
-    let consumed = generate_totp_code(&secret);
-    let (session_token, _) =
-        complete_totp_login(ctx, &ctx._realm_id, &temp_token, Some(&consumed), None)
-            .await
-            .expect("setup login should succeed");
-    let code = generate_next_totp_code(&secret);
+    let (session_token, _) = complete_totp_login(
+        ctx,
+        &ctx._realm_id,
+        &temp_token,
+        None,
+        Some(&backup_codes[0]),
+    )
+    .await
+    .expect("setup login should succeed");
+    let code = generate_totp_code(&secret);
 
     let (resp_a, resp_b) = tokio::join!(
         attempt_reauth_verify_totp(ctx, &session_token, "bind_authenticator", &code),

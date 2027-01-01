@@ -203,7 +203,7 @@ async fn disclosure_is_bound_to_employee_attributes_and_sp_configuration(
 ) {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use samael::ToXml;
-    let f = Fixture::new(ctx).await;
+    let mut f = Fixture::new(ctx).await;
     let assignment = f.assign(ctx).await;
     let idp = call(
         ctx,
@@ -286,6 +286,7 @@ async fn disclosure_is_bound_to_employee_attributes_and_sp_configuration(
         "attribute_changed",
         "approved",
         "expanded",
+        "passive_policy_change",
         "switched_user",
         "config_changed",
         "revoked",
@@ -294,7 +295,7 @@ async fn disclosure_is_bound_to_employee_attributes_and_sp_configuration(
         if case == "placeholder" {
             sqlx::query("UPDATE account SET email='generated@facebook.placeholder',email_verified=true WHERE id=$1::uuid").bind(&f.uid).execute(&ctx.app_state.pool).await.unwrap();
         }
-        req.is_passive = Some(case == "passive");
+        req.is_passive = Some(case.starts_with("passive"));
         req.force_authn = Some(case == "force");
         let loc = call(ctx, "", "GET", &signed(&req), Value::Null, 302).await;
         let url = url::Url::parse(loc.as_str().unwrap()).unwrap();
@@ -313,6 +314,29 @@ async fn disclosure_is_bound_to_employee_attributes_and_sp_configuration(
                 )
                 .unwrap();
                 assert!(xml.contains("NoPassive") && xml.contains("SignatureValue"));
+            }
+            "passive_policy_change" => {
+                assert_eq!(p["status"], "ready_to_decide");
+                sqlx::query("UPDATE client_app SET require_mfa=true WHERE id=$1::uuid")
+                    .bind(&f.app)
+                    .execute(&ctx.app_state.pool)
+                    .await
+                    .unwrap();
+                let result = call(ctx, &f.token, "POST", &decision, approve.clone(), 200).await;
+                assert_eq!(result["status"], "passive_error");
+                let xml = String::from_utf8(
+                    STANDARD
+                        .decode(result["formPost"]["samlResponse"].as_str().unwrap())
+                        .unwrap(),
+                )
+                .unwrap();
+                assert!(xml.contains("NoPassive") && xml.contains("SignatureValue"));
+                call(ctx, &f.token, "POST", &decision, approve, 409).await;
+                sqlx::query("UPDATE client_app SET require_mfa=false WHERE id=$1::uuid")
+                    .bind(&f.app)
+                    .execute(&ctx.app_state.pool)
+                    .await
+                    .unwrap();
             }
             "force" => {
                 assert_eq!(p["reauthRequired"], true);
@@ -361,6 +385,43 @@ async fn disclosure_is_bound_to_employee_attributes_and_sp_configuration(
                 call(ctx, &f.token, "GET", &path, Value::Null, 409).await;
             }
             "approved" => {
+                use herald_core::domain::{
+                    authentication::{AuthMethod, BrowserTokenService},
+                    client::ports::ClientService,
+                    user::UserRepository,
+                };
+                let state = &ctx.app_state;
+                let employee = state
+                    .user_repository
+                    .get_user_by_id(f.uid.parse().unwrap())
+                    .await
+                    .unwrap();
+                for (client, status) in [("managed-app", 403), (&*ctx._client_id, 200)] {
+                    let app = state
+                        .service
+                        .client_service()
+                        .get_client_app_by_client_id(r, client)
+                        .await
+                        .unwrap();
+                    let token = state
+                        .browser_token_service
+                        .create_token_family_with_auth_method(
+                            &employee,
+                            &app,
+                            None,
+                            None,
+                            AuthMethod::Password,
+                        )
+                        .await
+                        .unwrap()
+                        .access_token;
+                    call(ctx, &token, "GET", &path, Value::Null, status).await;
+                    if status == 403 {
+                        call(ctx, &token, "POST", &decision, approve.clone(), 403).await;
+                    } else {
+                        f.token = token;
+                    }
+                }
                 let result = call(ctx, &f.token, "POST", &decision, approve, 200).await;
                 let xml = STANDARD
                     .decode(result["formPost"]["samlResponse"].as_str().unwrap())

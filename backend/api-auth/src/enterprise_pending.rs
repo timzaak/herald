@@ -715,7 +715,7 @@ pub(crate) async fn oauth_redirect(
         .set_ex(
             &format!("oauth:code:{code}"),
             if strong {
-                crate::eic_access_gate::strong_code(&record)?
+                crate::eic_access_gate::strong_code(&record, true, None)?
             } else {
                 record
             }
@@ -793,7 +793,16 @@ pub async fn issue_enterprise_browser_token(
 
     let tokens = state
         .browser_token_service
-        .create_oauth_token_family(&user, &client_app, None, None, false, false, auth_method)
+        .create_oauth_token_family(
+            &user,
+            &client_app,
+            None,
+            None,
+            false,
+            false,
+            auth_method,
+            Some(chrono::Utc::now()),
+        )
         .await
         .map_err(|e| ApiError::internal(format!("create browser token failed: {e}")))?;
     tx.commit().await.map_err(db_error)?;

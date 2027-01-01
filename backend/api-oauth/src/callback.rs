@@ -791,6 +791,7 @@ pub async fn issue_downstream_authorization_with_consent(
                     false,
                     false,
                     AuthMethod::Oauth,
+                    Some(chrono::Utc::now()),
                 )
                 .await
                 .map_err(|error| {

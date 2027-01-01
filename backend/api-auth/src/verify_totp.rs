@@ -497,6 +497,8 @@ pub async fn handle_verify_totp(
                 effective_auth_method,
             )
             .await?;
+            crate::eic_access_gate::mark_issued_family(&state, &restricted_session.access_token)
+                .await?;
             let response = Json(VerifyTotpResponse {
                 message: "consent required".to_string(),
                 user_id: temp_session.user_id,
@@ -643,7 +645,7 @@ pub async fn handle_verify_totp(
             .cache
             .set_ex(
                 &code_key,
-                crate::eic_access_gate::strong_code(&code_value)?.into_bytes(),
+                crate::eic_access_gate::strong_code(&code_value, true, None)?.into_bytes(),
                 DEFAULT_OAUTH_CODE_TTL_SECONDS,
             )
             .await

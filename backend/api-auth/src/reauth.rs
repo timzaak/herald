@@ -174,7 +174,7 @@ pub async fn begin_reauth(
 
     let passkey_repo = Arc::new(PostgresUserPasskeyRepository::new(state.db.clone()));
     let relying_party =
-        reauth_probe_rp(state, &user.realm_id, headers, context.client_app_id).await?;
+        reauth_probe_rp(state, &user.realm_id, headers, Some(context.client_app_id)).await?;
     let has_passkey = match relying_party.as_ref() {
         Some(relying_party) => !passkey_repo
             .list_by_user_and_rp(&user.realm_id, user.id, &relying_party.id)
@@ -215,16 +215,16 @@ pub async fn begin_reauth(
 /// RP resolution for the reauth factor probe; every failure degrades to "passkey not offered" —
 /// deliberately broader tolerance than the login probe: a password/TOTP reauth must never
 /// hard-fail on global passkey env config the user may not even use.
-async fn reauth_probe_rp(
+pub(crate) async fn reauth_probe_rp(
     state: &AppState,
     realm_id: &str,
     headers: &HeaderMap,
-    client_app_id: uuid::Uuid,
+    client_app_id: Option<uuid::Uuid>,
 ) -> Result<Option<PasskeyRelyingParty>, ApiError> {
     if !is_passkey_enabled(state, realm_id).await? {
         return Ok(None);
     }
-    match resolve_passkey_rp(state, realm_id, headers, Some(client_app_id)).await {
+    match resolve_passkey_rp(state, realm_id, headers, client_app_id).await {
         Ok(relying_party) => Ok(Some(relying_party)),
         Err(error) => {
             tracing::warn!(

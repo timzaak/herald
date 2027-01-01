@@ -296,8 +296,14 @@ async fn finish_second_factor(
     let response = ctx.create_unified_test_router().oneshot(req).await.unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let (response, token) = crate::tests::extract_bearer_token(response).await;
-    let token = token.expect("2FA passkey login should return accessToken");
     let body = response_body(response).await;
+    let token = token
+        .or_else(|| {
+            body["restrictedSession"]["accessToken"]
+                .as_str()
+                .map(str::to_owned)
+        })
+        .expect("2FA passkey login should return accessToken");
 
     (token, body)
 }
@@ -1451,4 +1457,71 @@ async fn enterprise_link_waits_for_passkey(ctx: &mut TestContext) {
     let (options, auth_token) = begin_second_factor(ctx, token).await;
     finish_second_factor(ctx, &mut authenticator, token, &auth_token, options).await;
     assert_eq!(linked().await.unwrap(), Some(user_id.parse().unwrap()));
+}
+
+#[test_context(TestContext)]
+#[tokio::test]
+async fn restricted_consent_preserves_password_second_factor_strength(ctx: &mut TestContext) {
+    use herald_core::domain::authentication::BrowserTokenService;
+    setup_passkey_env();
+    setup_realm_passkey_config(ctx, &ctx._realm_id, true).await;
+    setup_realm_totp_config(ctx, true, false).await;
+    for passkey in [true, false] {
+        let email = format!("restricted-{passkey}@example.com");
+        let uid = create_test_user(ctx, &email, PASSWORD).await;
+        let session = create_session(ctx, &email, PASSWORD).await;
+        let mut authenticator = softtoken();
+        let backup = if passkey {
+            register_one_passkey(
+                ctx,
+                &session,
+                &uid,
+                PASSWORD,
+                Some("Phone"),
+                &mut authenticator,
+            )
+            .await;
+            None
+        } else {
+            enable_totp_for_session(ctx, &session, PASSWORD)
+                .await
+                .1
+                .pop()
+        };
+        sqlx::query("DELETE FROM user_agreement_consent WHERE user_id=$1::uuid")
+            .bind(&uid)
+            .execute(&ctx.app_state.pool)
+            .await
+            .unwrap();
+        let login = response_body(password_login(ctx, &email, PASSWORD).await).await;
+        let temp = login["tempToken"].as_str().unwrap();
+        let result = if let Some(code) = backup {
+            super::identity_center_assignment_scenarios::call(
+                ctx,
+                "",
+                "POST",
+                &format!("/api/auth/{}/login/verify-totp", ctx._realm_id),
+                json!({"tempToken":temp,"backupCode":code}),
+                200,
+            )
+            .await
+        } else {
+            let (options, auth) = begin_second_factor(ctx, temp).await;
+            finish_second_factor(ctx, &mut authenticator, temp, &auth, options)
+                .await
+                .1
+        };
+        assert_eq!(result["consentRequired"], true);
+        let token = result["restrictedSession"]["accessToken"].as_str().unwrap();
+        let store = &ctx.app_state.browser_token_service;
+        let data = store.lookup_access_token(token).await.unwrap().unwrap();
+        assert!(
+            store
+                .family_auth_state(data.family_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .mfa_verified
+        );
+    }
 }

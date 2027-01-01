@@ -64,6 +64,29 @@ impl ScimOutboundJob {
         )
         .await
     }
+    pub async fn run_batch(&self, limit: usize) -> anyhow::Result<usize> {
+        // The scheduler also drives billing and revocation. Yield between claims
+        // when a slow downstream has consumed the sweep interval.
+        let started = tokio::time::Instant::now();
+        let budget = std::time::Duration::from_secs(self.config.sweep_interval_secs.max(1));
+        let mut processed = 0usize;
+        let mut failure = None;
+        for _ in 0..limit {
+            match self.run_once().await {
+                Ok(false) => break,
+                Ok(true) => processed = processed.saturating_add(1),
+                Err(error) => failure = Some(error),
+            }
+            if started.elapsed() >= budget {
+                break;
+            }
+        }
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(processed),
+        }
+    }
+
     pub async fn run_once(&self) -> anyhow::Result<bool> {
         let Some(w) = sqlx::query_as::<_, Work>(r#"WITH candidate AS (
  SELECT t.id FROM eic_scim_outbound_tasks t JOIN eic_scim_outbound_configs c ON c.client_app_id=t.client_app_id AND c.realm_id=t.realm_id

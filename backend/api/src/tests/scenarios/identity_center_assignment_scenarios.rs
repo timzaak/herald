@@ -1,3 +1,7 @@
+// US-ESI-009 场景 1 对应 directory_and_social 的组织 LDAP 登录分支，社交登录无直接对应。
+// US-ESI-006 场景 1 仅作权限隔离对照。union_preserves、direct_login、failed_epoch_bumps 测试应用分配而非组织目录。
+// weak_reauth、device_confirmation、tenant_boundary、enterprise_issuance 在该故事集无直接对应。
+
 use crate::tests::helpers::{
     auth_helpers::{create_admin_session_with_role, create_admin_session_with_user},
     test_setup_helpers::record_test_user_consent,
@@ -198,9 +202,28 @@ async fn weak_reauth_cannot_upgrade_sso_and_revocation_blocks_pending_code(
         "EIC_ASSIGNMENT_REQUIRED"
     );
     let assignment = f.assign(ctx).await;
+    unsafe {
+        std::env::set_var("RP_ID", "localhost");
+        std::env::set_var("RP_ORIGIN", "https://localhost");
+    }
+    crate::tests::helpers::passkey_flow_helpers::setup_realm_passkey_config(ctx, r, true).await;
+    sqlx::query("INSERT INTO user_passkey_credential(user_id,realm_id,rp_id,credential_id,credential_public_key) VALUES($1::uuid,$2,'other.example','id','key')").bind(&f.uid).bind(r).execute(&ctx.app_state.pool).await.unwrap();
+    let probe = format!("{url}?oauth_client_id={client}&redirect_uri={redirect}&state={state}");
+    let factors = call(ctx, &f.token, "GET", &probe, Value::Null, 200).await;
+    assert_eq!(factors["mfaEnrollmentRequired"], true);
+    assert_eq!(factors["allowedReauthFactors"], json!([]));
     assert_eq!(
         call(ctx, &f.token, "POST", &url, request.clone(), 403).await["code"],
         "EIC_MFA_ENROLLMENT_REQUIRED"
+    );
+    sqlx::query("UPDATE user_passkey_credential SET rp_id='localhost' WHERE user_id=$1::uuid")
+        .bind(&f.uid)
+        .execute(&ctx.app_state.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        call(ctx, &f.token, "GET", &probe, Value::Null, 200).await["allowedReauthFactors"],
+        json!(["passkey"])
     );
     sqlx::query("INSERT INTO user_totp_config(id,user_id,realm_id,secret_hash,enabled,created_at,updated_at) VALUES(uuidv7(),$1::uuid,$2,'fixture',true,now(),now())").bind(&f.uid).bind(r).execute(&ctx.app_state.pool).await.unwrap();
     let issue = |factor| {
@@ -231,7 +254,68 @@ async fn weak_reauth_cannot_upgrade_sso_and_revocation_blocks_pending_code(
         call(ctx, &f.token, "GET", PORTAL, Value::Null, 200).await["sessionMfaVerified"],
         true
     );
-    let code = extract_auth_code_from_redirect(result["redirect_to"].as_str().unwrap()).unwrap();
+    use herald_core::domain::authentication::BrowserTokenService;
+    let mut code =
+        extract_auth_code_from_redirect(result["redirect_to"].as_str().unwrap()).unwrap();
+    let old = chrono::Utc::now() - chrono::Duration::hours(1);
+    for fresh in [true, false] {
+        let exchange = oauth_token_exchange(
+            ctx,
+            r,
+            "authorization_code",
+            &code,
+            redirect,
+            client,
+            &verifier,
+        )
+        .await;
+        assert_eq!(exchange.status(), 200);
+        let body: Value = crate::tests::response_json(exchange).await;
+        let tokens = &ctx.app_state.browser_token_service;
+        let data = tokens
+            .lookup_access_token(body["access_token"].as_str().unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        let family = tokens
+            .family_auth_state(data.family_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(family.mfa_verified);
+        let at = family.auth_ceremony_at.unwrap();
+        if fresh {
+            assert!(at > old);
+            let source = tokens.lookup_access_token(&f.token).await.unwrap().unwrap();
+            tokens
+                .mark_family_mfa_verified(source.family_id, Some(old))
+                .await
+                .unwrap();
+        } else {
+            assert_eq!(
+                at.timestamp(),
+                old.timestamp(),
+                "inherited MFA cannot satisfy a new ForceAuthn"
+            );
+        }
+        let next = generate_state();
+        assert_eq!(
+            oauth_authorize(ctx, r, client, redirect, &next, &challenge, "S256")
+                .await
+                .status(),
+            302
+        );
+        let consent = call(
+            ctx,
+            &f.token,
+            "POST",
+            &url,
+            json!({"oauth_client_id":client,"state":next,"redirect_uri":redirect,"approved":true}),
+            200,
+        )
+        .await;
+        code = extract_auth_code_from_redirect(consent["redirect_to"].as_str().unwrap()).unwrap();
+    }
     call(
         ctx,
         &f.admin,

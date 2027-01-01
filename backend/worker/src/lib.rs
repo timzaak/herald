@@ -297,7 +297,7 @@ where
                     if let Some(job) = scim.clone() {
                         let retry = job.clone();
                         Self::run_job_tick("assignment_revocations", async move { retry.retry_revocations().await }).await;
-                        Self::run_job_tick("outbound_scim", async move { job.run_once().await })
+                        Self::run_job_tick("outbound_scim", async move { job.run_batch(50).await })
                             .await;
                     }
                 }

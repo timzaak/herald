@@ -1,3 +1,7 @@
+// US-ESI-006 场景 1 仅作返岗语义对照。restore_requires、partial_offboarding、first_provision、self_delete 测试 Realm 账号。
+// US-ESI-005 描述入站同步。出站 only_confirmed、lost_create、conflict_requires、credential_failure 无直接对应。
+// late_creation、reassignment_during、last_attempt、put_fallback、reenable_repairs 同属未覆盖的出站 SCIM 场景。
+
 use super::identity_center_assignment_scenarios::*;
 use herald_worker::ScimOutboundJob;
 use wiremock::{
@@ -611,8 +615,20 @@ async fn partial_offboarding_retry_and_rehire_follow_current_sources(ctx: &mut S
         .await;
     // Exhaust the failing target's retry budget in a single sweep.
     sqlx::query("UPDATE eic_scim_outbound_tasks SET max_attempts=1 WHERE operation='deactivate' AND client_app_id=$1::uuid").bind(second).execute(&ctx.app_state.pool).await.unwrap();
-    run(ctx).await;
-    run(ctx).await;
+    let state = &ctx.app_state;
+    let job = ScimOutboundJob::new(
+        state.pool.clone(),
+        state.jwt_secret.clone(),
+        state.outbound_scim_config.clone(),
+        state.browser_token_service.clone(),
+    );
+    sqlx::query("UPDATE eic_scim_outbound_tasks SET next_run_at=now()-interval '1 minute' WHERE client_app_id=$1::uuid AND status='pending'").bind(second).execute(&state.pool).await.unwrap();
+    assert_eq!(job.run_batch(0).await.unwrap(), 0);
+    assert_eq!(
+        job.run_batch(50).await.unwrap(),
+        2,
+        "a rejected first target must not starve the next app"
+    );
     let summary = call(
         ctx,
         &f.admin,

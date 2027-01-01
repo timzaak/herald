@@ -908,7 +908,7 @@ impl RedisBrowserTokenService {
             user_agent,
             client_ip,
             cimd_client_id,
-            Some(Utc::now()),
+            (credential_class != CredentialClass::Mcp).then(Utc::now),
         )
         .await
     }
@@ -1086,6 +1086,7 @@ impl RedisBrowserTokenService {
         openid_requested: bool,
         phone_scope_granted: bool,
         auth_method: AuthMethod,
+        ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
         let (credential_class, mut scopes) = if client_app.is_first_party {
             (CredentialClass::FirstParty, first_party_scopes())
@@ -1098,7 +1099,7 @@ impl RedisBrowserTokenService {
         if phone_scope_granted {
             scopes.insert(CredentialScope::PhoneRead);
         }
-        self.create_family(
+        self.create_family_with_ceremony_at(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
@@ -1112,6 +1113,7 @@ impl RedisBrowserTokenService {
             user_agent,
             client_ip,
             None,
+            ceremony_at,
         )
         .await
     }
@@ -2245,7 +2247,7 @@ impl MemoryBrowserTokenService {
             user_agent,
             client_ip,
             cimd_client_id,
-            Some(Utc::now()),
+            (credential_class != CredentialClass::Mcp).then(Utc::now),
         )
         .await
     }
@@ -2905,6 +2907,7 @@ impl MemoryBrowserTokenService {
         openid_requested: bool,
         phone_scope_granted: bool,
         auth_method: AuthMethod,
+        ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
         let (credential_class, mut scopes) = if client_app.is_first_party {
             (CredentialClass::FirstParty, first_party_scopes())
@@ -2917,7 +2920,7 @@ impl MemoryBrowserTokenService {
         if phone_scope_granted {
             scopes.insert(CredentialScope::PhoneRead);
         }
-        self.create_family(
+        self.create_family_with_ceremony_at(
             user.realm_id.clone(),
             user.id.to_string(),
             client_app.id,
@@ -2931,6 +2934,7 @@ impl MemoryBrowserTokenService {
             user_agent,
             client_ip,
             None,
+            ceremony_at,
         )
         .await
     }
@@ -4009,6 +4013,7 @@ impl BrowserTokenStore {
         openid_requested: bool,
         phone_scope_granted: bool,
         auth_method: AuthMethod,
+        ceremony_at: Option<DateTime<Utc>>,
     ) -> Result<BrowserTokenSet, CoreError> {
         match self {
             Self::Redis(s) => {
@@ -4020,6 +4025,7 @@ impl BrowserTokenStore {
                     openid_requested,
                     phone_scope_granted,
                     auth_method,
+                    ceremony_at,
                 )
                 .await
             }
@@ -4032,6 +4038,7 @@ impl BrowserTokenStore {
                     openid_requested,
                     phone_scope_granted,
                     auth_method,
+                    ceremony_at,
                 )
                 .await
             }
@@ -5210,6 +5217,7 @@ mod memory_backend_tests {
                 true,
                 true,
                 AuthMethod::SmsOtp,
+                None,
             )
             .await
             .unwrap();
@@ -5235,6 +5243,7 @@ mod memory_backend_tests {
                 true,
                 false,
                 AuthMethod::Password,
+                None,
             )
             .await
             .unwrap();
