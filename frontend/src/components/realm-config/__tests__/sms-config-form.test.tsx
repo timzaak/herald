@@ -106,7 +106,8 @@ describe('SmsConfigForm', () => {
 
     const keys = rows.map((row) => row.configKey)
     // The masked value never round-trips (server-side masking means "unchanged");
-    // non-secret rows always submit so cleared fields actually clear.
+    // empty rows are omitted — a cleared saved row is deleted instead, via
+    // clearedSmsConfigKeys in the settings save flow.
     expect(keys).not.toContain('aliyun_access_key_secret')
     expect(keys).toEqual(
       expect.arrayContaining([

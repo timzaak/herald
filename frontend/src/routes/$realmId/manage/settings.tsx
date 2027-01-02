@@ -61,6 +61,8 @@ import {
   buildEmailConfigRequest,
   parseSmsConfig,
   buildSmsConfigRequest,
+  clearedEmailConfigKeys,
+  clearedSmsConfigKeys,
   parseLdapConfig,
   buildLdapConfigRequest,
   normalizeWhiteLabelConfig,
@@ -742,9 +744,35 @@ export function SettingsPage() {
       .catch(() => {})
   }
 
+  // Cleared saved rows are deleted before the upsert (Reply-To precedent):
+  // the batch upsert rejects empty `config_value` (#17), and skipping the row
+  // would silently keep the stored value under a success toast. 404 = the row
+  // is already gone; any other failure stops the save.
+  async function deleteClearedConfigRows(
+    configType: 'email' | 'sms',
+    configKeys: string[]
+  ): Promise<boolean> {
+    for (const configKey of configKeys) {
+      const result = await deleteRealmConfig({ path: { configType, configKey } })
+      if (result.error && result.response?.status !== 404) {
+        toast.error(resolveConfigSaveError(result.error))
+        return false
+      }
+    }
+    if (configKeys.length > 0) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.realmConfigs(realmId) })
+    }
+    return true
+  }
+
   async function saveEmailConfig(config: EmailConfigForm) {
     if (!ensureConfigUpdateAllowed()) return
 
+    const cleared = await deleteClearedConfigRows(
+      'email',
+      clearedEmailConfigKeys(config, emailConfig)
+    )
+    if (!cleared) return
     await mutation.mutateAsync(buildEmailConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
   }
@@ -754,6 +782,8 @@ export function SettingsPage() {
 
     // The shared generic `mutation` invalidates `realmConfigs`; the status
     // badge + switch gate additionally need `smsStatus` (email precedent).
+    const cleared = await deleteClearedConfigRows('sms', clearedSmsConfigKeys(config, smsConfig))
+    if (!cleared) return
     await mutation.mutateAsync(buildSmsConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.smsStatus(realmId) })
   }

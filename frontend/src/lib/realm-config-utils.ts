@@ -133,9 +133,9 @@ export function parseEmailConfig(configs: RealmConfigResponse[]): EmailConfigFor
 
 /**
  * Secret fields (resendApiKey, smtpPassword) are only included when changed
- * (i.e. differing from the masked placeholder). Rows whose value is empty are
- * omitted entirely: the batch upsert rejects empty `config_value` (#17), and a
- * realm configuring Resend first has no SMTP fields to send.
+ * (i.e. differing from the masked placeholder). Empty rows are omitted — the
+ * batch upsert rejects empty `config_value` (#17); cleared saved rows are
+ * deleted via `clearedEmailConfigKeys` instead.
  */
 export function buildEmailConfigRequest(config: EmailConfigForm) {
   const entries: {
@@ -204,8 +204,8 @@ export function parseSmsConfig(configs: RealmConfigResponse[]): SmsConfigForm {
 /**
  * Secret fields only included when newly entered — the masked placeholder
  * never round-trips, so unchanged credentials are preserved server-side.
- * Rows whose value is empty are omitted: the batch upsert rejects empty
- * `config_value` (#17), and the unselected provider's fields are all empty.
+ * Empty rows are omitted: the batch upsert rejects empty `config_value`
+ * (#17); cleared saved rows are deleted via `clearedSmsConfigKeys`.
  */
 export function buildSmsConfigRequest(config: SmsConfigForm): UpsertRealmConfigRequest[] {
   const entries: {
@@ -260,6 +260,41 @@ export function buildSmsConfigRequest(config: SmsConfigForm): UpsertRealmConfigR
     configValue: entry.configValue,
     isSecret: entry.isSecret,
   }))
+}
+
+/**
+ * Non-secret keys whose saved value the form now leaves empty. The batch
+ * upsert cannot carry an empty `config_value` (#17), so these rows must be
+ * deleted or the stale value silently stays in effect. Secrets never appear:
+ * they do not round-trip (masked), and blank means "keep existing".
+ */
+function clearedKeys(
+  fields: Array<[key: string, current: string | undefined, prior: string | undefined]>
+): string[] {
+  return fields.filter(([, current, prior]) => prior && !current).map(([key]) => key)
+}
+
+/** Cleared saved email rows to delete alongside `buildEmailConfigRequest`. */
+export function clearedEmailConfigKeys(config: EmailConfigForm, saved: EmailConfigForm): string[] {
+  return clearedKeys([
+    ['from_address', config.fromAddress, saved.fromAddress],
+    ['smtp_host', config.smtpHost, saved.smtpHost],
+    ['smtp_port', config.smtpPort, saved.smtpPort],
+    ['smtp_username', config.smtpUsername, saved.smtpUsername],
+    ['smtp_encryption', config.smtpEncryption, saved.smtpEncryption],
+  ])
+}
+
+/** Cleared saved SMS rows to delete alongside `buildSmsConfigRequest`. */
+export function clearedSmsConfigKeys(config: SmsConfigForm, saved: SmsConfigForm): string[] {
+  return clearedKeys([
+    ['aliyun_access_key_id', config.aliyunAccessKeyId, saved.aliyunAccessKeyId],
+    ['aliyun_sign_name', config.aliyunSignName, saved.aliyunSignName],
+    ['aliyun_template_code', config.aliyunTemplateCode, saved.aliyunTemplateCode],
+    ['twilio_account_sid', config.twilioAccountSid, saved.twilioAccountSid],
+    ['twilio_from', config.twilioFrom, saved.twilioFrom],
+    ['twilio_content_sid', config.twilioContentSid, saved.twilioContentSid],
+  ])
 }
 
 /** LDAP 表单默认值（从未配置过的 Realm 打开即为该默认表单，无空态页面）。 */
