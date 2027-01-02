@@ -269,21 +269,24 @@ export async function completeConsentLoginAndGetRedirect(
 
   try {
     const consentCard = page.locator(SELECTORS.oauthConsent.card)
+    const authorizeButton = page.locator(SELECTORS.oauthConsent.authorizeButton)
+    // Exit only on decidable signals: the card wrapper alone renders pre-probe
+    // and for remembered grants, but an ENABLED authorize button appears only
+    // after the probe lands and when manual approval is actually required.
     await expect
       .poll(
         async () =>
           capturedProbe !== undefined ||
           capturedDecision !== undefined ||
           page.url().includes('code=') ||
-          (await consentCard.isVisible()),
+          ((await authorizeButton.isVisible()) && (await authorizeButton.isEnabled())),
         { timeout: 15000 },
       )
       .toBe(true)
 
-    // The card wrapper renders for remembered grants too (auto-approve keeps
-    // the authorize button disabled), so a captured probe wins; the fallback
-    // needs a visible+enabled button on the consent page, never the callback.
-    const authorizeButton = page.locator(SELECTORS.oauthConsent.authorizeButton)
+    // A captured probe decides; the button fallback covers a probe that beat
+    // the route install. The button is absent from the navigated-away callback
+    // page, where isEnabled() would throw — isVisible() gates it.
     const consentShown =
       capturedProbe?.consent_required === true ||
       (capturedProbe === undefined &&
@@ -293,7 +296,7 @@ export async function completeConsentLoginAndGetRedirect(
         (await authorizeButton.isEnabled()))
     if (consentShown) {
       await expect(consentCard).toBeVisible({ timeout: 10000 })
-      await page.locator(SELECTORS.oauthConsent.authorizeButton).click()
+      await authorizeButton.click()
     }
 
     // The capture route installs only after the login response, so a remembered grant's
