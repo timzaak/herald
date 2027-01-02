@@ -63,4 +63,16 @@ describe('useUrlSyncedInput', () => {
 
     expect(view.result.current[0]).toBe('typ')
   })
+
+  it('does not revert an external URL change during the debounce window', async () => {
+    const { onCommit, view } = renderInput('Engineering')
+
+    // Back / a filter-clearing link changes the URL while the box has settled
+    act(() => view.rerender({ urlValue: 'Legal' }))
+    expect(view.result.current[0]).toBe('Legal')
+
+    // the stale debounced value must not be committed back over the URL
+    await new Promise((r) => setTimeout(r, 600))
+    expect(onCommit).not.toHaveBeenCalled()
+  })
 })

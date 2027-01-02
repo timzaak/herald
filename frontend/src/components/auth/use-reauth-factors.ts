@@ -39,15 +39,15 @@ export const PHONE_FACTOR_LABELS: Record<ReauthFactor, () => string> = {
 export const DEFAULT_STRONG_FACTORS: readonly string[] = ['totp', 'passkey']
 
 /**
- * Effective factors for a reauth probe result: with app-level MFA required,
- * password is excluded (strong defaults when the list is missing); without
- * the requirement the server list passes through unchanged.
+ * Effective factors for a reauth probe: with app-level MFA required, password
+ * is excluded (strong defaults when missing); otherwise the server list passes
+ * through — an empty probe list is stale and treated as unrestricted.
  */
 export function strongReauthFactors(
   allowed: readonly string[] | undefined,
   mfaRequired: boolean
 ): readonly string[] | undefined {
-  if (!mfaRequired) return allowed
+  if (!mfaRequired) return allowed && allowed.length > 0 ? allowed : undefined
   return (allowed ?? DEFAULT_STRONG_FACTORS).filter((f) => f !== 'password')
 }
 

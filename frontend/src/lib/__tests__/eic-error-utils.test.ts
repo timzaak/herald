@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest'
-import { eicMessage } from '../eic-error-utils'
+import { eicMessage, eicStatus } from '../eic-error-utils'
 it.each([
   'EIC_ASSIGNMENT_REQUIRED',
   'EIC_BUILTIN_CLIENT_IMMUTABLE',
@@ -9,6 +9,7 @@ it.each([
   'EIC_PROVISIONING_BLOCKED',
   'EIC_PROVISIONING_PENDING',
   'EIC_RESTORE_CONFIRMATION_REQUIRED',
+  'EIC_REVOCATION_PENDING',
   'EIC_SAML_ACS_MISMATCH',
   'EIC_SAML_CERT_ROTATION_INVALID_STATE',
   'EIC_SAML_FRESH_LOGIN_REQUIRED',
@@ -33,3 +34,10 @@ it.each([
 })
 it('leaves unrelated errors to the normal API error handler', () =>
   expect(eicMessage('toString')).toBeUndefined())
+it.each(['pending', 'in_progress', 'paused_conflict', 'failed_permanent', 'superseded'])(
+  'labels SCIM task state %s instead of leaking the raw enum',
+  (state) => {
+    expect(eicStatus(state)).toBeTruthy()
+    expect(eicStatus(state)).not.toBe(state)
+  }
+)

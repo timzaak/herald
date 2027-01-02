@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import {
   listEmployeeGroups,
@@ -49,6 +49,13 @@ export function EmployeeGroupsPage() {
     () => listEmployeeGroups({ query: { page, search } }),
     view
   )
+  // A URL page can point past the shrunken list (deep link, or the last group
+  // on the final page deleted): pull the URL back into range.
+  useEffect(() => {
+    if (!query.data) return
+    const maxPage = Math.max(1, Math.ceil(query.data.total / query.data.pageSize))
+    if (page > maxPage) navigate({ to: '.', replace: true, search: { page: maxPage, search } })
+  }, [query.data, page, search, navigate])
   if (!view) return <AccessDenied />
   return (
     <div className="space-y-5">
@@ -168,6 +175,7 @@ function GroupEditor({
                 value={name}
                 aria-invalid={save.isError}
                 aria-describedby={save.isError ? 'group-error' : undefined}
+                disabled={save.isPending}
                 onChange={(e) => {
                   setName(e.target.value)
                   save.reset()
@@ -185,6 +193,7 @@ function GroupEditor({
                 className="min-h-11"
                 maxLength={500}
                 value={description}
+                disabled={save.isPending}
                 onChange={(e) => setDescription(e.target.value)}
               />
             </label>

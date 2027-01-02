@@ -117,6 +117,10 @@ export function ClientAppFormPage({
   const [dirty, setDirty] = useState(false)
   const [target, setTarget] = useState('')
   const [gate, setGate] = useState<UpdateClientAppFormData | null>(null)
+  // The values actually sent on the last submit; onSuccess resets from these,
+  // not from the live form, so edits made while the request is in flight stay
+  // visibly unsaved instead of being silently marked as saved.
+  const submitted = useRef<UpdateClientAppFormData | null>(null)
   const [restricted, setRestricted] = useState(!!clientApp?.assignmentRequired)
   const [createdSecret, setCreatedSecret] = useState<string | null>(null)
   // Edit-only: a submit with regenerateSecret on holds here until the
@@ -184,7 +188,7 @@ export function ClientAppFormPage({
     ],
     onSuccess: (data) => {
       if (!isCreate) {
-        const values = form.state.values
+        const values = submitted.current ?? form.state.values
         setRestricted(!!values.assignmentRequired)
         form.reset({ ...values, turnstileSecretKey: '', regenerateSecret: false })
         cache.invalidateQueries({ queryKey: queryKeys.eic(realmId) })
@@ -285,6 +289,7 @@ export function ClientAppFormPage({
         setPendingRegenerateSubmit(value as UpdateClientAppFormData)
         return
       }
+      submitted.current = value as UpdateClientAppFormData
       await mutate(value).catch(() => {})
     },
   })
@@ -378,7 +383,7 @@ export function ClientAppFormPage({
               }}
               className="max-w-4xl space-y-6"
             >
-              <fieldset className="min-w-0" disabled={!canManage}>
+              <fieldset className="min-w-0" disabled={!canManage || isSubmitting}>
                 <TabsContent value="basic" className="space-y-4 mt-4">
                   {' '}
                   {!builtin && (

@@ -46,8 +46,22 @@ function Config({
   const [mustRetype, setMustRetype] = useState(false)
   const [token, setToken] = useState('')
   const [error, setError] = useState('')
+  const [edited, setEdited] = useState(false)
+  const [lastData, setLastData] = useState(data)
   const action = useEicAction()
-  const keep = data.configured && data.hasBearerToken && baseUrl === data.baseUrl
+  // The backend stores the endpoint without a trailing slash; compare the
+  // same way or an unchanged endpoint would demand a fresh bearer token.
+  const sameEndpoint = (a: string, b: string) => a.replace(/\/$/, '') === b.replace(/\/$/, '')
+  const keep = data.configured && data.hasBearerToken && sameEndpoint(baseUrl, data.baseUrl ?? '')
+  // Reseed from refetched config while the form is clean; a mounted draft must
+  // not silently overwrite a newer server configuration (e.g. `enabled`).
+  if (data !== lastData) {
+    setLastData(data)
+    if (!edited) {
+      setUrl(data.baseUrl ?? '')
+      setEnabled(data.enabled)
+    }
+  }
   function save() {
     if (!httpsUrl.safeParse(baseUrl).success) {
       setToken('')
@@ -70,6 +84,7 @@ function Config({
       done: () => {
         setMustRetype(false)
         dirty(false)
+        setEdited(false)
         setToken('')
       },
       failed: (e) => {
@@ -87,7 +102,10 @@ function Config({
       <fieldset
         className="space-y-3"
         disabled={!canManage || action.pending}
-        onChange={() => dirty(true)}
+        onChange={() => {
+          setEdited(true)
+          dirty(true)
+        }}
       >
         {!assignmentRequired && (
           <p>

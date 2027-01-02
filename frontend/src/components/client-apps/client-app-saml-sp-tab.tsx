@@ -54,6 +54,21 @@ function SpForm({
   const [requestEmail, email] = useState(d.requestEmail)
   const [requestDisplayName, display] = useState(d.requestDisplayName)
   const [error, setError] = useState('')
+  const [edited, setEdited] = useState(false)
+  const [lastData, setLastData] = useState(d)
+  // Reseed from refetched config while the form is clean; a mounted draft must
+  // not silently overwrite a newer server configuration (e.g. `enabled`).
+  if (d !== lastData) {
+    setLastData(d)
+    if (!edited) {
+      setEntity(d.spEntityId ?? '')
+      setAcs(d.acsUrl ?? '')
+      setPem(d.signingCertificates.map((c) => c.certificatePem).join('\n'))
+      setEnabled(d.enabled)
+      email(d.requestEmail)
+      display(d.requestDisplayName)
+    }
+  }
   const parse = useMutation({
     mutationFn: async () =>
       handleApiResponse(await parseSamlSpMetadataXml({ body: { metadataXml: xml } })),
@@ -94,6 +109,7 @@ function SpForm({
       },
       done: () => {
         dirty(false)
+        setEdited(false)
         setXml('')
         parse.reset()
         setSource(undefined)
@@ -112,7 +128,10 @@ function SpForm({
       <fieldset
         disabled={!canManage || action.pending || parse.isPending}
         className="space-y-4 min-w-0"
-        onChange={() => dirty(true)}
+        onChange={() => {
+          setEdited(true)
+          dirty(true)
+        }}
       >
         {canManage && (
           <details>
@@ -173,6 +192,7 @@ function SpForm({
                     setAcs(candidate)
                     setPem(parse.data.signingCertificates.map((c) => c.certificatePem).join('\n'))
                     setSource(xml)
+                    setEdited(true)
                     dirty(true)
                   }}
                 >
@@ -260,6 +280,7 @@ function SpForm({
                     run: () => deleteAppSamlSpConfig({ path }),
                     done: () => {
                       dirty(false)
+                      setEdited(false)
                       setEnabled(false)
                       setAcs('')
                       setEntity('')

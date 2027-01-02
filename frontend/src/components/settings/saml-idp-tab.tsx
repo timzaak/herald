@@ -152,7 +152,25 @@ export function SamlIdpTab({ canManage }: { canManage: boolean }) {
                       {impact}
                     </>
                   ),
-                  run: () => activateStandbySamlIdpCert({ body: { confirmed: true } }),
+                  // Activation promotes whatever standby is current server-side;
+                  // re-check the reviewed fingerprint first so a concurrent
+                  // rotation cannot activate a certificate the operator never saw.
+                  run: async () => {
+                    const fresh = await getRealmSamlIdpConfig()
+                    if (fresh.error) return { error: fresh.error }
+                    if (
+                      fresh.data?.standbyCertificate?.fingerprintSha256 !==
+                      standby.fingerprintSha256
+                    ) {
+                      return {
+                        error: Object.assign(
+                          new Error('Reviewed standby certificate is no longer current'),
+                          { status: 409, code: 'EIC_SAML_CERT_ROTATION_INVALID_STATE' }
+                        ),
+                      }
+                    }
+                    return activateStandbySamlIdpCert({ body: { confirmed: true } })
+                  },
                 })
               }
             >

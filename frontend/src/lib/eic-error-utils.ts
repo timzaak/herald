@@ -28,6 +28,7 @@ const messages: Record<string, () => string> = {
   EIC_SCIM_TOKEN_REQUIRED: () => m['eic.tokenRequired'](),
   EIC_SCIM_CONFLICT_STATE_INVALID: () => m['eic.reviewChanged'](),
   EIC_SCIM_REMOTE_ALREADY_LINKED: () => m['eic.linked'](),
+  EIC_REVOCATION_PENDING: () => m['eic.revocationPending'](),
 }
 export function eicMessage(code?: string | null) {
   return code && Object.hasOwn(messages, code) ? messages[code]() : undefined
@@ -59,6 +60,10 @@ const statuses: Record<string, () => string> = {
   running: () => m['eic.stRunning'](),
   failed: () => m['eic.stError'](),
   succeeded: () => m['eic.stDone'](),
+  in_progress: () => m['eic.stInProgress'](),
+  paused_conflict: () => m['eic.stPausedConflict'](),
+  failed_permanent: () => m['eic.stFailedPermanent'](),
+  superseded: () => m['eic.stSuperseded'](),
 }
 export function eicStatus(value?: string | null) {
   return value && Object.hasOwn(statuses, value) ? statuses[value]() : value || '—'

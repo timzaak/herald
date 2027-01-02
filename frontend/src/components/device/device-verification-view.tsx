@@ -34,6 +34,7 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
 }
 function DeviceFlow({ realmId, initialCode }: DeviceVerificationViewProps) {
   const [challenge, setChallenge] = useState<'step' | 'enroll' | null>(null)
+  const [stepUp, setStepUp] = useState(true)
   // The verified ticket, kept across the legal-consent detour: on
   // consent_required the backend only stashes it (not consumed), so the
   // post-consent resubmit must carry it again — else a second factor prompt.
@@ -111,6 +112,7 @@ function DeviceFlow({ realmId, initialCode }: DeviceVerificationViewProps) {
         code === 'reauth_required'
       ) {
         setError(null)
+        setStepUp(code === 'EIC_MFA_STEP_UP_REQUIRED')
         setChallenge(
           code === 'EIC_MFA_STEP_UP_REQUIRED' || code === 'reauth_required' ? 'step' : 'enroll'
         )
@@ -205,8 +207,9 @@ function DeviceFlow({ realmId, initialCode }: DeviceVerificationViewProps) {
           {challenge === 'enroll' && <MfaEnrollmentRequiredCard />}
           {challenge === 'step' && (
             <SsoReauthPanel
-              // Step-up never accepts the password factor; strong defaults only.
-              allowedFactors={strongReauthFactors(undefined, true)}
+              // MFA step-up never accepts the password factor; the
+              // phone-policy reauth challenge allows the session's factors.
+              allowedFactors={strongReauthFactors(undefined, stepUp)}
               isPending={confirmMutation.isPending}
               onVerified={(token) => {
                 // current flips false after the ticket is consumed, so a
