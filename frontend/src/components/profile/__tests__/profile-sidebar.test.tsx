@@ -61,6 +61,12 @@ describe('ProfileSidebar', () => {
       </LocaleProvider>
     )
 
+    expect(
+      screen
+        .getByTestId('profile-menu-apps')
+        .compareDocumentPosition(screen.getByTestId('profile-menu-profile')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(screen.getByTestId('profile-menu-profile')).toHaveClass('font-semibold')
     expect(screen.getByTestId('profile-menu-security')).not.toHaveClass('font-semibold')
   })

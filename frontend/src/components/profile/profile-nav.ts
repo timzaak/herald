@@ -1,4 +1,4 @@
-import { User, ShieldCheck, CreditCard, Coins, History, FileText } from 'lucide-react'
+import { LayoutGrid, User, ShieldCheck, CreditCard, Coins, History, FileText } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -41,6 +41,13 @@ export function buildProfileMenuItems(
 ): ProfileMenuItem[] {
   const to = (path: string) => realmPath({ ...realmContext, realmId }, path)
   return [
+    {
+      name: 'Apps',
+      group: 'account',
+      path: to('/user/apps'),
+      icon: LayoutGrid,
+      label: m['eic.apps'],
+    },
     {
       name: 'Profile',
       group: 'account',

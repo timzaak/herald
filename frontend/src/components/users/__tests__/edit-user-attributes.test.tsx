@@ -63,7 +63,7 @@ const ATTRIBUTES = [
   },
 ]
 
-function renderDialog(props: { canManage?: boolean }) {
+function renderDialog(props: { canManage?: boolean; status?: UserResponse['status'] }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   })
@@ -73,7 +73,7 @@ function renderDialog(props: { canManage?: boolean }) {
         open
         onOpenChange={() => undefined}
         realmId="test-realm"
-        user={USER}
+        user={props.status ? { ...USER, status: props.status } : USER}
         canManage={props.canManage ?? true}
       />
     </QueryClientProvider>
@@ -309,3 +309,47 @@ describe('EditUserDialog attribute region', () => {
     expect((attributeBody?.attributes as Record<string, unknown>).plan).toBeNull()
   })
 })
+
+it.each([
+  ['normal', 'Forbidden', 'Disable employee'],
+  ['forbidden', 'Normal', 'Restore account'],
+] as const)(
+  'does not change a %s account before the administrator confirms the impact',
+  async (status, option, title) => {
+    const user = userEvent.setup()
+    const writes = vi.fn()
+    const preview = vi.fn()
+    server.use(
+      http.get(BASE + '/api/users/user-001/attributes', () =>
+        HttpResponse.json({ attributes: [] })
+      ),
+      http.get(BASE + '/api/identity-center/users/user-001/restore-preview', () => {
+        preview()
+        return HttpResponse.json({
+          userId: USER.id,
+          email: USER.email,
+          requiresConfirmation: true,
+          previewVersion: 'v1',
+          retainedApps: [],
+        })
+      }),
+      http.put(BASE + '/api/users/user-001', () => {
+        writes()
+        return HttpResponse.json(USER)
+      }),
+      http.post(BASE + '/api/identity-center/users/user-001/restore', () => {
+        writes()
+        return HttpResponse.json({})
+      })
+    )
+    renderDialog({ status })
+    await user.click(screen.getByTestId('user-edit-status-select'))
+    await user.click(await screen.findByRole('option', { name: option }))
+    await user.click(screen.getByTestId('user-edit-submit-button'))
+    const dialog = await screen.findByRole('alertdialog', { name: title })
+    expect(dialog).toHaveTextContent(USER.email)
+    expect(preview).toHaveBeenCalledTimes(status === 'normal' ? 0 : 1)
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(writes).not.toHaveBeenCalled()
+  }
+)

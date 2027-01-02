@@ -330,3 +330,41 @@ describe('ClientAppFormPage — phone policy section (US-SP-007 / DEC-006/008)',
     expect(await screen.findByText(/BCP 47/i)).toBeInTheDocument()
   })
 })
+
+describe('enterprise app policy', () => {
+  beforeEach(() => {
+    updateClientAppMock.mockReset().mockResolvedValue({ data: { id: 'app' } })
+  })
+  it('saves SAML-only apps without callbacks only after confirming the new restriction', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderForm({ mode: 'edit', clientApp: makeClientApp({ redirectUris: [] }) })
+    expect(screen.getByRole('tab', { name: 'SAML SP' }).closest('form')).toBeNull()
+    await user.click(screen.getByTestId('tab-security'))
+    await user.click(screen.getByLabelText(/Restrict access/))
+    await user.click(screen.getByTestId('submit-button'))
+    const confirm = await screen.findByRole('button', { name: 'Confirm' })
+    expect(updateClientAppMock).not.toHaveBeenCalled()
+    await user.click(confirm)
+    await waitFor(() =>
+      expect(updateClientAppMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({ assignmentRequired: true, redirectUris: [] }),
+        })
+      )
+    )
+    expect(screen.getByTestId('tab-security')).toHaveAttribute('aria-selected', 'true')
+  })
+  it('hides enterprise configuration for built-in clients', () => {
+    renderForm({ mode: 'edit', clientApp: makeClientApp({ isSystemBuiltin: true }) })
+    expect(screen.queryByRole('tab', { name: 'SAML SP' })).toBeNull()
+    expect(screen.queryByLabelText(/App sign-in URL/)).toBeNull()
+  })
+  it('keeps unsaved OAuth fields when the administrator cancels switching panels', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderForm({ mode: 'edit', clientApp: makeClientApp() })
+    await user.type(screen.getByLabelText(/App sign-in URL/), 'https://app.test')
+    await user.click(screen.getByRole('tab', { name: 'SAML SP' }))
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }))
+    expect(screen.getByLabelText(/App sign-in URL/)).toHaveValue('https://app.test')
+  })
+})

@@ -49,3 +49,10 @@ describe('validateRedirectPath', () => {
     expect(validateRedirectPath('http://localhost:8080/manage')).toBe(false)
   })
 })
+
+it('preserves the SAML transaction only for the exact continuation route', () => {
+  const path = '/auth/saml-continue?tx=abcdef'
+  expect(getSafeRedirectPath(path)).toBe(path)
+  expect(validateRedirectPath('/auth/saml-continue-evil?tx=abcdef')).toBe(false)
+  expect(validateRedirectPath('//outside.test/auth/saml-continue?tx=abcdef')).toBe(false)
+})

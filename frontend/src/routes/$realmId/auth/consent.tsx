@@ -19,7 +19,11 @@ import { useIsAuthenticated, useRealmId } from '@/stores/auth-store'
 import { AuthPageWrapper } from '@/components/auth/auth-page-wrapper'
 import { AuthorizeConfirm } from '@/components/device/authorize-confirm'
 import { ConsentAgreementsPanel } from '@/components/legal/ConsentAgreementsPanel'
+import { eicMessage } from '@/lib/eic-error-utils'
+import { resolveApiError } from '@/lib/error-utils'
+import { MfaEnrollmentRequiredCard } from '@/components/auth/mfa-enrollment-required-card'
 import { SsoReauthPanel } from '@/components/auth/sso-reauth-panel'
+import { strongReauthFactors } from '@/components/auth/use-reauth-factors'
 import { publicConfigQueryOptions } from '@/data/query-options'
 import { m } from '@/paraglide/messages'
 import {
@@ -283,8 +287,8 @@ export function OAuthConsentPage() {
   const autoApprovedRef = useRef(false)
   useEffect(() => {
     const probe = probeQuery.data
-    if (!probe || autoApprovedRef.current) return
-    if (!probe.consent_required && probe.reauthRequired) {
+    if (!probe || probe.mfaEnrollmentRequired || autoApprovedRef.current) return
+    if (!probe.consent_required && (probe.reauthRequired || probe.mfaRequired)) {
       autoApprovedRef.current = true
       setReauthStep(true)
       return
@@ -296,6 +300,13 @@ export function OAuthConsentPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [probeQuery.data])
 
+  const probeMessage = eicMessage(resolveApiError(probeQuery.error).code)
+  if (flowAuthenticated && probeQuery.data?.mfaEnrollmentRequired)
+    return (
+      <AuthPageWrapper>
+        <MfaEnrollmentRequiredCard />
+      </AuthPageWrapper>
+    )
   const invalidLink = hasPartialOAuth || !oauthParams
 
   return (
@@ -337,7 +348,17 @@ export function OAuthConsentPage() {
               className="py-4 text-center text-destructive text-sm"
               data-testid="oauth-consent-probe-error"
             >
-              {m['oauth_consent.invalid_link']()}
+              {probeMessage ? (
+                <>
+                  <span>{probeMessage}</span>
+                  <button className="min-h-11 underline" onClick={() => probeQuery.refetch()}>
+                    {m['common.retry']()}
+                  </button>
+                  <a href={realmPath(realmContext, '/user/apps')}>{m['eic.apps']()}</a>
+                </>
+              ) : (
+                m['oauth_consent.invalid_link']()
+              )}
             </p>
           )}
 
@@ -364,14 +385,20 @@ export function OAuthConsentPage() {
               <div className="space-y-4">
                 <div>
                   <h3 className="font-semibold" data-testid="sso-reauth-title">
-                    {m['reauth.sso_title']()}
+                    {probeQuery.data.mfaRequired ? m['eic.step']() : m['reauth.sso_title']()}
                   </h3>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    {m['reauth.sso_description']()}
+                    {probeQuery.data.mfaRequired
+                      ? m['reauth.step_description']()
+                      : m['reauth.sso_description']()}
                   </p>
                 </div>
                 <SsoReauthPanel
                   key={reauthAttempt}
+                  allowedFactors={strongReauthFactors(
+                    probeQuery.data.allowedReauthFactors,
+                    probeQuery.data.mfaRequired
+                  )}
                   externalError={reauthError}
                   onVerified={(reauthToken) => {
                     setReauthError(null)
@@ -413,7 +440,10 @@ export function OAuthConsentPage() {
                   // Approving a policy-failing session must not fire
                   // ticket-less: enter the reauth step first. Drop any stale
                   // retained token — the fresh challenge defines the next one.
-                  if (approved && probeQuery.data?.reauthRequired) {
+                  if (
+                    approved &&
+                    (probeQuery.data?.reauthRequired || probeQuery.data?.mfaRequired)
+                  ) {
                     setReauthError(null)
                     setVerifiedReauthToken(null)
                     setReauthStep(true)

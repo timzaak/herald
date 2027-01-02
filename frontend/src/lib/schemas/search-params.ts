@@ -179,3 +179,15 @@ export type AuditSearchParams = z.infer<typeof auditSearchSchema>
 export type ApiKeysSearchParams = z.infer<typeof apiKeysSearchSchema>
 export type WebhooksSearchParams = z.infer<typeof webhooksSearchSchema>
 export type PurchasePointsSearchParams = z.infer<typeof purchasePointsSearchSchema>
+
+export const employeeGroupDetailSearchSchema = z.object({
+  page: z.coerce.number().int().positive().catch(1),
+})
+export const employeeGroupsSearchSchema = employeeGroupDetailSearchSchema.extend({
+  search: z.string().optional(),
+})
+export const samlContinueSearchSchema = z.object({
+  tx: z.string().optional(),
+  error: z.string().optional(),
+  passive: z.coerce.string().optional(),
+})

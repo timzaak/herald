@@ -19,11 +19,13 @@ export interface SsoReauthPanelProps {
   onVerified: (reauthToken: string) => void
   onCancel?: () => void
   /** Downstream failure (e.g. an expired ticket rejected on submit) shown in the shared error region. */
+  allowedFactors?: readonly string[]
   externalError?: string | null
   isPending?: boolean
 }
 
 export function SsoReauthPanel({
+  allowedFactors,
   onVerified,
   onCancel,
   externalError,
@@ -31,6 +33,7 @@ export function SsoReauthPanel({
 }: SsoReauthPanelProps) {
   const reauth = useReauthFactors({
     targetOperation: 'sso_reauth',
+    allowedFactors,
     onVerified,
     copy: {
       verifyFailed: m['profile.phone_error_verify_failed'],

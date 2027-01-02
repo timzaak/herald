@@ -1,5 +1,13 @@
+import { ClientAppAssignmentsTab } from './client-app-assignments-tab'
+import { ClientAppSamlSpTab } from './client-app-saml-sp-tab'
+import { ClientAppScimOutboundTab } from './client-app-scim-outbound-tab'
+import { ConfirmDialog } from '@/components/shared'
+import { useQueryClient } from '@tanstack/react-query'
+import { getAppScimOutboundConfig } from '@/lib/api-generated'
+import { handleApiResponse } from '@/lib/api-utils'
+import { toast } from 'sonner'
 import { useAppForm, AppForm } from '@/components/ui/tanstack-form'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import {
   clientPhonePolicySchema,
   createClientAppSchema,
@@ -76,6 +84,7 @@ const BROWSER_REFRESH_TTL_PRESETS = [
 // there so the error renders. Fields not listed here belong to the Security tab.
 const FIELD_TABS: Record<string, string> = {
   clientId: 'basic',
+  loginUrl: 'basic',
   name: 'basic',
   description: 'basic',
   redirectUris: 'redirect-uris',
@@ -85,21 +94,39 @@ const FIELD_TABS: Record<string, string> = {
 interface ClientAppFormPageProps {
   mode: 'create' | 'edit'
   realmId: string
+  canManage?: boolean
   clientApp?: ClientAppItem
 }
 
-export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPageProps) {
+export function ClientAppFormPage({
+  mode,
+  realmId,
+  clientApp,
+  canManage = true,
+}: ClientAppFormPageProps) {
   const isCreate = mode === 'create'
   const navigate = useNavigate()
   const realmContext = useResolvedRealmContext()
   const clientAppsPath = realmPath({ ...realmContext, realmId }, '/manage/client-apps')
   const [activeTab, setActiveTab] = useState('basic')
+  // The API derives this from the backend's single builtin-client list; keep
+  // it the only source of truth instead of duplicating client IDs here.
+  const builtin = clientApp?.isSystemBuiltin ?? false
+  const enterprise = clientApp && !builtin
+  const cache = useQueryClient()
+  const [dirty, setDirty] = useState(false)
+  const [target, setTarget] = useState('')
+  const [gate, setGate] = useState<UpdateClientAppFormData | null>(null)
+  const [restricted, setRestricted] = useState(!!clientApp?.assignmentRequired)
   const [createdSecret, setCreatedSecret] = useState<string | null>(null)
   // Edit-only: a submit with regenerateSecret on holds here until the
   // RegenerateSecretDialog confirms — rotating the secret invalidates every
   // integration's current credential and must not ride along a normal save.
   const [pendingRegenerateSubmit, setPendingRegenerateSubmit] =
     useState<UpdateClientAppFormData | null>(null)
+  // Set by the assignment-gate dialog so the resubmitted submit skips the
+  // gate and reaches the single dispatch path below.
+  const gateConfirmedRef = useRef(false)
 
   const handleCancel = () => {
     navigate({ to: clientAppsPath })
@@ -156,14 +183,24 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
       ...(isCreate ? [] : [queryKeys.clientApp(realmId, clientApp!.id)]),
     ],
     onSuccess: (data) => {
-      markSaved()
-      if (data?.clientSecret) {
-        // One-time secret (create, or edit with regenerateSecret): keep the
-        // form open behind an acknowledgement modal instead of a
-        // self-dismissing toast, navigate after the dialog closes.
+      if (!isCreate) {
+        const values = form.state.values
+        setRestricted(!!values.assignmentRequired)
+        form.reset({ ...values, turnstileSecretKey: '', regenerateSecret: false })
+        cache.invalidateQueries({ queryKey: queryKeys.eic(realmId) })
+        if (!data?.clientSecret) return
+        // One-time secret (edit with regenerateSecret): keep the form open
+        // behind an acknowledgement modal; navigate after it closes.
+        markSaved()
         setCreatedSecret(data.clientSecret)
         return
       }
+      if (data?.clientSecret) {
+        markSaved()
+        setCreatedSecret(data.clientSecret)
+        return
+      }
+      markSaved()
       navigate({ to: clientAppsPath })
     },
   })
@@ -176,6 +213,9 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           name: '',
           description: '',
           redirectUris: [],
+          loginUrl: '',
+          assignmentRequired: false,
+          requireMfa: false,
           iconUrl: '',
           enabled: true,
           browserRefreshAbsoluteTtlSeconds: DEFAULT_BROWSER_REFRESH_TTL_SECONDS,
@@ -192,6 +232,13 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           name: clientApp?.name ?? '',
           description: clientApp?.description ?? '',
           redirectUris: clientApp?.redirectUris ?? [],
+          ...(!builtin
+            ? {
+                loginUrl: clientApp?.loginUrl ?? '',
+                assignmentRequired: restricted,
+                requireMfa: clientApp?.requireMfa ?? false,
+              }
+            : {}),
           iconUrl: clientApp?.iconUrl ?? '',
           enabled: clientApp?.enabled ?? true,
           browserRefreshAbsoluteTtlSeconds:
@@ -209,6 +256,31 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
           defaultLocale: clientApp?.defaultLocale ?? '',
         } as UpdateClientAppFormData),
     onSubmit: async ({ value }) => {
+      if (!canManage) return
+      const enablesAssignment = (value as UpdateClientAppFormData).assignmentRequired
+      if (enterprise && value.assignmentRequired !== restricted) {
+        if (enablesAssignment) {
+          if (!gateConfirmedRef.current) {
+            setGate(value as UpdateClientAppFormData)
+            return
+          }
+          gateConfirmedRef.current = false
+        } else {
+          // Backend rejects disabling while outbound SCIM is on; this pre-check
+          // only warns the admin early so SCIM can be disabled first.
+          try {
+            const config = handleApiResponse(
+              await getAppScimOutboundConfig({ path: { clientAppId: clientApp.id } })
+            )
+            if (config.enabled) {
+              toast.error(m['eic.disableScim']())
+              return
+            }
+          } catch {
+            // fall through: let the backend decide
+          }
+        }
+      }
       if (!isCreate && (value as UpdateClientAppFormData).regenerateSecret) {
         setPendingRegenerateSubmit(value as UpdateClientAppFormData)
         return
@@ -217,7 +289,15 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
     },
   })
 
-  const { blocker: unsavedChangesBlocker, markSaved } = useFormExitGuard(() => form.state.isDirty)
+  const { blocker: unsavedChangesBlocker, markSaved } = useFormExitGuard(
+    () => form.state.isDirty || dirty
+  )
+  const separate = (tab: string) => ['assignments', 'saml-sp', 'scim-outbound'].includes(tab)
+  function switchTab(next: string) {
+    if (next !== activeTab && (dirty || (separate(next) && form.state.isDirty))) setTarget(next)
+    else setActiveTab(next)
+  }
+  const security = () => switchTab('security')
 
   const handleSubmitSurfacingHiddenErrors = () => {
     const result = (isCreate ? createClientAppSchema : updateClientAppSchema).safeParse(
@@ -265,543 +345,665 @@ export function ClientAppFormPage({ mode, realmId, clientApp }: ClientAppFormPag
         </div>
       </div>
 
-      <AppForm>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            e.stopPropagation()
-            handleSubmitSurfacingHiddenErrors()
-          }}
-          className="max-w-4xl space-y-6"
-        >
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-            <TabsList className="w-full">
-              <TabsTrigger value="basic" data-testid="tab-basic">
-                {m['client_apps.tab_basic']()}
-              </TabsTrigger>
-              <TabsTrigger value="redirect-uris" data-testid="tab-redirect-uris">
-                {m['client_apps.tab_redirect_uris']()}
-              </TabsTrigger>
-              <TabsTrigger value="security" data-testid="tab-security">
-                {m['client_apps.tab_security']()}
-              </TabsTrigger>
-              <TabsTrigger value="appearance" data-testid="tab-appearance">
-                {m['client_apps.tab_appearance']()}
-              </TabsTrigger>
-            </TabsList>
+      <Tabs value={activeTab} onValueChange={switchTab} className="w-full">
+        <TabsList className="w-full h-auto flex-wrap [&_button]:min-h-11">
+          <TabsTrigger value="basic" data-testid="tab-basic">
+            {m['client_apps.tab_basic']()}
+          </TabsTrigger>
+          <TabsTrigger value="redirect-uris" data-testid="tab-redirect-uris">
+            {m['client_apps.tab_redirect_uris']()}
+          </TabsTrigger>
+          <TabsTrigger value="security" data-testid="tab-security">
+            {m['client_apps.tab_security']()}
+          </TabsTrigger>
+          <TabsTrigger value="appearance" data-testid="tab-appearance">
+            {m['client_apps.tab_appearance']()}
+          </TabsTrigger>
 
-            <TabsContent value="basic" className="space-y-4 mt-4">
-              {isCreate ? (
-                <form.Field
-                  name="clientId"
-                  children={(field) => (
-                    <div className="space-y-2">
-                      <Label htmlFor="client-id">{m['client_apps.form_client_id_label']()}</Label>
-                      <Input
-                        id="client-id"
-                        value={field.state.value ?? ''}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        placeholder={m['client_apps.form_client_id_placeholder']()}
-                        data-testid="client-id-input"
-                        {...fieldErrorAriaProps(
-                          'client-id',
-                          hasFieldError(field.state.meta, form.state.isSubmitted)
-                        )}
-                      />
-                      {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                        field.state.meta.errors.length > 0 && (
-                          <FieldError
-                            inputId="client-id"
-                            message={getFieldErrorMessage(field.state.meta)}
-                          />
-                        )}
-                    </div>
+          {enterprise && (
+            <>
+              <TabsTrigger value="assignments">{m['eic.assignments']()}</TabsTrigger>
+              <TabsTrigger value="saml-sp">SAML SP</TabsTrigger>
+              <TabsTrigger value="scim-outbound">{m['eic.scim']()}</TabsTrigger>
+            </>
+          )}
+        </TabsList>
+        {!separate(activeTab) && (
+          <AppForm>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                handleSubmitSurfacingHiddenErrors()
+              }}
+              className="max-w-4xl space-y-6"
+            >
+              <fieldset className="min-w-0" disabled={!canManage}>
+                <TabsContent value="basic" className="space-y-4 mt-4">
+                  {' '}
+                  {!builtin && (
+                    <form.Field
+                      name="loginUrl"
+                      children={(field) => (
+                        <div>
+                          <label>
+                            {m['eic.loginUrl']()}
+                            <Input
+                              className="min-h-11"
+                              value={field.state.value ?? ''}
+                              onChange={(e) => field.handleChange(e.target.value)}
+                              aria-invalid={!field.state.meta.isValid}
+                              aria-describedby="login-url-error"
+                            />
+                          </label>
+                          {!field.state.meta.isValid && (
+                            <p role="alert" id="login-url-error">
+                              {m['eic.badUrl']()}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    />
                   )}
-                />
-              ) : (
-                <div className="space-y-2">
-                  <Label>{m['client_apps.form_client_id_label']()}</Label>
-                  <p
-                    className="text-sm font-mono bg-muted px-3 py-2 rounded-md"
-                    data-testid="client-id-display"
-                  >
-                    {clientApp?.clientId}
-                  </p>
-                </div>
-              )}
-
-              <form.Field
-                name="name"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <Label htmlFor="app-name">{m['client_apps.form_name_label']()}</Label>
-                    <Input
-                      id="app-name"
-                      value={field.state.value ?? ''}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      data-testid="client-app-name-input"
-                      {...fieldErrorAriaProps(
-                        'app-name',
-                        hasFieldError(field.state.meta, form.state.isSubmitted)
+                  {isCreate ? (
+                    <form.Field
+                      name="clientId"
+                      children={(field) => (
+                        <div className="space-y-2">
+                          <Label htmlFor="client-id">
+                            {m['client_apps.form_client_id_label']()}
+                          </Label>
+                          <Input
+                            id="client-id"
+                            value={field.state.value ?? ''}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                            placeholder={m['client_apps.form_client_id_placeholder']()}
+                            data-testid="client-id-input"
+                            {...fieldErrorAriaProps(
+                              'client-id',
+                              hasFieldError(field.state.meta, form.state.isSubmitted)
+                            )}
+                          />
+                          {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                            field.state.meta.errors.length > 0 && (
+                              <FieldError
+                                inputId="client-id"
+                                message={getFieldErrorMessage(field.state.meta)}
+                              />
+                            )}
+                        </div>
                       )}
                     />
-                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                      field.state.meta.errors.length > 0 && (
-                        <FieldError
-                          inputId="app-name"
-                          message={getFieldErrorMessage(field.state.meta)}
-                        />
-                      )}
-                  </div>
-                )}
-              />
-
-              <form.Field
-                name="description"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <Label htmlFor="app-description">
-                      {m['client_apps.form_description_label']()}
-                    </Label>
-                    <Textarea
-                      id="app-description"
-                      value={field.state.value ?? ''}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      rows={3}
-                      placeholder={m['client_apps.form_description_placeholder']()}
-                      data-testid="client-app-description-input"
-                    />
-                  </div>
-                )}
-              />
-            </TabsContent>
-
-            <TabsContent value="redirect-uris" className="mt-4">
-              <form.Field
-                name="redirectUris"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <RedirectUrisInput
-                      value={transformToUriItems(field.state.value ?? [])}
-                      onChange={(items) => field.handleChange(transformFromUriItems(items))}
-                      label={m['client_apps.form_redirect_uris_label']()}
-                      required
-                      helpText={m['client_apps.form_redirect_uris_help']()}
-                      dataTestId="redirect-uris-input"
-                    />
-                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                      field.state.meta.errors.length > 0 && (
-                        <FieldError
-                          inputId="redirect-uris"
-                          message={getFieldErrorMessage(field.state.meta)}
-                          errorTestId="redirect-uris-error"
-                        />
-                      )}
-                  </div>
-                )}
-              />
-            </TabsContent>
-
-            <TabsContent value="security" className="space-y-4 mt-4">
-              <form.Field
-                name="enabled"
-                children={(field) => (
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="app-enabled">{m['client_apps.form_enabled_label']()}</Label>
-                    <Switch
-                      id="app-enabled"
-                      checked={field.state.value ?? true}
-                      onCheckedChange={field.handleChange}
-                      data-testid="client-app-enabled-switch"
-                    />
-                  </div>
-                )}
-              />
-
-              <form.Field
-                name="browserRefreshAbsoluteTtlSeconds"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <Label htmlFor="browser-refresh-ttl">
-                      {m['client_apps.form_browser_refresh_ttl_label']()}
-                    </Label>
-                    <Input
-                      id="browser-refresh-ttl"
-                      type="number"
-                      value={field.state.value ?? DEFAULT_BROWSER_REFRESH_TTL_SECONDS}
-                      onChange={(e) => field.handleChange(Number(e.target.value))}
-                      min={86400}
-                      max={7776000}
-                      placeholder={m['client_apps.form_browser_refresh_ttl_placeholder']()}
-                      data-testid="browser-refresh-ttl-input"
-                      {...fieldErrorAriaProps(
-                        'browser-refresh-ttl',
-                        hasFieldError(field.state.meta, form.state.isSubmitted)
-                      )}
-                    />
-                    <div className="flex flex-wrap gap-1">
-                      {BROWSER_REFRESH_TTL_PRESETS.map((preset) => (
-                        <Button
-                          key={preset.value}
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => field.handleChange(preset.value)}
-                          data-testid={`browser-refresh-ttl-preset-${preset.label}`}
-                        >
-                          {preset.label}
-                        </Button>
-                      ))}
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {m['client_apps.form_browser_refresh_ttl_help']()}
-                    </p>
-                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                      field.state.meta.errors.length > 0 && (
-                        <FieldError
-                          inputId="browser-refresh-ttl"
-                          message={getFieldErrorMessage(field.state.meta)}
-                        />
-                      )}
-                  </div>
-                )}
-              />
-
-              <form.Field
-                name="allowedOrigins"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <RedirectUrisInput
-                      value={transformToUriItems(field.state.value ?? [])}
-                      onChange={(items) => field.handleChange(transformFromUriItems(items))}
-                      label={m['client_apps.form_allowed_origins_label']()}
-                      helpText={m['client_apps.form_allowed_origins_help']()}
-                      placeholder="https://app.example.com"
-                      dataTestId="allowed-origins-input"
-                    />
-                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                      field.state.meta.errors.length > 0 && (
-                        <FieldError
-                          inputId="allowed-origins"
-                          message={getFieldErrorMessage(field.state.meta)}
-                        />
-                      )}
-                  </div>
-                )}
-              />
-
-              <form.Field
-                name="deviceCodeGrantEnabled"
-                children={(field) => (
-                  <div className="flex items-center justify-between">
-                    <Label htmlFor="device-code-grant">
-                      {m['client_apps.form_device_code_grant_label']()}
-                    </Label>
-                    <Switch
-                      id="device-code-grant"
-                      checked={field.state.value ?? false}
-                      onCheckedChange={field.handleChange}
-                      data-testid="device-code-grant-switch"
-                    />
-                  </div>
-                )}
-              />
-
-              <form.Field
-                name="turnstileEnabled"
-                children={(field) => (
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <Label htmlFor="app-turnstile-enabled">
-                        {m['client_apps.form_turnstile_enabled_label']()}
-                      </Label>
-                      <p className="text-xs text-muted-foreground">
-                        {m['client_apps.form_turnstile_enabled_hint']()}
+                  ) : (
+                    <div className="space-y-2">
+                      <Label>{m['client_apps.form_client_id_label']()}</Label>
+                      <p
+                        className="text-sm font-mono bg-muted px-3 py-2 rounded-md"
+                        data-testid="client-id-display"
+                      >
+                        {clientApp?.clientId}
                       </p>
                     </div>
-                    <Switch
-                      id="app-turnstile-enabled"
-                      checked={field.state.value ?? false}
-                      onCheckedChange={field.handleChange}
-                      data-testid="client-app-turnstile-enabled-switch"
-                    />
-                  </div>
-                )}
-              />
+                  )}
+                  <form.Field
+                    name="name"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <Label htmlFor="app-name">{m['client_apps.form_name_label']()}</Label>
+                        <Input
+                          id="app-name"
+                          value={field.state.value ?? ''}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                          data-testid="client-app-name-input"
+                          {...fieldErrorAriaProps(
+                            'app-name',
+                            hasFieldError(field.state.meta, form.state.isSubmitted)
+                          )}
+                        />
+                        {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                          field.state.meta.errors.length > 0 && (
+                            <FieldError
+                              inputId="app-name"
+                              message={getFieldErrorMessage(field.state.meta)}
+                            />
+                          )}
+                      </div>
+                    )}
+                  />
+                  <form.Field
+                    name="description"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <Label htmlFor="app-description">
+                          {m['client_apps.form_description_label']()}
+                        </Label>
+                        <Textarea
+                          id="app-description"
+                          value={field.state.value ?? ''}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                          rows={3}
+                          placeholder={m['client_apps.form_description_placeholder']()}
+                          data-testid="client-app-description-input"
+                        />
+                      </div>
+                    )}
+                  />
+                </TabsContent>
 
-              <form.Subscribe
-                selector={(state) => state.values.turnstileEnabled}
-                children={(turnstileEnabled) =>
-                  turnstileEnabled ? (
+                <TabsContent value="redirect-uris" className="mt-4">
+                  <p>{m['eic.pureSaml']()}</p>
+                  <form.Field
+                    name="redirectUris"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <RedirectUrisInput
+                          value={transformToUriItems(field.state.value ?? [])}
+                          onChange={(items) => field.handleChange(transformFromUriItems(items))}
+                          label={m['client_apps.form_redirect_uris_label']()}
+                          required
+                          helpText={m['client_apps.form_redirect_uris_help']()}
+                          dataTestId="redirect-uris-input"
+                        />
+                        {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                          field.state.meta.errors.length > 0 && (
+                            <FieldError
+                              inputId="redirect-uris"
+                              message={getFieldErrorMessage(field.state.meta)}
+                              errorTestId="redirect-uris-error"
+                            />
+                          )}
+                      </div>
+                    )}
+                  />
+                </TabsContent>
+
+                <TabsContent value="security" className="space-y-4 mt-4">
+                  {' '}
+                  {!builtin && (
                     <>
-                      <form.Field
-                        name="turnstileSiteKey"
-                        children={(field) => (
-                          <div className="space-y-2">
-                            <Label htmlFor="app-turnstile-site-key">
-                              {m['client_apps.form_turnstile_site_key_label']()}
-                            </Label>
-                            <Input
-                              id="app-turnstile-site-key"
-                              value={field.state.value ?? ''}
-                              onChange={(e) => field.handleChange(e.target.value)}
-                              placeholder={m['client_apps.form_turnstile_site_key_placeholder']()}
-                              data-testid="client-app-turnstile-site-key-input"
-                              {...fieldErrorAriaProps(
-                                'app-turnstile-site-key',
-                                hasFieldError(field.state.meta, form.state.isSubmitted)
-                              )}
-                            />
-                            <p className="text-xs text-muted-foreground">
-                              {m['client_apps.form_turnstile_site_key_hint']()}
-                            </p>
-                            {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                              field.state.meta.errors.length > 0 && (
-                                <FieldError
-                                  inputId="app-turnstile-site-key"
-                                  message={getFieldErrorMessage(field.state.meta)}
-                                />
-                              )}
-                          </div>
-                        )}
-                      />
-
-                      <form.Field
-                        name="turnstileSecretKey"
-                        children={(field) => (
-                          <div className="space-y-2">
-                            <Label htmlFor="app-turnstile-secret-key">
-                              {m['client_apps.form_turnstile_secret_key_label']()}
-                            </Label>
-                            <PasswordInput
-                              id="app-turnstile-secret-key"
-                              value={field.state.value ?? ''}
-                              onChange={(e) => field.handleChange(e.target.value)}
-                              placeholder={
-                                isCreate
-                                  ? ''
-                                  : m['client_apps.form_turnstile_secret_key_placeholder']()
-                              }
-                              data-testid="client-app-turnstile-secret-key-input"
-                              {...fieldErrorAriaProps(
-                                'app-turnstile-secret-key',
-                                hasFieldError(field.state.meta, form.state.isSubmitted)
-                              )}
-                            />
-                            <p className="text-xs text-muted-foreground">
-                              {isCreate
-                                ? m['client_apps.form_turnstile_secret_key_hint_create']()
-                                : m['client_apps.form_turnstile_secret_key_hint_edit']()}
-                            </p>
-                            {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                              field.state.meta.errors.length > 0 && (
-                                <FieldError
-                                  inputId="app-turnstile-secret-key"
-                                  message={getFieldErrorMessage(field.state.meta)}
-                                />
-                              )}
-                          </div>
-                        )}
-                      />
+                      {(['assignmentRequired', 'requireMfa'] as const).map((key) => (
+                        <form.Field
+                          key={key}
+                          name={key}
+                          children={(field) => (
+                            <div className="flex items-center justify-between">
+                              <Label htmlFor={'client-app-' + key}>
+                                {key === 'assignmentRequired' ? m['eic.gate']() : m['eic.mfa']()}
+                              </Label>
+                              <Switch
+                                id={'client-app-' + key}
+                                checked={field.state.value ?? false}
+                                onCheckedChange={field.handleChange}
+                                data-testid={'client-app-' + key + '-switch'}
+                              />
+                            </div>
+                          )}
+                        />
+                      ))}
                     </>
-                  ) : null
-                }
-              />
-
-              {!isCreate && (
-                <form.Field
-                  name="regenerateSecret"
-                  children={(field) => (
-                    <div className="flex items-center justify-between pt-4 border-t">
-                      <div>
-                        <div className="flex items-center gap-1.5">
-                          <Label htmlFor="regenerate-secret">
-                            {m['client_apps.form_regenerate_secret_label']()}
-                          </Label>
-                          <TooltipProvider delayDuration={200}>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <span
-                                  tabIndex={0}
-                                  aria-label={m['client_apps.form_client_secret_tooltip']()}
-                                  data-testid="client-secret-info-tooltip-trigger"
-                                  className="inline-flex text-muted-foreground"
-                                >
-                                  <Info className="h-4 w-4" />
-                                </span>
-                              </TooltipTrigger>
-                              <TooltipContent
-                                className="max-w-80"
-                                data-testid="client-secret-info-tooltip"
-                              >
-                                {m['client_apps.form_client_secret_tooltip']()}
-                              </TooltipContent>
-                            </Tooltip>
-                          </TooltipProvider>
+                  )}
+                  <form.Field
+                    name="enabled"
+                    children={(field) => (
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="app-enabled">{m['client_apps.form_enabled_label']()}</Label>
+                        <Switch
+                          id="app-enabled"
+                          checked={field.state.value ?? true}
+                          onCheckedChange={field.handleChange}
+                          data-testid="client-app-enabled-switch"
+                        />
+                      </div>
+                    )}
+                  />
+                  <form.Field
+                    name="browserRefreshAbsoluteTtlSeconds"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <Label htmlFor="browser-refresh-ttl">
+                          {m['client_apps.form_browser_refresh_ttl_label']()}
+                        </Label>
+                        <Input
+                          id="browser-refresh-ttl"
+                          type="number"
+                          value={field.state.value ?? DEFAULT_BROWSER_REFRESH_TTL_SECONDS}
+                          onChange={(e) => field.handleChange(Number(e.target.value))}
+                          min={86400}
+                          max={7776000}
+                          placeholder={m['client_apps.form_browser_refresh_ttl_placeholder']()}
+                          data-testid="browser-refresh-ttl-input"
+                          {...fieldErrorAriaProps(
+                            'browser-refresh-ttl',
+                            hasFieldError(field.state.meta, form.state.isSubmitted)
+                          )}
+                        />
+                        <div className="flex flex-wrap gap-1">
+                          {BROWSER_REFRESH_TTL_PRESETS.map((preset) => (
+                            <Button
+                              key={preset.value}
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-7 text-xs"
+                              onClick={() => field.handleChange(preset.value)}
+                              data-testid={`browser-refresh-ttl-preset-${preset.label}`}
+                            >
+                              {preset.label}
+                            </Button>
+                          ))}
                         </div>
                         <p className="text-xs text-muted-foreground">
-                          {m['client_apps.form_regenerate_secret_hint']()}
+                          {m['client_apps.form_browser_refresh_ttl_help']()}
                         </p>
+                        {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                          field.state.meta.errors.length > 0 && (
+                            <FieldError
+                              inputId="browser-refresh-ttl"
+                              message={getFieldErrorMessage(field.state.meta)}
+                            />
+                          )}
                       </div>
-                      <Switch
-                        id="regenerate-secret"
-                        checked={field.state.value ?? false}
-                        onCheckedChange={field.handleChange}
-                        data-testid="regenerate-secret-switch"
-                      />
-                    </div>
-                  )}
-                />
-              )}
-              {/* Phone capabilities (US-SP-007): the number-read grant only
-                  matters when an OIDC request carries the `phone` scope. */}
-              <div
-                className="space-y-4 pt-4 border-t"
-                data-testid="client-app-phone-policy-section"
-              >
-                <div className="space-y-1">
-                  <h4 className="text-base font-medium">
-                    {m['client_apps.phone_policy_section_title']()}
-                  </h4>
-                  <p className="text-xs text-muted-foreground">
-                    {m['client_apps.phone_policy_section_description']()}
-                  </p>
-                </div>
-
-                <form.Field
-                  name="phonePolicy"
-                  children={(field) => (
-                    <div className="space-y-2">
-                      <Label htmlFor="client-app-phone-policy">
-                        {m['client_apps.form_phone_policy_label']()}
-                      </Label>
-                      <Select
-                        value={field.state.value}
-                        onValueChange={(value) => field.handleChange(value as PhonePolicyOption)}
-                      >
-                        <SelectTrigger
-                          id="client-app-phone-policy"
-                          className="max-w-[260px]"
-                          data-testid="client-app-phone-policy-select"
-                        >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {PHONE_POLICY_OPTIONS.map((policy) => (
-                            <SelectItem
-                              key={policy}
-                              value={policy}
-                              data-testid={`client-app-phone-policy-option-${policy}`}
-                            >
-                              {phonePolicyLabel(policy)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">
-                        {m['client_apps.form_phone_policy_hint']()}
-                      </p>
-                    </div>
-                  )}
-                />
-
-                <form.Field
-                  name="allowPhoneRead"
-                  children={(field) => (
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <Label htmlFor="client-app-allow-phone-read">
-                          {m['client_apps.form_allow_phone_read_label']()}
+                    )}
+                  />
+                  <form.Field
+                    name="allowedOrigins"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <RedirectUrisInput
+                          value={transformToUriItems(field.state.value ?? [])}
+                          onChange={(items) => field.handleChange(transformFromUriItems(items))}
+                          label={m['client_apps.form_allowed_origins_label']()}
+                          helpText={m['client_apps.form_allowed_origins_help']()}
+                          placeholder="https://app.example.com"
+                          dataTestId="allowed-origins-input"
+                        />
+                        {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                          field.state.meta.errors.length > 0 && (
+                            <FieldError
+                              inputId="allowed-origins"
+                              message={getFieldErrorMessage(field.state.meta)}
+                            />
+                          )}
+                      </div>
+                    )}
+                  />
+                  <form.Field
+                    name="deviceCodeGrantEnabled"
+                    children={(field) => (
+                      <div className="flex items-center justify-between">
+                        <Label htmlFor="device-code-grant">
+                          {m['client_apps.form_device_code_grant_label']()}
                         </Label>
-                        <p className="text-xs text-muted-foreground">
-                          {m['client_apps.form_allow_phone_read_hint']()}
-                        </p>
+                        <Switch
+                          id="device-code-grant"
+                          checked={field.state.value ?? false}
+                          onCheckedChange={field.handleChange}
+                          data-testid="device-code-grant-switch"
+                        />
                       </div>
-                      <Switch
-                        id="client-app-allow-phone-read"
-                        checked={field.state.value ?? false}
-                        onCheckedChange={field.handleChange}
-                        data-testid="client-app-allow-phone-read-switch"
-                      />
-                    </div>
-                  )}
-                />
-
-                <form.Field
-                  name="defaultLocale"
-                  children={(field) => (
-                    <div className="space-y-2">
-                      <Label htmlFor="client-app-default-locale">
-                        {m['client_apps.form_default_locale_label']()}
-                      </Label>
-                      <Input
-                        id="client-app-default-locale"
-                        value={field.state.value ?? ''}
-                        onChange={(e) => field.handleChange(e.target.value)}
-                        placeholder={m['client_apps.form_default_locale_placeholder']()}
-                        data-testid="client-app-default-locale-input"
-                        {...fieldErrorAriaProps(
-                          'client-app-default-locale',
-                          hasFieldError(field.state.meta, form.state.isSubmitted)
-                        )}
-                      />
-                      <p className="text-xs text-muted-foreground">
-                        {m['client_apps.form_default_locale_hint']()}
-                      </p>
-                      {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                        field.state.meta.errors.length > 0 && (
-                          <FieldError
-                            inputId="client-app-default-locale"
-                            message={getFieldErrorMessage(field.state.meta)}
+                    )}
+                  />
+                  <form.Field
+                    name="turnstileEnabled"
+                    children={(field) => (
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <Label htmlFor="app-turnstile-enabled">
+                            {m['client_apps.form_turnstile_enabled_label']()}
+                          </Label>
+                          <p className="text-xs text-muted-foreground">
+                            {m['client_apps.form_turnstile_enabled_hint']()}
+                          </p>
+                        </div>
+                        <Switch
+                          id="app-turnstile-enabled"
+                          checked={field.state.value ?? false}
+                          onCheckedChange={field.handleChange}
+                          data-testid="client-app-turnstile-enabled-switch"
+                        />
+                      </div>
+                    )}
+                  />
+                  <form.Subscribe
+                    selector={(state) => state.values.turnstileEnabled}
+                    children={(turnstileEnabled) =>
+                      turnstileEnabled ? (
+                        <>
+                          <form.Field
+                            name="turnstileSiteKey"
+                            children={(field) => (
+                              <div className="space-y-2">
+                                <Label htmlFor="app-turnstile-site-key">
+                                  {m['client_apps.form_turnstile_site_key_label']()}
+                                </Label>
+                                <Input
+                                  id="app-turnstile-site-key"
+                                  value={field.state.value ?? ''}
+                                  onChange={(e) => field.handleChange(e.target.value)}
+                                  placeholder={m[
+                                    'client_apps.form_turnstile_site_key_placeholder'
+                                  ]()}
+                                  data-testid="client-app-turnstile-site-key-input"
+                                  {...fieldErrorAriaProps(
+                                    'app-turnstile-site-key',
+                                    hasFieldError(field.state.meta, form.state.isSubmitted)
+                                  )}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                  {m['client_apps.form_turnstile_site_key_hint']()}
+                                </p>
+                                {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                                  field.state.meta.errors.length > 0 && (
+                                    <FieldError
+                                      inputId="app-turnstile-site-key"
+                                      message={getFieldErrorMessage(field.state.meta)}
+                                    />
+                                  )}
+                              </div>
+                            )}
                           />
-                        )}
-                    </div>
-                  )}
-                />
-              </div>
-            </TabsContent>
 
-            <TabsContent value="appearance" className="space-y-4 mt-4">
-              <form.Field
-                name="iconUrl"
-                children={(field) => (
-                  <div className="space-y-2">
-                    <Label htmlFor="icon-url">{m['client_apps.form_icon_url_label']()}</Label>
-                    <Input
-                      id="icon-url"
-                      value={field.state.value ?? ''}
-                      onChange={(e) => field.handleChange(e.target.value)}
-                      placeholder={m['client_apps.form_icon_url_placeholder']()}
-                      data-testid="icon-url-input"
+                          <form.Field
+                            name="turnstileSecretKey"
+                            children={(field) => (
+                              <div className="space-y-2">
+                                <Label htmlFor="app-turnstile-secret-key">
+                                  {m['client_apps.form_turnstile_secret_key_label']()}
+                                </Label>
+                                <PasswordInput
+                                  id="app-turnstile-secret-key"
+                                  value={field.state.value ?? ''}
+                                  onChange={(e) => field.handleChange(e.target.value)}
+                                  placeholder={
+                                    isCreate
+                                      ? ''
+                                      : m['client_apps.form_turnstile_secret_key_placeholder']()
+                                  }
+                                  data-testid="client-app-turnstile-secret-key-input"
+                                  {...fieldErrorAriaProps(
+                                    'app-turnstile-secret-key',
+                                    hasFieldError(field.state.meta, form.state.isSubmitted)
+                                  )}
+                                />
+                                <p className="text-xs text-muted-foreground">
+                                  {isCreate
+                                    ? m['client_apps.form_turnstile_secret_key_hint_create']()
+                                    : m['client_apps.form_turnstile_secret_key_hint_edit']()}
+                                </p>
+                                {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                                  field.state.meta.errors.length > 0 && (
+                                    <FieldError
+                                      inputId="app-turnstile-secret-key"
+                                      message={getFieldErrorMessage(field.state.meta)}
+                                    />
+                                  )}
+                              </div>
+                            )}
+                          />
+                        </>
+                      ) : null
+                    }
+                  />
+                  {!isCreate && (
+                    <form.Field
+                      name="regenerateSecret"
+                      children={(field) => (
+                        <div className="flex items-center justify-between pt-4 border-t">
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <Label htmlFor="regenerate-secret">
+                                {m['client_apps.form_regenerate_secret_label']()}
+                              </Label>
+                              <TooltipProvider delayDuration={200}>
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <span
+                                      tabIndex={0}
+                                      aria-label={m['client_apps.form_client_secret_tooltip']()}
+                                      data-testid="client-secret-info-tooltip-trigger"
+                                      className="inline-flex text-muted-foreground"
+                                    >
+                                      <Info className="h-4 w-4" />
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent
+                                    className="max-w-80"
+                                    data-testid="client-secret-info-tooltip"
+                                  >
+                                    {m['client_apps.form_client_secret_tooltip']()}
+                                  </TooltipContent>
+                                </Tooltip>
+                              </TooltipProvider>
+                            </div>
+                            <p className="text-xs text-muted-foreground">
+                              {m['client_apps.form_regenerate_secret_hint']()}
+                            </p>
+                          </div>
+                          <Switch
+                            id="regenerate-secret"
+                            checked={field.state.value ?? false}
+                            onCheckedChange={field.handleChange}
+                            data-testid="regenerate-secret-switch"
+                          />
+                        </div>
+                      )}
+                    />
+                  )}
+                  {/* Phone capabilities (US-SP-007): the number-read grant only
+                  matters when an OIDC request carries the `phone` scope. */}
+                  <div
+                    className="space-y-4 pt-4 border-t"
+                    data-testid="client-app-phone-policy-section"
+                  >
+                    <div className="space-y-1">
+                      <h4 className="text-base font-medium">
+                        {m['client_apps.phone_policy_section_title']()}
+                      </h4>
+                      <p className="text-xs text-muted-foreground">
+                        {m['client_apps.phone_policy_section_description']()}
+                      </p>
+                    </div>
+
+                    <form.Field
+                      name="phonePolicy"
+                      children={(field) => (
+                        <div className="space-y-2">
+                          <Label htmlFor="client-app-phone-policy">
+                            {m['client_apps.form_phone_policy_label']()}
+                          </Label>
+                          <Select
+                            value={field.state.value}
+                            onValueChange={(value) =>
+                              field.handleChange(value as PhonePolicyOption)
+                            }
+                          >
+                            <SelectTrigger
+                              id="client-app-phone-policy"
+                              className="max-w-[260px]"
+                              data-testid="client-app-phone-policy-select"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              {PHONE_POLICY_OPTIONS.map((policy) => (
+                                <SelectItem
+                                  key={policy}
+                                  value={policy}
+                                  data-testid={`client-app-phone-policy-option-${policy}`}
+                                >
+                                  {phonePolicyLabel(policy)}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">
+                            {m['client_apps.form_phone_policy_hint']()}
+                          </p>
+                        </div>
+                      )}
+                    />
+
+                    <form.Field
+                      name="allowPhoneRead"
+                      children={(field) => (
+                        <div className="flex items-center justify-between">
+                          <div>
+                            <Label htmlFor="client-app-allow-phone-read">
+                              {m['client_apps.form_allow_phone_read_label']()}
+                            </Label>
+                            <p className="text-xs text-muted-foreground">
+                              {m['client_apps.form_allow_phone_read_hint']()}
+                            </p>
+                          </div>
+                          <Switch
+                            id="client-app-allow-phone-read"
+                            checked={field.state.value ?? false}
+                            onCheckedChange={field.handleChange}
+                            data-testid="client-app-allow-phone-read-switch"
+                          />
+                        </div>
+                      )}
+                    />
+
+                    <form.Field
+                      name="defaultLocale"
+                      children={(field) => (
+                        <div className="space-y-2">
+                          <Label htmlFor="client-app-default-locale">
+                            {m['client_apps.form_default_locale_label']()}
+                          </Label>
+                          <Input
+                            id="client-app-default-locale"
+                            value={field.state.value ?? ''}
+                            onChange={(e) => field.handleChange(e.target.value)}
+                            placeholder={m['client_apps.form_default_locale_placeholder']()}
+                            data-testid="client-app-default-locale-input"
+                            {...fieldErrorAriaProps(
+                              'client-app-default-locale',
+                              hasFieldError(field.state.meta, form.state.isSubmitted)
+                            )}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            {m['client_apps.form_default_locale_hint']()}
+                          </p>
+                          {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                            field.state.meta.errors.length > 0 && (
+                              <FieldError
+                                inputId="client-app-default-locale"
+                                message={getFieldErrorMessage(field.state.meta)}
+                              />
+                            )}
+                        </div>
+                      )}
                     />
                   </div>
-                )}
+                </TabsContent>
+
+                <TabsContent value="appearance" className="space-y-4 mt-4">
+                  <form.Field
+                    name="iconUrl"
+                    children={(field) => (
+                      <div className="space-y-2">
+                        <Label htmlFor="icon-url">{m['client_apps.form_icon_url_label']()}</Label>
+                        <Input
+                          id="icon-url"
+                          value={field.state.value ?? ''}
+                          onChange={(e) => field.handleChange(e.target.value)}
+                          placeholder={m['client_apps.form_icon_url_placeholder']()}
+                          data-testid="icon-url-input"
+                        />
+                      </div>
+                    )}
+                  />
+                </TabsContent>
+              </fieldset>
+
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleCancel}
+                  data-testid="cancel-button"
+                >
+                  {m['client_apps.form_cancel']()}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSubmitting || !canManage}
+                  data-testid="submit-button"
+                >
+                  {isSubmitting
+                    ? isCreate
+                      ? m['client_apps.form_creating']()
+                      : m['client_apps.form_saving']()
+                    : isCreate
+                      ? m['client_apps.form_create']()
+                      : m['client_apps.form_save_changes']()}
+                </Button>
+              </div>
+            </form>
+          </AppForm>
+        )}
+        {enterprise && (
+          <>
+            <TabsContent value="assignments">
+              <ClientAppAssignmentsTab
+                dirty={setDirty}
+                clientAppId={clientApp.id}
+                name={clientApp.name}
+                security={security}
               />
             </TabsContent>
-          </Tabs>
-
-          <div className="flex justify-end gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={handleCancel}
-              data-testid="cancel-button"
-            >
-              {m['client_apps.form_cancel']()}
-            </Button>
-            <Button type="submit" disabled={isSubmitting} data-testid="submit-button">
-              {isSubmitting
-                ? isCreate
-                  ? m['client_apps.form_creating']()
-                  : m['client_apps.form_saving']()
-                : isCreate
-                  ? m['client_apps.form_create']()
-                  : m['client_apps.form_save_changes']()}
-            </Button>
-          </div>
-        </form>
-      </AppForm>
+            <TabsContent value="saml-sp">
+              <ClientAppSamlSpTab
+                clientAppId={clientApp.id}
+                canManage={canManage}
+                dirty={setDirty}
+              />
+            </TabsContent>
+            <TabsContent value="scim-outbound">
+              <ClientAppScimOutboundTab
+                clientAppId={clientApp.id}
+                canManage={canManage}
+                dirty={setDirty}
+                assignmentRequired={restricted}
+                security={security}
+              />
+            </TabsContent>
+          </>
+        )}
+      </Tabs>
+      {target && (
+        <ConfirmDialog
+          open
+          title={m['eic.discard']()}
+          description={m['eic.discardNote']()}
+          confirmLabel={m['eic.confirm']()}
+          cancelLabel={m['common.cancel']()}
+          onOpenChange={() => setTarget('')}
+          onConfirm={() => {
+            setDirty(false)
+            form.reset()
+            setActiveTab(target)
+            setTarget('')
+          }}
+        />
+      )}
+      {gate && (
+        <ConfirmDialog
+          open
+          title={m['eic.gate']()}
+          description={gate.name + ' · ' + m['eic.gateRisk']()}
+          confirmLabel={m['eic.confirm']()}
+          cancelLabel={m['common.cancel']()}
+          onOpenChange={() => setGate(null)}
+          onConfirm={() => {
+            gateConfirmedRef.current = true
+            setGate(null)
+            void form.handleSubmit()
+          }}
+        />
+      )}
 
       {createdSecret && (
         <ClientSecretResultDialog

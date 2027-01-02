@@ -62,6 +62,13 @@ function settingsGroups(isAdminRealm: boolean, enterprise: boolean) {
     {
       title: m['settings.group_access'](),
       items: [
+        {
+          id: 'saml-idp',
+          label: m['eic.idp'](),
+          icon: KeyRound,
+          keywords: 'SAML IdP SSO Metadata Certificate',
+          tall: true,
+        },
         { id: 'registration', label: m['settings.tab_registration'](), icon: UserPlus },
         { id: 'user-attributes', label: m['settings.tab_user_attributes'](), icon: Users },
         { id: 'totp', label: m['settings.tab_totp'](), icon: ShieldCheck, keywords: '2FA MFA' },
@@ -84,6 +91,7 @@ function settingsGroups(isAdminRealm: boolean, enterprise: boolean) {
                 label: m['enterprise_identity.title'](),
                 icon: Building2,
                 keywords: 'SAML SCIM LDAP',
+                tall: true,
               },
             ]
           : []),
@@ -229,11 +237,11 @@ export function SettingsNavigation({
                 <div className="px-2 pb-1 text-xs font-semibold text-muted-foreground">
                   {group.title}
                 </div>
-                {group.items.map(({ id, label, icon: Icon }) => (
+                {group.items.map(({ id, label, icon: Icon, tall }) => (
                   <TabsTrigger
                     key={id}
                     value={id}
-                    style={id === 'enterprise-identity' ? { minHeight: 44 } : undefined}
+                    style={tall ? { minHeight: 44 } : undefined}
                     data-testid={id + '-tab'}
                     onClick={closeMenu}
                     className="relative min-h-8 w-full justify-start gap-2.5 whitespace-normal rounded-lg px-2 text-left hover:bg-muted hover:text-foreground data-[state=active]:bg-muted data-[state=active]:font-semibold data-[state=active]:shadow-none data-[state=active]:before:absolute data-[state=active]:before:left-0 data-[state=active]:before:h-4 data-[state=active]:before:w-0.5 data-[state=active]:before:bg-gold-rich"

@@ -40,6 +40,7 @@ export const QUERY_TIMING = {
  * These should be used consistently across the application
  */
 export const QUERY_KEYS = {
+  EIC: 'identity-center',
   ENTERPRISE_IDENTITY_APPS: 'enterprise-identity-apps',
   ENTERPRISE_IDENTITY_ORGS: 'enterprise-identity-orgs',
   ENTERPRISE_IDENTITY_CONNECTIONS: 'enterprise-identity-connections',

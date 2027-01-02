@@ -85,6 +85,12 @@ describe('ProfileHub', () => {
     renderHub()
 
     expect(screen.getByTestId('profile-hub-group-account')).toBeInTheDocument()
+    expect(
+      screen
+        .getByTestId('profile-hub-menu-apps')
+        .compareDocumentPosition(screen.getByTestId('profile-hub-menu-profile')) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy()
     expect(screen.getByTestId('profile-hub-menu-profile')).toBeInTheDocument()
     expect(screen.getByTestId('profile-hub-menu-security')).toBeInTheDocument()
     expect(screen.queryByTestId('profile-hub-group-billing')).not.toBeInTheDocument()

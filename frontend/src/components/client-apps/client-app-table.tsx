@@ -188,10 +188,9 @@ function createClientAppColumns({
             size="sm"
             onClick={() => onEdit?.(row.original)}
             data-testid="edit-client-app-button"
-            disabled={!canUpdate}
-            title={!canUpdate ? m['client_apps.edit_disabled_title']() : undefined}
+            disabled={!onEdit}
           >
-            {m['client_apps.edit_button']()}
+            {canUpdate ? m['client_apps.edit_button']() : m['eic.view']()}
           </Button>
           <Button
             variant="ghost"

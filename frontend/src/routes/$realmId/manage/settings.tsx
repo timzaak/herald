@@ -1,3 +1,4 @@
+import { SamlIdpTab } from '@/components/settings/saml-idp-tab'
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
@@ -838,6 +839,9 @@ export function SettingsPage() {
             />
           </TabsContent>
         )}
+        <TabsContent value="saml-idp">
+          <SamlIdpTab canManage={canUpdateConfig} />
+        </TabsContent>
         <TabsContent value="general">
           <GeneralTab realmId={realmId} />
         </TabsContent>

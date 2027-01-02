@@ -17,7 +17,7 @@ import { RedirectUrisInput, type UriItem } from '@/components/client-apps/redire
 import { ClientSecretResultDialog } from '@/components/shared/client-secret-result-dialog'
 import { getFieldErrorMessage } from '@/lib/form-utils'
 import {
-  createClientAppSchema,
+  createOAuthClientAppSchema,
   DEFAULT_BROWSER_REFRESH_TTL_SECONDS,
 } from '@/lib/schemas/client-app-forms'
 import type { CreateClientAppFormData } from '@/lib/schemas/client-app-forms'
@@ -98,7 +98,7 @@ export function CreateClientAppDialog({
   })
 
   const form = useAppForm({
-    schema: createClientAppSchema,
+    schema: createOAuthClientAppSchema,
     defaultValues: defaults,
     onSubmit: async ({ value }) => {
       await mutation.mutateAsync(value)

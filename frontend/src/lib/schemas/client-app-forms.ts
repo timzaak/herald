@@ -1,3 +1,4 @@
+import { appLoginUrl } from './identity-center'
 import { z } from 'zod'
 import { m } from '@/paraglide/messages'
 
@@ -94,9 +95,10 @@ export const createClientAppSchema = z.object({
     .string()
     .max(500, { error: () => m['client_apps.validation_description_max_length_create']() })
     .optional(),
-  redirectUris: z
-    .array(urlSchema)
-    .min(1, { error: () => m['client_apps.validation_redirect_uris_required']() }),
+  redirectUris: z.array(urlSchema).default([]),
+  loginUrl: appLoginUrl.or(z.literal('')).optional(),
+  assignmentRequired: z.boolean().optional(),
+  requireMfa: z.boolean().optional(),
   iconUrl: z
     .string()
     .url({ error: () => m['client_apps.validation_icon_url_invalid']() })
@@ -129,9 +131,10 @@ export const updateClientAppSchema = z.object({
     .string()
     .max(255, { error: () => m['client_apps.validation_description_max_length_update']() })
     .optional(),
-  redirectUris: z
-    .array(urlSchema)
-    .min(1, { error: () => m['client_apps.validation_redirect_uris_required']() }),
+  redirectUris: z.array(urlSchema).default([]),
+  loginUrl: appLoginUrl.or(z.literal('')).optional(),
+  assignmentRequired: z.boolean().optional(),
+  requireMfa: z.boolean().optional(),
   iconUrl: z
     .string()
     .url({ error: () => m['client_apps.validation_icon_url_invalid']() })
@@ -157,3 +160,12 @@ export const updateClientAppSchema = z.object({
 
 export type CreateClientAppFormData = z.infer<typeof createClientAppSchema>
 export type UpdateClientAppFormData = z.infer<typeof updateClientAppSchema>
+
+// Base schemas allow empty redirectUris for SAML-only apps; OAuth-only flows
+// (e.g. the credit-bucket quick-create dialog, which has no SAML UI) must
+// require one, or the app can never complete an authorization-code login.
+export const createOAuthClientAppSchema = createClientAppSchema.extend({
+  redirectUris: z.array(urlSchema).min(1, {
+    error: () => m['client_apps.validation_redirect_uris_required'](),
+  }),
+})

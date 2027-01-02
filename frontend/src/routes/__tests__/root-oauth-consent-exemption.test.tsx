@@ -30,8 +30,8 @@ vi.mock('@/lib/realm-routing', async () => {
   return {
     ...actual,
     resolveRealmContext: async (pathname: string) => ({
-      realmId: pathname.split('/')[1] || '',
-      isCustomDomain: false,
+      realmId: 'test-realm',
+      isCustomDomain: pathname.startsWith('/auth/'),
     }),
   }
 })
@@ -58,6 +58,32 @@ describe('__root loader OAuth consent exemption', () => {
     useAuthStore.setState({ realmId: 'test-realm' })
   })
 
+  it.each(['/auth/saml-continue', '/test-realm/auth/saml-continue'])(
+    'preserves the SAML transaction on %s',
+    async (path) => {
+      mockInitializeAuth.mockResolvedValue({
+        authenticated: true,
+        clientId: USER_ACCOUNT_CENTER_CLIENT_ID,
+      })
+      await expect(runRootBeforeLoad(RootRoute, path, undefined, '?tx=abc')).resolves.toMatchObject(
+        { realmContext: { realmId: 'test-realm' } }
+      )
+    }
+  )
+  it('does not let a forged SAML redirect bypass the login guard', async () => {
+    mockInitializeAuth.mockResolvedValue({
+      authenticated: true,
+      clientId: USER_ACCOUNT_CENTER_CLIENT_ID,
+    })
+    await expect(
+      runRootBeforeLoad(
+        RootRoute,
+        '/test-realm/auth/login',
+        undefined,
+        '?redirect=%2Fauth%2Fsaml-continue%3Ftx%3Dabc'
+      )
+    ).rejects.toSatisfy(isRedirect)
+  })
   it('lets an authenticated user stay on /auth/consent (no redirect, continuation params survive)', async () => {
     mockInitializeAuth.mockResolvedValue({
       authenticated: true,
