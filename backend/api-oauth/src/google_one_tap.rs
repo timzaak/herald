@@ -22,6 +22,7 @@ use herald_api_base::application::http::auth::util::{
 use herald_api_base::application::http::server::api_entities::{ApiError, ErrorResponse};
 use herald_api_base::application::http::state::AppState;
 use herald_core::domain::authentication::BrowserTokenSet;
+use herald_core::domain::common::entities::app_errors::CoreError;
 use herald_core::domain::oauth::entities::ProviderType;
 use herald_core::domain::oauth::value_objects::OAuthUserInfo;
 use herald_core::domain::security_constants::OAUTH_UPSTREAM_LOGIN_IP_RATE_LIMIT;
@@ -35,6 +36,10 @@ pub struct OneTapRequest {
     /// Google One Tap issued ID Token (JWT), from the GIS `credential` callback.
     #[validate(length(min = 1))]
     pub credential: String,
+    #[serde(default)]
+    #[schema(required = true)]
+    #[validate(length(min = 1))]
+    pub nonce: String,
     /// Herald ClientApp `client_id` that the direct-session token family binds to.
     #[validate(length(min = 1))]
     pub client_id: String,
@@ -79,7 +84,7 @@ pub struct OneTapCodeResponse {
         (status = 200, description = "Direct-session mode: token family issued for the given client_id. Stale legal consent is recorded as deemed consent (source=oauth_callback) before issuance — the 200 body always carries the token fields and never a consentRequired variant", body = OneTapDirectResponse),
         (status = 200, description = "Downstream-authorization-code mode: redirect URI returned for Code+PKCE exchange", body = OneTapCodeResponse),
         (status = 400, description = "Bad request (validation error or missing/invalid downstream state)", body = ErrorResponse),
-        (status = 401, description = "Unauthorized (ID Token signature/issuer/audience/expiry validation failed, or email not verified)", body = ErrorResponse),
+        (status = 401, description = "Unauthorized (ID Token signature/issuer/audience/expiry validation failed, nonce mismatch, token replay, or email not verified)", body = ErrorResponse),
         (status = 403, description = "Forbidden (provider email not verified)", body = ErrorResponse),
         (status = 404, description = "Google provider not configured or not enabled", body = ErrorResponse),
         (status = 409, description = "Conflict (auto-registration not enabled or email domain not allowed)", body = ErrorResponse),
@@ -135,6 +140,19 @@ pub async fn google_one_tap(
     // (503) — a 401 there would wrongly blame the caller for an upstream outage.
     let http_client = ReqwestHttpClient::from_client(state.http_client.clone());
 
+    let reject = async |err| {
+        reject_failed_id_token(
+            &state,
+            &realm_id,
+            "google",
+            "oauth.google_one_tap",
+            "Google One Tap ID Token",
+            err,
+            Some(ip.as_str()),
+            user_agent.as_deref(),
+        )
+        .await
+    };
     let claims = match verify_google_id_token(
         &payload.credential,
         &config.client_id,
@@ -144,20 +162,43 @@ pub async fn google_one_tap(
     .await
     {
         Ok(claims) => claims,
-        Err(err) => {
-            return Err(reject_failed_id_token(
-                &state,
-                &realm_id,
-                "google",
-                "oauth.google_one_tap",
-                "Google One Tap ID Token",
-                err,
-                Some(ip.as_str()),
-                user_agent.as_deref(),
-            )
-            .await);
-        }
+        Err(err) => return Err(reject(err).await),
     };
+    if claims.nonce.as_deref() != Some(payload.nonce.as_str()) {
+        return Err(reject(CoreError::BadRequest(
+            "Google One Tap ID token nonce mismatch".into(),
+        ))
+        .await);
+    }
+    // JWT clock skew tolerance must not extend acceptance past the replay marker.
+    let now = chrono::Utc::now().timestamp().max(0) as u64;
+    if claims.exp <= now {
+        return Err(reject(CoreError::BadRequest(
+            "Google One Tap ID token expired".into(),
+        ))
+        .await);
+    }
+    let digest = crate::helper::sha256_hex(payload.credential.as_bytes());
+    let replay_key = format!("oauth:google-one-tap:consumed:{realm_id}:{digest}");
+    let ttl = claims.exp.saturating_sub(now).max(1);
+    let inserted = state
+        .cache
+        .set_if_absent(&replay_key, "1", ttl)
+        .await
+        .map_err(|e| {
+            tracing::error!(
+                realm_id = %realm_id,
+                error = %e,
+                "Failed to record Google ID token consumption"
+            );
+            ApiError::internal("Failed to verify Google One Tap ID token")
+        })?;
+    if !inserted {
+        return Err(reject(CoreError::BadRequest(
+            "Google One Tap ID token has already been used".into(),
+        ))
+        .await);
+    }
 
     // Reject unverified email (the policy lives here; the verifier only decodes claims).
     // Google may serialize `email_verified` as bool OR string, matched explicitly.

@@ -33,6 +33,7 @@ import { OneTapLogin } from '../one-tap-login'
 // Minimal GIS stub; the registered callback is captured so tests can fire it.
 type InitializeConfig = {
   client_id: string
+  nonce: string
   callback: (response: { credential: string }) => void
 }
 let capturedCallback: ((response: { credential: string }) => void) | null = null
@@ -163,11 +164,33 @@ describe('OneTapLogin', () => {
         path: { realmId: 'test-realm' },
         body: {
           credential: 'id-token-jwt',
+          nonce: mockInitialize.mock.calls[0][0].nonce,
           clientId: 'user-account-center',
           // downstreamState must be absent → direct-session branch.
         },
       })
       expect(onSuccess).toHaveBeenCalledWith(SAMPLE_TOKEN_RESPONSE)
+    })
+
+    it('binds each mount to a new nonce and ignores repeat GIS callbacks', async () => {
+      setScriptStatus('ready')
+      mockGoogleOneTap.mockResolvedValue({ data: SAMPLE_TOKEN_RESPONSE })
+      for (const credential of ['first', 'second']) {
+        const { unmount } = renderOneTap()
+        const config = mockInitialize.mock.lastCall![0]
+        expect(config.nonce).toMatch(/^[0-9a-f-]{36}$/)
+        await act(async () => {
+          config.callback({ credential })
+          config.callback({ credential })
+        })
+        expect(mockGoogleOneTap).toHaveBeenLastCalledWith({
+          path: { realmId: 'test-realm' },
+          body: { credential, nonce: config.nonce, clientId: 'user-account-center' },
+        })
+        unmount()
+      }
+      expect(mockGoogleOneTap).toHaveBeenCalledTimes(2)
+      expect(mockInitialize.mock.calls[0][0].nonce).not.toBe(mockInitialize.mock.calls[1][0].nonce)
     })
 
     it('surfaces a toast (not a throw) when the backend rejects the credential', async () => {

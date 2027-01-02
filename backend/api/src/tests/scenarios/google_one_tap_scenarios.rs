@@ -62,11 +62,20 @@ async fn post_one_tap(
 ) -> axum::response::Response {
     let mut payload = json!({
         "credential": credential,
+        "nonce": "gis-attempt",
         "clientId": client_id,
     });
     if let Some(ds) = downstream_state {
         payload["downstreamState"] = json!(ds);
     }
+    post_payload(ctx, jwks_url, payload).await
+}
+
+async fn post_payload(
+    ctx: &TestContext,
+    jwks_url: &str,
+    payload: Value,
+) -> axum::response::Response {
     let request = Request::builder()
         .method("POST")
         .uri(format!("/api/oauth/{}/google/one-tap", ctx._realm_id))
@@ -231,11 +240,17 @@ async fn google_one_tap_matches_existing_user_by_open_id(ctx: &mut TestContext) 
         .to_string();
 
     let second_token = mint_test_google_id_token(&MintIdTokenOpts {
+        nonce: Some("second-attempt".into()),
         sub: google_sub.clone(),
         email: email.clone(),
         ..Default::default()
     });
-    let second_resp = post_one_tap(ctx, &jwks_url, &second_token, &ctx._client_id, None).await;
+    let second_resp = post_payload(
+        ctx,
+        &jwks_url,
+        json!({"credential": second_token, "clientId": ctx._client_id, "nonce": "second-attempt"}),
+    )
+    .await;
     assert_eq!(
         second_resp.status(),
         StatusCode::OK,
@@ -451,7 +466,8 @@ async fn google_one_tap_rejects_expired_token(ctx: &mut TestContext) {
     let id_token = mint_test_google_id_token(&MintIdTokenOpts {
         sub: format!("ot-expired-{}", uuid::Uuid::now_v7()),
         iat: now.saturating_sub(7200),
-        exp: now.saturating_sub(3600),
+        // Even within JWT clock skew, a consumed token may have lost its replay marker.
+        exp: now.saturating_sub(1),
         ..Default::default()
     });
 
@@ -742,4 +758,41 @@ async fn google_one_tap_deemed_consent_records_consent_and_issues_tokens(ctx: &m
         audit_count, 1,
         "deemed consent must emit one agreement.consent audit event with source=oauth_callback"
     );
+}
+
+#[test_context(TestContext)]
+#[tokio::test]
+async fn google_one_tap_requires_the_signed_nonce_and_consumes_credentials_once(
+    ctx: &mut TestContext,
+) {
+    enable_google_provider(ctx).await;
+    enable_registration(ctx).await;
+    let (server, _) = spawn_default_jwks().await;
+    let url = full_jwks_url(&server.uri());
+    let mut claims = MintIdTokenOpts::default();
+    let token = mint_test_google_id_token(&claims);
+    let mut body = json!({"credential": token, "clientId": ctx._client_id});
+    assert_eq!(post_payload(ctx, &url, body.clone()).await.status(), 400);
+    body["nonce"] = json!("");
+    assert_eq!(post_payload(ctx, &url, body.clone()).await.status(), 400);
+    body["nonce"] = json!("wrong");
+    assert_eq!(post_payload(ctx, &url, body.clone()).await.status(), 401);
+    claims.nonce = None;
+    let missing = mint_test_google_id_token(&claims);
+    assert_eq!(
+        post_one_tap(ctx, &url, &missing, &ctx._client_id, None)
+            .await
+            .status(),
+        401
+    );
+    assert_eq!(count_provider_links_by_open_id(ctx, &claims.sub).await, 0);
+    body["nonce"] = json!("gis-attempt");
+    let (a, b) = tokio::join!(
+        post_payload(ctx, &url, body.clone()),
+        post_payload(ctx, &url, body.clone())
+    );
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [200, 401], "only one callback may mint a family");
+    assert_eq!(post_payload(ctx, &url, body).await.status(), 401);
 }

@@ -2620,6 +2620,7 @@ async fn test_scenario_mcp_v2_google_one_tap_preserves_resource_and_scope(
         .body(axum::body::Body::from(
             json!({
                 "credential": id_token,
+                "nonce":"gis-attempt",
                 "clientId": MCP_CLIENT_ID,
                 "downstreamState": state,
             })

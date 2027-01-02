@@ -21,11 +21,15 @@ export function useOneTapLoginMutation({
   onError,
 }: UseOneTapLoginMutationOptions) {
   return useMutation({
-    mutationFn: async (payload: { credential: string }): Promise<OneTapDirectResponse> => {
+    mutationFn: async (payload: {
+      credential: string
+      nonce: string
+    }): Promise<OneTapDirectResponse> => {
       const response = await googleOneTap({
         path: { realmId },
         body: {
           credential: payload.credential,
+          nonce: payload.nonce,
           clientId,
         },
       })

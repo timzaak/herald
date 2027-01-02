@@ -9,8 +9,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
-use std::fmt::Write as _;
 use utoipa::ToSchema;
 use validator::Validate;
 
@@ -18,7 +16,7 @@ use crate::callback::{
     DownstreamAuthOutcome, issue_callback_token_response,
     issue_downstream_authorization_with_consent, second_factor_json_response,
 };
-use crate::helper::{find_or_create_user, reject_failed_id_token};
+use crate::helper::{find_or_create_user, reject_failed_id_token, sha256_hex};
 use herald_api_base::application::http::auth::util::{
     ClientIp, rate_limit_hit, user_agent_from_headers,
 };
@@ -303,13 +301,4 @@ pub async fn apple_native_login(
             .await
         }
     }
-}
-
-fn sha256_hex(input: &[u8]) -> String {
-    let digest = Sha256::digest(input);
-    let mut hex = String::with_capacity(digest.len().saturating_mul(2));
-    for byte in digest {
-        let _ = write!(&mut hex, "{byte:02x}");
-    }
-    hex
 }

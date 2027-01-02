@@ -3,7 +3,7 @@
  * load (guarded). Degradation is silent and expected (PRD §7) — script failure
  * or Google declining the prompt reports `onUnavailable`; never an error/toast.
  */
-import { useCallback, useEffect, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { useScript } from '@/hooks/use-script'
 import { useOneTapLoginMutation } from '@/components/auth/one-tap-mutations'
@@ -51,10 +51,6 @@ export function OneTapLogin({
     mutateRef.current = oneTapMutation.mutate
   })
 
-  const handleCredential = useCallback((response: GoogleCredentialResponse) => {
-    mutateRef.current({ credential: response.credential })
-  }, [])
-
   useEffect(() => {
     if (status !== 'ready') return
     if (promptedRef.current) return
@@ -63,10 +59,21 @@ export function OneTapLogin({
       onUnavailable?.()
       return
     }
+    if (!globalThis.crypto?.randomUUID) {
+      onUnavailable?.()
+      return
+    }
     promptedRef.current = true
+    let nonce: string | undefined = crypto.randomUUID()
     google.accounts.id.initialize({
       client_id: googleClientId,
-      callback: handleCredential,
+      nonce,
+      callback: ({ credential }) => {
+        if (!nonce) return
+        const attempt = nonce
+        nonce = undefined
+        mutateRef.current({ credential, nonce: attempt })
+      },
     })
     google.accounts.id.prompt()
     // `googleClientId` is captured on purpose: no recovery after init (once-per-load).
