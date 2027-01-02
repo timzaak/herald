@@ -591,16 +591,14 @@ export class ClientAppsPage extends BasePage {
   async toggleRowEnabled(appId: string, expectedEnabled: boolean): Promise<void> {
     await this.clickRowSwitch(appId)
 
-    // UX-07: disabling the built-in MCP client permanently revokes existing
-    // authorizations, so a confirm dialog gates the toggle before any toast.
-    // Other rows and re-enabling run the toggle directly.
-    const confirmDisableButton = this.page.locator(
-      '[data-testid="confirm-disable-mcp-client-button"]',
-    )
-    await expect(confirmDisableButton.or(this.successMessage.first())).toBeVisible({
-      timeout: 10000,
-    })
-    if (!expectedEnabled && (await confirmDisableButton.isVisible())) {
+    // UX-07: disabling the built-in MCP client revokes existing grants, so a
+    // confirm dialog gates the toggle. Wait for the dialog itself, not a toast
+    // race — the prior toggle's 4s toast would skip the confirmation.
+    if (!expectedEnabled) {
+      const confirmDisableButton = this.page.locator(
+        '[data-testid="confirm-disable-mcp-client-button"]',
+      )
+      await expect(confirmDisableButton).toBeVisible({ timeout: 10000 })
       await this.smartClick(confirmDisableButton)
       this.logger?.testCode.log('Confirmed MCP client disable dialog')
     }

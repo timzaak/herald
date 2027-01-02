@@ -11,10 +11,8 @@ import {
   recordRefundViaDialog,
   seedPaidExternalInvoice,
 } from '../billing-admin/helpers/credit-note-helpers'
-import {
-  navigateToInvoiceAdminPage,
-  futureDueDate,
-} from '../billing-admin/helpers/invoice-helpers'
+import { navigateToInvoiceAdminPage } from '../billing-admin/helpers/invoice-helpers'
+import { futureDueDate } from '../helpers/billing/invoice-due-date-helpers'
 
 const REALM_ID = DEMO_ADMIN.realmId
 

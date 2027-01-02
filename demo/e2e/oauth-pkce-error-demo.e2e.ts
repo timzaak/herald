@@ -372,9 +372,11 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
         })
       })
     } finally {
-      await adminApiContext
+      const restored = await adminApiContext
         .put(`${BASE_URL}/api/client/${mcpAppId}`, { data: { enabled: originallyEnabled } })
         .catch(() => undefined)
+      // Soft: fails the test on a restore failure without masking a body failure.
+      expect.soft(restored?.ok(), 'herald-mcp enabled state must be restored').toBe(true)
     }
   })
 
@@ -416,9 +418,11 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
         })
       })
     } finally {
-      await adminApiContext
+      const restored = await adminApiContext
         .put(`${BASE_URL}/api/client/${mcpAppId}`, { data: { enabled: originallyEnabled } })
         .catch(() => undefined)
+      // Soft: fails the test on a restore failure without masking a body failure.
+      expect.soft(restored?.ok(), 'herald-mcp enabled state must be restored').toBe(true)
     }
   })
 
@@ -473,14 +477,20 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
 async function locateBuiltinMcpClient(
   adminApiContext: APIRequestContext,
 ): Promise<{ appId: string; enabled: boolean }> {
-  const listResponse = await adminApiContext.get(`${BASE_URL}/api/client?page=0&pageSize=50`)
-  expect(listResponse.ok()).toBe(true)
-  const items = (await listResponse.json()).items as Array<{
-    id: string
-    clientId: string
-    enabled: boolean
-  }>
-  const hit = items.find((item) => item.clientId === MCP_CLIENT_ID)
-  expect(hit, 'built-in herald-mcp client must exist in the admin realm').toBeTruthy()
-  return { appId: hit!.id, enabled: hit!.enabled === true }
+  // Newest-first listing: the built-in client can fall off page 0 in long-lived realms.
+  for (let pageIndex = 0; ; pageIndex++) {
+    const listResponse = await adminApiContext.get(
+      `${BASE_URL}/api/client?page=${pageIndex}&pageSize=50`,
+    )
+    expect(listResponse.ok()).toBe(true)
+    const items = (await listResponse.json()).items as Array<{
+      id: string
+      clientId: string
+      enabled: boolean
+    }>
+    const hit = items.find((item) => item.clientId === MCP_CLIENT_ID)
+    if (hit) return { appId: hit.id, enabled: hit.enabled === true }
+    if (items.length === 0) break
+  }
+  throw new Error('built-in herald-mcp client must exist in the admin realm')
 }

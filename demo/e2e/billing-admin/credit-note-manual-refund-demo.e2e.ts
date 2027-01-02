@@ -7,8 +7,8 @@ import {
   navigateToInvoiceAdminPage,
   createInvoice,
   issueInvoice,
-  futureDueDate,
 } from './helpers/invoice-helpers'
+import { futureDueDate } from '../helpers/billing/invoice-due-date-helpers'
 import {
   closeInvoiceDetailDialog,
   createAndPayManualInvoice,

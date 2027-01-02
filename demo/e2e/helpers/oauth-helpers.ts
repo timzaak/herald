@@ -268,19 +268,24 @@ export async function completeConsentLoginAndGetRedirect(
   })
 
   try {
+    const consentCard = page.locator(SELECTORS.oauthConsent.card)
     await expect
       .poll(
-        () =>
+        async () =>
           capturedProbe !== undefined ||
           capturedDecision !== undefined ||
-          page.url().includes('code='),
+          page.url().includes('code=') ||
+          (await consentCard.isVisible()),
         { timeout: 15000 },
       )
       .toBe(true)
 
-    const consentShown = capturedProbe?.consent_required === true
+    // The route installs only after the login response; a probe that beat the
+    // install is still covered by the rendered approval card.
+    const consentShown =
+      capturedProbe?.consent_required === true || (await consentCard.isVisible())
     if (consentShown) {
-      await expect(page.locator(SELECTORS.oauthConsent.card)).toBeVisible({ timeout: 10000 })
+      await expect(consentCard).toBeVisible({ timeout: 10000 })
       await page.locator(SELECTORS.oauthConsent.authorizeButton).click()
     }
 

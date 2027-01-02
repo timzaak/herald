@@ -153,6 +153,15 @@ async function waitForPrm(baseUrl: string, expectedResource: string, timeoutMs =
 
 async function killChild(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null) return
+  if (process.platform === 'win32' && child.pid !== undefined) {
+    // With shell:true the shell is the direct child; signaling only it leaves
+    // the npx→node fixture tree running. taskkill /T ends the whole tree.
+    const killed = spawn('taskkill', ['/PID', String(child.pid), '/T', '/F'], {
+      stdio: 'ignore',
+    })
+    await new Promise<void>((resolve) => killed.once('exit', () => resolve()))
+    return
+  }
   child.kill('SIGTERM')
   await new Promise<void>((resolve) => {
     const timer = setTimeout(() => {

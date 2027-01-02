@@ -287,6 +287,14 @@ export class WebhooksPage extends BasePage {
     const button = row.locator(
       status === 'disabled' ? SELECTORS.webhooks.disableButton : SELECTORS.webhooks.enableButton
     )
+    // Register the waiter before any click: the status POST can complete before
+    // an awaited click returns, and a late listener misses the response.
+    const statusPost = this.page.waitForResponse(
+      (resp) =>
+        /\/api\/webhooks\/[^/]+\/status$/.test(new URL(resp.url()).pathname) &&
+        resp.request().method() === 'POST',
+      { timeout: 10000 },
+    )
     // Disabling a live subscription asks for confirmation before the status
     // POST fires; enabling runs directly. Confirm the dialog when present.
     if (status === 'disabled') {
@@ -304,12 +312,7 @@ export class WebhooksPage extends BasePage {
     } else {
       await this.smartClick(button)
     }
-    const response = await this.page.waitForResponse(
-      (resp) =>
-        /\/api\/webhooks\/[^/]+\/status$/.test(new URL(resp.url()).pathname) &&
-        resp.request().method() === 'POST',
-      { timeout: 10000 },
-    )
+    const response = await statusPost
     expect(
       response.ok(),
       `Subscription status write rejected: POST ${response.url()}`

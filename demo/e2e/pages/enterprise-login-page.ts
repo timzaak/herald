@@ -59,8 +59,8 @@ export class EnterpriseLoginPage extends BasePage {
     await expect(heading).toBeInViewport()
     await checkEnterprisePanel(this.page, 'login')
     return async () => {
-      // Deferred OAuth consent: the first login for a client stops on the consent
-      // page before the code redirect; a remembered grant skips it entirely.
+      // Deferred OAuth consent: a first-time login stops on the consent page
+      // for manual approval; a remembered grant visits it but auto-approves.
       const landedOnConsent = await this.page
         .waitForURL(
           (url) => url.href.startsWith(redirectUri + '?') || url.pathname.includes('/auth/consent'),
@@ -69,9 +69,20 @@ export class EnterpriseLoginPage extends BasePage {
         .then(() => this.page.url().includes('/auth/consent'))
         .catch(() => false)
       if (landedOnConsent) {
-        await this.page.locator(SELECTORS.oauthConsent.authorizeButton).click()
+        // Click only when the approval card is rendered: a remembered grant's
+        // auto-approve never shows it, and its decision POST is already in flight.
+        const consentCard = this.page.locator(SELECTORS.oauthConsent.card)
+        const needsApproval = await consentCard
+          .waitFor({ state: 'visible', timeout: 3000 })
+          .then(() => true)
+          .catch(() => false)
+        if (needsApproval) {
+          await this.page.locator(SELECTORS.oauthConsent.authorizeButton).click()
+        }
       }
-      await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'))
+      await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'), {
+        timeout: 15000,
+      })
       const result = new URL(this.page.url()).searchParams
       expect(result.get('state')).toBe(params.state)
       const token = await oauthTokenExchange(BASE_URL, 'admin', {
