@@ -78,8 +78,10 @@ export class EnterpriseLoginPage extends BasePage {
           .then(() =>
             expect
               .poll(
+                // URL first: isEnabled() throws when the button is gone from
+                // the navigated-away callback page.
                 async () =>
-                  (await authorizeButton.isEnabled()) || this.page.url().includes('code='),
+                  this.page.url().includes('code=') || (await authorizeButton.isEnabled()),
                 { timeout: 5000 },
               )
               .toBe(true),
