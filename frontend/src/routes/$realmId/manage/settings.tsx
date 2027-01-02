@@ -752,17 +752,20 @@ export function SettingsPage() {
     configType: 'email' | 'sms',
     configKeys: string[]
   ): Promise<boolean> {
+    let allCleared = true
     for (const configKey of configKeys) {
       const result = await deleteRealmConfig({ path: { configType, configKey } })
       if (result.error && result.response?.status !== 404) {
         toast.error(resolveConfigSaveError(result.error))
-        return false
+        allCleared = false
+        break
       }
     }
+    // Refresh even on failure: deletes before the failing one already landed.
     if (configKeys.length > 0) {
       queryClient.invalidateQueries({ queryKey: queryKeys.realmConfigs(realmId) })
     }
-    return true
+    return allCleared
   }
 
   async function saveEmailConfig(config: EmailConfigForm) {
@@ -772,7 +775,11 @@ export function SettingsPage() {
       'email',
       clearedEmailConfigKeys(config, emailConfig)
     )
-    if (!cleared) return
+    if (!cleared) {
+      // Stored rows may differ from the form even though the upsert was skipped.
+      queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
+      return
+    }
     await mutation.mutateAsync(buildEmailConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
   }
@@ -783,7 +790,10 @@ export function SettingsPage() {
     // The shared generic `mutation` invalidates `realmConfigs`; the status
     // badge + switch gate additionally need `smsStatus` (email precedent).
     const cleared = await deleteClearedConfigRows('sms', clearedSmsConfigKeys(config, smsConfig))
-    if (!cleared) return
+    if (!cleared) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.smsStatus(realmId) })
+      return
+    }
     await mutation.mutateAsync(buildSmsConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.smsStatus(realmId) })
   }

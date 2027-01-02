@@ -69,15 +69,25 @@ export class EnterpriseLoginPage extends BasePage {
         .then(() => this.page.url().includes('/auth/consent'))
         .catch(() => false)
       if (landedOnConsent) {
-        // Click only when the approval card is rendered: a remembered grant's
-        // auto-approve never shows it, and its decision POST is already in flight.
-        const consentCard = this.page.locator(SELECTORS.oauthConsent.card)
-        const needsApproval = await consentCard
+        // Click only when manual approval is really pending: the card wrapper
+        // renders for remembered grants too, and their auto-approve keeps the
+        // authorize button disabled until the callback navigation completes.
+        const authorizeButton = this.page.locator(SELECTORS.oauthConsent.authorizeButton)
+        const needsApproval = await authorizeButton
           .waitFor({ state: 'visible', timeout: 3000 })
-          .then(() => true)
+          .then(() =>
+            expect
+              .poll(
+                async () =>
+                  (await authorizeButton.isEnabled()) || this.page.url().includes('code='),
+                { timeout: 5000 },
+              )
+              .toBe(true),
+          )
+          .then(() => !this.page.url().includes('code='))
           .catch(() => false)
         if (needsApproval) {
-          await this.page.locator(SELECTORS.oauthConsent.authorizeButton).click()
+          await authorizeButton.click()
         }
       }
       await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'), {

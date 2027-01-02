@@ -249,9 +249,19 @@ describe('Settings Email tab — clearing a saved field (#17)', () => {
     const { calls } = installConfigHandlers(SMTP_ROWS, 500)
     installSiblingTabHandlers()
 
+    // Registered after the sibling handlers, so it wins and can count refetches.
+    const statusGets = vi.fn()
+    server.use(
+      http.get(`${API_BASE_URL}/api/configs/email/status`, () => {
+        statusGets()
+        return HttpResponse.json({ configured: true })
+      })
+    )
+
     renderSettingsPage()
     await openEmailTab(user)
 
+    const statusGetsAfterMount = statusGets.mock.calls.length
     await user.clear(screen.getByTestId('email-smtp-username-input'))
     await user.click(screen.getByTestId('email-save-button'))
 
@@ -260,5 +270,10 @@ describe('Settings Email tab — clearing a saved field (#17)', () => {
     })
     expect(calls.del).toHaveBeenCalledTimes(1)
     expect(calls.batch).not.toHaveBeenCalled()
+    // A delete may land before the failing one, so the aborted save must still
+    // refresh the status — else the page keeps showing the pre-clear state.
+    await waitFor(() => {
+      expect(statusGets.mock.calls.length).toBeGreaterThan(statusGetsAfterMount)
+    })
   })
 })

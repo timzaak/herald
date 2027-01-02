@@ -221,7 +221,7 @@ export interface AppleFields {
   /** .p8 private key (PEM): required on create, leave empty to keep on edit */
   privateKeyP8: string
   environment: 'production' | 'sandbox'
-  /** App Apple ID: required for production, optional in sandbox; the edit form does not preload it — resend it on edit */
+  /** App Apple ID: schema-required for production; the backend rejects an empty non-secret row, so always resend it on edit */
   appAppleId?: string
 }
 

@@ -280,10 +280,14 @@ export async function completeConsentLoginAndGetRedirect(
       )
       .toBe(true)
 
-    // The route installs only after the login response; a probe that beat the
-    // install is still covered by the rendered approval card.
+    // The card wrapper renders for remembered grants too (auto-approve keeps
+    // the authorize button disabled), so a captured probe result always wins;
+    // a probe that beat the route install falls back to an enabled button.
     const consentShown =
-      capturedProbe?.consent_required === true || (await consentCard.isVisible())
+      capturedProbe?.consent_required === true ||
+      (capturedProbe === undefined &&
+        capturedDecision === undefined &&
+        (await page.locator(SELECTORS.oauthConsent.authorizeButton).isEnabled()))
     if (consentShown) {
       await expect(consentCard).toBeVisible({ timeout: 10000 })
       await page.locator(SELECTORS.oauthConsent.authorizeButton).click()
