@@ -71,6 +71,7 @@ const MANAGE_SECTION_FALLBACKS = [
   { path: '/manage/client-apps', permissions: [PERMISSION.CLIENTS_VIEW] },
   { path: '/manage/webhooks', permissions: [PERMISSION.WEBHOOKS_VIEW] },
   { path: '/manage/users', permissions: [PERMISSION.USERS_VIEW] },
+  { path: '/manage/employee-groups', permissions: [PERMISSION.USERS_VIEW] },
   { path: '/manage/roles', permissions: [PERMISSION.ROLES_VIEW, PERMISSION.PERMISSIONS_VIEW] },
   { path: '/manage/api-keys', permissions: [PERMISSION.API_KEYS_VIEW] },
   {
@@ -96,6 +97,7 @@ export function firstPermittedManagePath(permissions?: string[]): string | null 
  * These patterns expect relative paths (without realm prefix)
  */
 const ALLOWED_REDIRECT_PATTERNS = [
+  /^\/auth\/saml-continue(?:\?[^#]*)?$/,
   /^\/$/, // Root path
   /^\/user(\/.*)?$/, // User related paths (relative, without realm prefix)
   /^\/manage(\/.*)?$/, // Management related paths (relative, without realm prefix)

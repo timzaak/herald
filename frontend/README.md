@@ -51,3 +51,5 @@ React（Vite）+ TanStack Router（文件式路由）+ TanStack Query + paraglid
 
 - 视觉规范单一事实源：仓库根 `DESIGN.md`
 - 测试与脚本入口：仓库根 `scripts/index.md`
+
+员工组列表和详情位于 `/manage/employee-groups`，员工应用门户位于 `/user/apps`，SAML 服务提供方发起的登录由 `/auth/saml-continue` 续接。三处均有租户前缀和自定义域名镜像入口，普通用户默认落点仍为 `/user/profile`。应用接入与出站供给位于应用详情，租户 IdP 签名证书由设置页独立管理。

@@ -154,6 +154,16 @@ export function LoginPage() {
     ? { ...resolvedRealmContext, realmId: routeParams.realmId, isCustomDomain: false }
     : resolvedRealmContext
   const { realmId } = realmContext
+  // TanStack Router's `to` navigation drops query/hash from the target, so
+  // product redirects carrying ?query or #hash must navigate by absolute href.
+  async function navigateRealmRedirect(targetRealmId: string, path: string): Promise<void> {
+    const to = realmPath({ ...realmContext, realmId: targetRealmId }, path)
+    if (/[?#]/.test(path)) {
+      await router.navigate({ href: to })
+      return
+    }
+    await router.navigate({ to, params: { realmId: targetRealmId } })
+  }
   const search = loginSearchSchema.parse(useCurrentSearch()) as LoginSearchParams
   const org = search.orgId ?? search.org_id
   const clientId = search.oauthClientId || search.clientId || search.client_id || ''
@@ -426,10 +436,7 @@ export function LoginPage() {
         return
       }
 
-      await router.navigate({
-        to: realmPath({ ...realmContext, realmId: userRealmId }, redirectPath),
-        params: { realmId: userRealmId },
-      })
+      await navigateRealmRedirect(userRealmId, redirectPath)
     },
   })
 
@@ -563,10 +570,7 @@ export function LoginPage() {
       return
     }
 
-    await router.navigate({
-      to: realmPath(realmContext, safeRedirectPath),
-      params: { realmId },
-    })
+    await navigateRealmRedirect(realmId, safeRedirectPath)
   }
 
   async function handleTotpSuccess(verifyResponse: VerifyTotpResponse): Promise<void> {

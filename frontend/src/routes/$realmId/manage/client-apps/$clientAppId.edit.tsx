@@ -1,3 +1,6 @@
+import { usePermission } from '@/hooks/use-permission'
+import { AccessDenied } from '@/components/shared'
+import { PERMISSION } from '@/lib/constants/auth-constants'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useSuspenseQuery } from '@tanstack/react-query'
 import { lazy, Suspense } from 'react'
@@ -26,6 +29,11 @@ export const Route = createFileRoute('/$realmId/manage/client-apps/$clientAppId/
 })
 
 export function EditClientAppPage() {
+  const { hasPermission } = usePermission()
+  if (!hasPermission(PERMISSION.CLIENTS_VIEW)) return <AccessDenied />
+  return <EditContent canManage={hasPermission(PERMISSION.CLIENTS_MANAGE)} />
+}
+function EditContent({ canManage }: { canManage: boolean }) {
   const realmContext = useResolvedRealmContext()
   const realmId = useResolvedRealmId()
   const clientAppId = useLastPathSegment(1)
@@ -81,7 +89,13 @@ export function EditClientAppPage() {
           </div>
         }
       >
-        <ClientAppFormPage mode="edit" realmId={realmId} clientApp={clientApp} />
+        <ClientAppFormPage
+          key={clientApp.id}
+          canManage={canManage}
+          mode="edit"
+          realmId={realmId}
+          clientApp={clientApp}
+        />
       </Suspense>
     </div>
   )

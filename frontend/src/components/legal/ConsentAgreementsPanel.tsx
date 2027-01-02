@@ -66,6 +66,7 @@ export function ConsentAgreementsPanel({
         variant="outline"
         className="w-full"
         data-testid={`${testIdPrefix}-consent-cancel-button`}
+        disabled={isPending}
         onClick={onDecline}
       >
         {declineLabel}

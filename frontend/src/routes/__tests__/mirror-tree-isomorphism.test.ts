@@ -1,3 +1,11 @@
+import { Route as RealSaml } from '../$realmId/auth/saml-continue'
+import { Route as MirrorSaml } from '../auth/saml-continue'
+import { Route as RealPortal } from '../$realmId/user/apps'
+import { Route as MirrorPortal } from '../user/apps'
+import { Route as RealGroup } from '../$realmId/manage/employee-groups.$groupId'
+import { Route as MirrorGroup } from '../manage/employee-groups.$groupId'
+import { Route as RealGroups } from '../$realmId/manage/employee-groups.index'
+import { Route as MirrorGroups } from '../manage/employee-groups.index'
 /**
  * @vitest-environment jsdom
  */
@@ -79,6 +87,10 @@ import { Route as MirrorMySubscriptionsRoute } from '../user/my-subscriptions'
  * through.
  */
 const MIRROR_PAIRS = [
+  { path: 'auth/saml-continue', real: RealSaml, mirror: MirrorSaml },
+  { path: 'user/apps', real: RealPortal, mirror: MirrorPortal },
+  { path: 'manage/employee-groups.$groupId', real: RealGroup, mirror: MirrorGroup },
+  { path: 'manage/employee-groups.index', real: RealGroups, mirror: MirrorGroups },
   { path: 'manage/users', real: RealUsersRoute, mirror: MirrorUsersRoute },
   {
     path: 'manage/users/$userId',

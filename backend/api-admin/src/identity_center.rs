@@ -378,7 +378,7 @@ pub fn router() -> Router<AppState> {
         .route("/apps/{clientAppId}/assignments", get(list_app_assignments))
 }
 
-#[utoipa::path(get,path="/api/identity-center/groups",operation_id="listEmployeeGroups",responses((status=200,body=PaginatedEmployeeGroupsResponse)),security(("bearer_auth"=[])))]
+#[utoipa::path(get,path="/api/identity-center/groups",operation_id="listEmployeeGroups",params(("page"=Option<u32>,Query),("pageSize"=Option<u32>,Query),("search"=Option<String>,Query)),responses((status=200,body=PaginatedEmployeeGroupsResponse)),security(("bearer_auth"=[])))]
 pub async fn list_employee_groups(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
@@ -428,7 +428,7 @@ pub async fn update_employee_group(
     save_group(&state, &a, Some(id), q).await
 }
 
-#[utoipa::path(get,path="/api/identity-center/groups/{groupId}",operation_id="getEmployeeGroup",params(("groupId"=Uuid,Path)),responses((status=200,body=EmployeeGroupDetailResponse)),security(("bearer_auth"=[])))]
+#[utoipa::path(get,path="/api/identity-center/groups/{groupId}",operation_id="getEmployeeGroup",params(("groupId"=Uuid,Path),("page"=Option<u32>,Query),("pageSize"=Option<u32>,Query)),responses((status=200,body=EmployeeGroupDetailResponse)),security(("bearer_auth"=[])))]
 pub async fn get_employee_group(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
@@ -889,7 +889,7 @@ pub async fn upsert_app_scim_outbound_config(
     save_scim(&state, &a, id, q).await
 }
 
-#[utoipa::path(get,path="/api/identity-center/apps/{clientAppId}/scim-outbound/links",operation_id="listAppScimProvisioningLinks",params(("clientAppId"=Uuid,Path)),responses((status=200,body=PaginatedScimProvisioningLinksResponse)),security(("bearer_auth"=[])))]
+#[utoipa::path(get,path="/api/identity-center/apps/{clientAppId}/scim-outbound/links",operation_id="listAppScimProvisioningLinks",params(("clientAppId"=Uuid,Path),("page"=Option<u32>,Query),("pageSize"=Option<u32>,Query),("status"=Option<String>,Query),("search"=Option<String>,Query)),responses((status=200,body=PaginatedScimProvisioningLinksResponse)),security(("bearer_auth"=[])))]
 pub async fn list_app_scim_provisioning_links(
     State(state): State<AppState>,
     Extension(identity): Extension<Identity>,
@@ -1549,7 +1549,7 @@ async fn preview(
     let mut retained_apps = vec![];
     for x in rows {
         let app = x.get("id");
-        let scim = x.get("scim");
+        let scim: bool = x.get("scim");
         let remote: Option<String> = x.get("remote_user_id");
         let action = if !x.get::<bool, _>("enabled") && !scim {
             "app_disabled"

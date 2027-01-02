@@ -183,3 +183,20 @@ describe('ClientAppTable', () => {
     expect(screen.getByText(/No client apps found/)).toBeInTheDocument()
   })
 })
+
+it('lets read-only administrators inspect an app without enabling writes', async () => {
+  const onEdit = vi.fn()
+  const view = render(
+    <ClientAppTable
+      data={[mockClientApps[0]]}
+      onEdit={onEdit}
+      canUpdate={false}
+      canDelete={false}
+      onRetry={vi.fn()}
+    />
+  )
+  await userEvent.click(view.getByRole('button', { name: 'View' }))
+  expect(onEdit).toHaveBeenCalledWith(mockClientApps[0])
+  expect(view.getByTestId('delete-client-app-button')).toBeDisabled()
+  expect(view.getByRole('switch')).toBeDisabled()
+})

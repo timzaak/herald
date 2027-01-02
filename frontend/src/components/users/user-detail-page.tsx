@@ -1,3 +1,4 @@
+import { UserIdentityCenterSections } from './user-identity-center-sections'
 import { Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useQuery, useSuspenseQuery } from '@tanstack/react-query'
@@ -152,6 +153,7 @@ function UserDetailContent({ realmId, userId }: { realmId: string; userId: strin
         </CardContent>
       </Card>
 
+      <UserIdentityCenterSections userId={userId} email={user.email} />
       <EffectivePermissionsCard
         permissions={effectivePermissions}
         isLoading={isLoadingEffectivePermissions}

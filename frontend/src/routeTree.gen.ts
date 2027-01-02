@@ -27,6 +27,7 @@ import { Route as AuthForgotPasswordRouteImport } from './routes/auth/forgot-pas
 import { Route as AuthLoginRouteImport } from './routes/auth/login'
 import { Route as AuthRegisterRouteImport } from './routes/auth/register'
 import { Route as AuthResetPasswordRouteImport } from './routes/auth/reset-password'
+import { Route as AuthSamlContinueRouteImport } from './routes/auth/saml-continue'
 import { Route as AuthSignupRouteImport } from './routes/auth/signup'
 import { Route as AuthVerifyEmailRouteImport } from './routes/auth/verify-email'
 import { Route as DeviceIndexRouteImport } from './routes/device.index'
@@ -44,6 +45,7 @@ import { Route as ManageSettingsRouteImport } from './routes/manage/settings'
 import { Route as ManageSubscriptionRouteImport } from './routes/manage/subscription'
 import { Route as ManageSubscriptionHistoryRouteImport } from './routes/manage/subscription-history'
 import { Route as UserIndexRouteImport } from './routes/user/index'
+import { Route as UserAppsRouteImport } from './routes/user/apps'
 import { Route as UserBindEmailRouteImport } from './routes/user/bind-email'
 import { Route as UserInvoicesRouteImport } from './routes/user/invoices'
 import { Route as UserMySubscriptionsRouteImport } from './routes/user/my-subscriptions'
@@ -57,6 +59,7 @@ import { Route as RealmIdAuthForgotPasswordRouteImport } from './routes/$realmId
 import { Route as RealmIdAuthLoginRouteImport } from './routes/$realmId/auth/login'
 import { Route as RealmIdAuthRegisterRouteImport } from './routes/$realmId/auth/register'
 import { Route as RealmIdAuthResetPasswordRouteImport } from './routes/$realmId/auth/reset-password'
+import { Route as RealmIdAuthSamlContinueRouteImport } from './routes/$realmId/auth/saml-continue'
 import { Route as RealmIdAuthSignupRouteImport } from './routes/$realmId/auth/signup'
 import { Route as RealmIdAuthVerifyEmailRouteImport } from './routes/$realmId/auth/verify-email'
 import { Route as RealmIdDeviceIndexRouteImport } from './routes/$realmId/device.index'
@@ -74,6 +77,7 @@ import { Route as RealmIdManageSettingsRouteImport } from './routes/$realmId/man
 import { Route as RealmIdManageSubscriptionRouteImport } from './routes/$realmId/manage/subscription'
 import { Route as RealmIdManageSubscriptionHistoryRouteImport } from './routes/$realmId/manage/subscription-history'
 import { Route as RealmIdUserIndexRouteImport } from './routes/$realmId/user/index'
+import { Route as RealmIdUserAppsRouteImport } from './routes/$realmId/user/apps'
 import { Route as RealmIdUserBindEmailRouteImport } from './routes/$realmId/user/bind-email'
 import { Route as RealmIdUserInvoicesRouteImport } from './routes/$realmId/user/invoices'
 import { Route as RealmIdUserMySubscriptionsRouteImport } from './routes/$realmId/user/my-subscriptions'
@@ -95,6 +99,8 @@ import { Route as ManageBillingStatisticsRouteImport } from './routes/manage/bil
 import { Route as ManageBillingSubscriptionsRouteImport } from './routes/manage/billing/subscriptions'
 import { Route as ManageClientAppsIndexRouteImport } from './routes/manage/client-apps/index'
 import { Route as ManageClientAppsNewRouteImport } from './routes/manage/client-apps/new'
+import { Route as ManageEmployeeGroupsIndexRouteImport } from './routes/manage/employee-groups.index'
+import { Route as ManageEmployeeGroupsGroupIdRouteImport } from './routes/manage/employee-groups.$groupId'
 import { Route as ManagePointsDefaultConfigRouteImport } from './routes/manage/points/default-config'
 import { Route as ManagePointsRegistrationRulesRouteImport } from './routes/manage/points/registration-rules'
 import { Route as ManagePointsWalletsRouteImport } from './routes/manage/points/wallets'
@@ -122,6 +128,8 @@ import { Route as RealmIdManageBillingStatisticsRouteImport } from './routes/$re
 import { Route as RealmIdManageBillingSubscriptionsRouteImport } from './routes/$realmId/manage/billing/subscriptions'
 import { Route as RealmIdManageClientAppsIndexRouteImport } from './routes/$realmId/manage/client-apps/index'
 import { Route as RealmIdManageClientAppsNewRouteImport } from './routes/$realmId/manage/client-apps/new'
+import { Route as RealmIdManageEmployeeGroupsIndexRouteImport } from './routes/$realmId/manage/employee-groups.index'
+import { Route as RealmIdManageEmployeeGroupsGroupIdRouteImport } from './routes/$realmId/manage/employee-groups.$groupId'
 import { Route as RealmIdManagePointsDefaultConfigRouteImport } from './routes/$realmId/manage/points/default-config'
 import { Route as RealmIdManagePointsRegistrationRulesRouteImport } from './routes/$realmId/manage/points/registration-rules'
 import { Route as RealmIdManagePointsWalletsRouteImport } from './routes/$realmId/manage/points/wallets'
@@ -260,6 +268,11 @@ const AuthResetPasswordRoute = AuthResetPasswordRouteImport.update({
   path: '/reset-password',
   getParentRoute: () => AuthRouteRoute,
 } as any)
+const AuthSamlContinueRoute = AuthSamlContinueRouteImport.update({
+  id: '/saml-continue',
+  path: '/saml-continue',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthSignupRoute = AuthSignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -346,6 +359,11 @@ const UserIndexRoute = UserIndexRouteImport.update({
   path: '/',
   getParentRoute: () => UserRouteRoute,
 } as any)
+const UserAppsRoute = UserAppsRouteImport.update({
+  id: '/apps',
+  path: '/apps',
+  getParentRoute: () => UserRouteRoute,
+} as any)
 const UserBindEmailRoute = UserBindEmailRouteImport.update({
   id: '/bind-email',
   path: '/bind-email',
@@ -413,6 +431,11 @@ const RealmIdAuthResetPasswordRoute =
     path: '/reset-password',
     getParentRoute: () => RealmIdAuthRouteRoute,
   } as any)
+const RealmIdAuthSamlContinueRoute = RealmIdAuthSamlContinueRouteImport.update({
+  id: '/saml-continue',
+  path: '/saml-continue',
+  getParentRoute: () => RealmIdAuthRouteRoute,
+} as any)
 const RealmIdAuthSignupRoute = RealmIdAuthSignupRouteImport.update({
   id: '/signup',
   path: '/signup',
@@ -500,6 +523,11 @@ const RealmIdManageSubscriptionHistoryRoute =
 const RealmIdUserIndexRoute = RealmIdUserIndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => RealmIdUserRouteRoute,
+} as any)
+const RealmIdUserAppsRoute = RealmIdUserAppsRouteImport.update({
+  id: '/apps',
+  path: '/apps',
   getParentRoute: () => RealmIdUserRouteRoute,
 } as any)
 const RealmIdUserBindEmailRoute = RealmIdUserBindEmailRouteImport.update({
@@ -614,6 +642,18 @@ const ManageClientAppsNewRoute = ManageClientAppsNewRouteImport.update({
   path: '/new',
   getParentRoute: () => ManageClientAppsRoute,
 } as any)
+const ManageEmployeeGroupsIndexRoute =
+  ManageEmployeeGroupsIndexRouteImport.update({
+    id: '/employee-groups/',
+    path: '/employee-groups/',
+    getParentRoute: () => ManageRouteRoute,
+  } as any)
+const ManageEmployeeGroupsGroupIdRoute =
+  ManageEmployeeGroupsGroupIdRouteImport.update({
+    id: '/employee-groups/$groupId',
+    path: '/employee-groups/$groupId',
+    getParentRoute: () => ManageRouteRoute,
+  } as any)
 const ManagePointsDefaultConfigRoute =
   ManagePointsDefaultConfigRouteImport.update({
     id: '/default-config',
@@ -762,6 +802,18 @@ const RealmIdManageClientAppsNewRoute =
     id: '/new',
     path: '/new',
     getParentRoute: () => RealmIdManageClientAppsRoute,
+  } as any)
+const RealmIdManageEmployeeGroupsIndexRoute =
+  RealmIdManageEmployeeGroupsIndexRouteImport.update({
+    id: '/employee-groups/',
+    path: '/employee-groups/',
+    getParentRoute: () => RealmIdManageRouteRoute,
+  } as any)
+const RealmIdManageEmployeeGroupsGroupIdRoute =
+  RealmIdManageEmployeeGroupsGroupIdRouteImport.update({
+    id: '/employee-groups/$groupId',
+    path: '/employee-groups/$groupId',
+    getParentRoute: () => RealmIdManageRouteRoute,
   } as any)
 const RealmIdManagePointsDefaultConfigRoute =
   RealmIdManagePointsDefaultConfigRouteImport.update({
@@ -1063,6 +1115,7 @@ export interface FileRoutesByFullPath {
   '/auth/login': typeof AuthLoginRoute
   '/auth/register': typeof AuthRegisterRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/saml-continue': typeof AuthSamlContinueRoute
   '/auth/signup': typeof AuthSignupRoute
   '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/device/$userCode': typeof DeviceUserCodeRoute
@@ -1077,6 +1130,7 @@ export interface FileRoutesByFullPath {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/apps': typeof UserAppsRoute
   '/user/bind-email': typeof UserBindEmailRoute
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
@@ -1093,6 +1147,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/auth/login': typeof RealmIdAuthLoginRoute
   '/$realmId/auth/register': typeof RealmIdAuthRegisterRoute
   '/$realmId/auth/reset-password': typeof RealmIdAuthResetPasswordRoute
+  '/$realmId/auth/saml-continue': typeof RealmIdAuthSamlContinueRoute
   '/$realmId/auth/signup': typeof RealmIdAuthSignupRoute
   '/$realmId/auth/verify-email': typeof RealmIdAuthVerifyEmailRoute
   '/$realmId/device/$userCode': typeof RealmIdDeviceUserCodeRoute
@@ -1107,6 +1162,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/apps': typeof RealmIdUserAppsRoute
   '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
@@ -1125,6 +1181,7 @@ export interface FileRoutesByFullPath {
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
   '/manage/client-apps/new': typeof ManageClientAppsNewRoute
+  '/manage/employee-groups/$groupId': typeof ManageEmployeeGroupsGroupIdRoute
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
@@ -1140,6 +1197,7 @@ export interface FileRoutesByFullPath {
   '/manage/api-keys/': typeof ManageApiKeysIndexRoute
   '/manage/audit/': typeof ManageAuditIndexRoute
   '/manage/client-apps/': typeof ManageClientAppsIndexRoute
+  '/manage/employee-groups/': typeof ManageEmployeeGroupsIndexRoute
   '/manage/users/': typeof ManageUsersIndexRoute
   '/manage/webhooks/': typeof ManageWebhooksIndexRoute
   '/user/invoices/': typeof UserInvoicesIndexRoute
@@ -1155,6 +1213,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
   '/$realmId/manage/client-apps/new': typeof RealmIdManageClientAppsNewRoute
+  '/$realmId/manage/employee-groups/$groupId': typeof RealmIdManageEmployeeGroupsGroupIdRoute
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
@@ -1178,6 +1237,7 @@ export interface FileRoutesByFullPath {
   '/$realmId/manage/api-keys/': typeof RealmIdManageApiKeysIndexRoute
   '/$realmId/manage/audit/': typeof RealmIdManageAuditIndexRoute
   '/$realmId/manage/client-apps/': typeof RealmIdManageClientAppsIndexRoute
+  '/$realmId/manage/employee-groups/': typeof RealmIdManageEmployeeGroupsIndexRoute
   '/$realmId/manage/users/': typeof RealmIdManageUsersIndexRoute
   '/$realmId/manage/webhooks/': typeof RealmIdManageWebhooksIndexRoute
   '/$realmId/user/invoices/': typeof RealmIdUserInvoicesIndexRoute
@@ -1219,6 +1279,7 @@ export interface FileRoutesByTo {
   '/auth/login': typeof AuthLoginRoute
   '/auth/register': typeof AuthRegisterRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/saml-continue': typeof AuthSamlContinueRoute
   '/auth/signup': typeof AuthSignupRoute
   '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/device/$userCode': typeof DeviceUserCodeRoute
@@ -1231,6 +1292,7 @@ export interface FileRoutesByTo {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/apps': typeof UserAppsRoute
   '/user/bind-email': typeof UserBindEmailRoute
   '/user/points': typeof UserPointsRoute
   '/user/profile': typeof UserProfileRoute
@@ -1244,6 +1306,7 @@ export interface FileRoutesByTo {
   '/$realmId/auth/login': typeof RealmIdAuthLoginRoute
   '/$realmId/auth/register': typeof RealmIdAuthRegisterRoute
   '/$realmId/auth/reset-password': typeof RealmIdAuthResetPasswordRoute
+  '/$realmId/auth/saml-continue': typeof RealmIdAuthSamlContinueRoute
   '/$realmId/auth/signup': typeof RealmIdAuthSignupRoute
   '/$realmId/auth/verify-email': typeof RealmIdAuthVerifyEmailRoute
   '/$realmId/device/$userCode': typeof RealmIdDeviceUserCodeRoute
@@ -1256,6 +1319,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/apps': typeof RealmIdUserAppsRoute
   '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/points': typeof RealmIdUserPointsRoute
   '/$realmId/user/profile': typeof RealmIdUserProfileRoute
@@ -1267,6 +1331,7 @@ export interface FileRoutesByTo {
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
   '/manage/client-apps/new': typeof ManageClientAppsNewRoute
+  '/manage/employee-groups/$groupId': typeof ManageEmployeeGroupsGroupIdRoute
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
@@ -1282,6 +1347,7 @@ export interface FileRoutesByTo {
   '/manage/api-keys': typeof ManageApiKeysIndexRoute
   '/manage/audit': typeof ManageAuditIndexRoute
   '/manage/client-apps': typeof ManageClientAppsIndexRoute
+  '/manage/employee-groups': typeof ManageEmployeeGroupsIndexRoute
   '/manage/users': typeof ManageUsersIndexRoute
   '/manage/webhooks': typeof ManageWebhooksIndexRoute
   '/user/invoices': typeof UserInvoicesIndexRoute
@@ -1293,6 +1359,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
   '/$realmId/manage/client-apps/new': typeof RealmIdManageClientAppsNewRoute
+  '/$realmId/manage/employee-groups/$groupId': typeof RealmIdManageEmployeeGroupsGroupIdRoute
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
@@ -1316,6 +1383,7 @@ export interface FileRoutesByTo {
   '/$realmId/manage/api-keys': typeof RealmIdManageApiKeysIndexRoute
   '/$realmId/manage/audit': typeof RealmIdManageAuditIndexRoute
   '/$realmId/manage/client-apps': typeof RealmIdManageClientAppsIndexRoute
+  '/$realmId/manage/employee-groups': typeof RealmIdManageEmployeeGroupsIndexRoute
   '/$realmId/manage/users': typeof RealmIdManageUsersIndexRoute
   '/$realmId/manage/webhooks': typeof RealmIdManageWebhooksIndexRoute
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesIndexRoute
@@ -1364,6 +1432,7 @@ export interface FileRoutesById {
   '/auth/login': typeof AuthLoginRoute
   '/auth/register': typeof AuthRegisterRoute
   '/auth/reset-password': typeof AuthResetPasswordRoute
+  '/auth/saml-continue': typeof AuthSamlContinueRoute
   '/auth/signup': typeof AuthSignupRoute
   '/auth/verify-email': typeof AuthVerifyEmailRoute
   '/device/$userCode': typeof DeviceUserCodeRoute
@@ -1378,6 +1447,7 @@ export interface FileRoutesById {
   '/manage/settings': typeof ManageSettingsRoute
   '/manage/subscription': typeof ManageSubscriptionRoute
   '/manage/subscription-history': typeof ManageSubscriptionHistoryRoute
+  '/user/apps': typeof UserAppsRoute
   '/user/bind-email': typeof UserBindEmailRoute
   '/user/invoices': typeof UserInvoicesRouteWithChildren
   '/user/my-subscriptions': typeof UserMySubscriptionsRouteWithChildren
@@ -1394,6 +1464,7 @@ export interface FileRoutesById {
   '/$realmId/auth/login': typeof RealmIdAuthLoginRoute
   '/$realmId/auth/register': typeof RealmIdAuthRegisterRoute
   '/$realmId/auth/reset-password': typeof RealmIdAuthResetPasswordRoute
+  '/$realmId/auth/saml-continue': typeof RealmIdAuthSamlContinueRoute
   '/$realmId/auth/signup': typeof RealmIdAuthSignupRoute
   '/$realmId/auth/verify-email': typeof RealmIdAuthVerifyEmailRoute
   '/$realmId/device/$userCode': typeof RealmIdDeviceUserCodeRoute
@@ -1408,6 +1479,7 @@ export interface FileRoutesById {
   '/$realmId/manage/settings': typeof RealmIdManageSettingsRoute
   '/$realmId/manage/subscription': typeof RealmIdManageSubscriptionRoute
   '/$realmId/manage/subscription-history': typeof RealmIdManageSubscriptionHistoryRoute
+  '/$realmId/user/apps': typeof RealmIdUserAppsRoute
   '/$realmId/user/bind-email': typeof RealmIdUserBindEmailRoute
   '/$realmId/user/invoices': typeof RealmIdUserInvoicesRouteWithChildren
   '/$realmId/user/my-subscriptions': typeof RealmIdUserMySubscriptionsRouteWithChildren
@@ -1426,6 +1498,7 @@ export interface FileRoutesById {
   '/manage/billing/statistics': typeof ManageBillingStatisticsRoute
   '/manage/billing/subscriptions': typeof ManageBillingSubscriptionsRoute
   '/manage/client-apps/new': typeof ManageClientAppsNewRoute
+  '/manage/employee-groups/$groupId': typeof ManageEmployeeGroupsGroupIdRoute
   '/manage/points/default-config': typeof ManagePointsDefaultConfigRoute
   '/manage/points/registration-rules': typeof ManagePointsRegistrationRulesRoute
   '/manage/points/wallets': typeof ManagePointsWalletsRoute
@@ -1441,6 +1514,7 @@ export interface FileRoutesById {
   '/manage/api-keys/': typeof ManageApiKeysIndexRoute
   '/manage/audit/': typeof ManageAuditIndexRoute
   '/manage/client-apps/': typeof ManageClientAppsIndexRoute
+  '/manage/employee-groups/': typeof ManageEmployeeGroupsIndexRoute
   '/manage/users/': typeof ManageUsersIndexRoute
   '/manage/webhooks/': typeof ManageWebhooksIndexRoute
   '/user/invoices/': typeof UserInvoicesIndexRoute
@@ -1456,6 +1530,7 @@ export interface FileRoutesById {
   '/$realmId/manage/billing/statistics': typeof RealmIdManageBillingStatisticsRoute
   '/$realmId/manage/billing/subscriptions': typeof RealmIdManageBillingSubscriptionsRoute
   '/$realmId/manage/client-apps/new': typeof RealmIdManageClientAppsNewRoute
+  '/$realmId/manage/employee-groups/$groupId': typeof RealmIdManageEmployeeGroupsGroupIdRoute
   '/$realmId/manage/points/default-config': typeof RealmIdManagePointsDefaultConfigRoute
   '/$realmId/manage/points/registration-rules': typeof RealmIdManagePointsRegistrationRulesRoute
   '/$realmId/manage/points/wallets': typeof RealmIdManagePointsWalletsRoute
@@ -1479,6 +1554,7 @@ export interface FileRoutesById {
   '/$realmId/manage/api-keys/': typeof RealmIdManageApiKeysIndexRoute
   '/$realmId/manage/audit/': typeof RealmIdManageAuditIndexRoute
   '/$realmId/manage/client-apps/': typeof RealmIdManageClientAppsIndexRoute
+  '/$realmId/manage/employee-groups/': typeof RealmIdManageEmployeeGroupsIndexRoute
   '/$realmId/manage/users/': typeof RealmIdManageUsersIndexRoute
   '/$realmId/manage/webhooks/': typeof RealmIdManageWebhooksIndexRoute
   '/$realmId/user/invoices/': typeof RealmIdUserInvoicesIndexRoute
@@ -1528,6 +1604,7 @@ export interface FileRouteTypes {
     | '/auth/login'
     | '/auth/register'
     | '/auth/reset-password'
+    | '/auth/saml-continue'
     | '/auth/signup'
     | '/auth/verify-email'
     | '/device/$userCode'
@@ -1542,6 +1619,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/apps'
     | '/user/bind-email'
     | '/user/invoices'
     | '/user/my-subscriptions'
@@ -1558,6 +1636,7 @@ export interface FileRouteTypes {
     | '/$realmId/auth/login'
     | '/$realmId/auth/register'
     | '/$realmId/auth/reset-password'
+    | '/$realmId/auth/saml-continue'
     | '/$realmId/auth/signup'
     | '/$realmId/auth/verify-email'
     | '/$realmId/device/$userCode'
@@ -1572,6 +1651,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/apps'
     | '/$realmId/user/bind-email'
     | '/$realmId/user/invoices'
     | '/$realmId/user/my-subscriptions'
@@ -1590,6 +1670,7 @@ export interface FileRouteTypes {
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
     | '/manage/client-apps/new'
+    | '/manage/employee-groups/$groupId'
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
@@ -1605,6 +1686,7 @@ export interface FileRouteTypes {
     | '/manage/api-keys/'
     | '/manage/audit/'
     | '/manage/client-apps/'
+    | '/manage/employee-groups/'
     | '/manage/users/'
     | '/manage/webhooks/'
     | '/user/invoices/'
@@ -1620,6 +1702,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
     | '/$realmId/manage/client-apps/new'
+    | '/$realmId/manage/employee-groups/$groupId'
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
@@ -1643,6 +1726,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/api-keys/'
     | '/$realmId/manage/audit/'
     | '/$realmId/manage/client-apps/'
+    | '/$realmId/manage/employee-groups/'
     | '/$realmId/manage/users/'
     | '/$realmId/manage/webhooks/'
     | '/$realmId/user/invoices/'
@@ -1684,6 +1768,7 @@ export interface FileRouteTypes {
     | '/auth/login'
     | '/auth/register'
     | '/auth/reset-password'
+    | '/auth/saml-continue'
     | '/auth/signup'
     | '/auth/verify-email'
     | '/device/$userCode'
@@ -1696,6 +1781,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/apps'
     | '/user/bind-email'
     | '/user/points'
     | '/user/profile'
@@ -1709,6 +1795,7 @@ export interface FileRouteTypes {
     | '/$realmId/auth/login'
     | '/$realmId/auth/register'
     | '/$realmId/auth/reset-password'
+    | '/$realmId/auth/saml-continue'
     | '/$realmId/auth/signup'
     | '/$realmId/auth/verify-email'
     | '/$realmId/device/$userCode'
@@ -1721,6 +1808,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/apps'
     | '/$realmId/user/bind-email'
     | '/$realmId/user/points'
     | '/$realmId/user/profile'
@@ -1732,6 +1820,7 @@ export interface FileRouteTypes {
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
     | '/manage/client-apps/new'
+    | '/manage/employee-groups/$groupId'
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
@@ -1747,6 +1836,7 @@ export interface FileRouteTypes {
     | '/manage/api-keys'
     | '/manage/audit'
     | '/manage/client-apps'
+    | '/manage/employee-groups'
     | '/manage/users'
     | '/manage/webhooks'
     | '/user/invoices'
@@ -1758,6 +1848,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
     | '/$realmId/manage/client-apps/new'
+    | '/$realmId/manage/employee-groups/$groupId'
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
@@ -1781,6 +1872,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/api-keys'
     | '/$realmId/manage/audit'
     | '/$realmId/manage/client-apps'
+    | '/$realmId/manage/employee-groups'
     | '/$realmId/manage/users'
     | '/$realmId/manage/webhooks'
     | '/$realmId/user/invoices'
@@ -1828,6 +1920,7 @@ export interface FileRouteTypes {
     | '/auth/login'
     | '/auth/register'
     | '/auth/reset-password'
+    | '/auth/saml-continue'
     | '/auth/signup'
     | '/auth/verify-email'
     | '/device/$userCode'
@@ -1842,6 +1935,7 @@ export interface FileRouteTypes {
     | '/manage/settings'
     | '/manage/subscription'
     | '/manage/subscription-history'
+    | '/user/apps'
     | '/user/bind-email'
     | '/user/invoices'
     | '/user/my-subscriptions'
@@ -1858,6 +1952,7 @@ export interface FileRouteTypes {
     | '/$realmId/auth/login'
     | '/$realmId/auth/register'
     | '/$realmId/auth/reset-password'
+    | '/$realmId/auth/saml-continue'
     | '/$realmId/auth/signup'
     | '/$realmId/auth/verify-email'
     | '/$realmId/device/$userCode'
@@ -1872,6 +1967,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/settings'
     | '/$realmId/manage/subscription'
     | '/$realmId/manage/subscription-history'
+    | '/$realmId/user/apps'
     | '/$realmId/user/bind-email'
     | '/$realmId/user/invoices'
     | '/$realmId/user/my-subscriptions'
@@ -1890,6 +1986,7 @@ export interface FileRouteTypes {
     | '/manage/billing/statistics'
     | '/manage/billing/subscriptions'
     | '/manage/client-apps/new'
+    | '/manage/employee-groups/$groupId'
     | '/manage/points/default-config'
     | '/manage/points/registration-rules'
     | '/manage/points/wallets'
@@ -1905,6 +2002,7 @@ export interface FileRouteTypes {
     | '/manage/api-keys/'
     | '/manage/audit/'
     | '/manage/client-apps/'
+    | '/manage/employee-groups/'
     | '/manage/users/'
     | '/manage/webhooks/'
     | '/user/invoices/'
@@ -1920,6 +2018,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/billing/statistics'
     | '/$realmId/manage/billing/subscriptions'
     | '/$realmId/manage/client-apps/new'
+    | '/$realmId/manage/employee-groups/$groupId'
     | '/$realmId/manage/points/default-config'
     | '/$realmId/manage/points/registration-rules'
     | '/$realmId/manage/points/wallets'
@@ -1943,6 +2042,7 @@ export interface FileRouteTypes {
     | '/$realmId/manage/api-keys/'
     | '/$realmId/manage/audit/'
     | '/$realmId/manage/client-apps/'
+    | '/$realmId/manage/employee-groups/'
     | '/$realmId/manage/users/'
     | '/$realmId/manage/webhooks/'
     | '/$realmId/user/invoices/'
@@ -2111,6 +2211,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthResetPasswordRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/auth/saml-continue': {
+      id: '/auth/saml-continue'
+      path: '/saml-continue'
+      fullPath: '/auth/saml-continue'
+      preLoaderRoute: typeof AuthSamlContinueRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/auth/signup': {
       id: '/auth/signup'
       path: '/signup'
@@ -2230,6 +2337,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UserIndexRouteImport
       parentRoute: typeof UserRouteRoute
     }
+    '/user/apps': {
+      id: '/user/apps'
+      path: '/apps'
+      fullPath: '/user/apps'
+      preLoaderRoute: typeof UserAppsRouteImport
+      parentRoute: typeof UserRouteRoute
+    }
     '/user/bind-email': {
       id: '/user/bind-email'
       path: '/bind-email'
@@ -2319,6 +2433,13 @@ declare module '@tanstack/react-router' {
       path: '/reset-password'
       fullPath: '/$realmId/auth/reset-password'
       preLoaderRoute: typeof RealmIdAuthResetPasswordRouteImport
+      parentRoute: typeof RealmIdAuthRouteRoute
+    }
+    '/$realmId/auth/saml-continue': {
+      id: '/$realmId/auth/saml-continue'
+      path: '/saml-continue'
+      fullPath: '/$realmId/auth/saml-continue'
+      preLoaderRoute: typeof RealmIdAuthSamlContinueRouteImport
       parentRoute: typeof RealmIdAuthRouteRoute
     }
     '/$realmId/auth/signup': {
@@ -2438,6 +2559,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/$realmId/user/'
       preLoaderRoute: typeof RealmIdUserIndexRouteImport
+      parentRoute: typeof RealmIdUserRouteRoute
+    }
+    '/$realmId/user/apps': {
+      id: '/$realmId/user/apps'
+      path: '/apps'
+      fullPath: '/$realmId/user/apps'
+      preLoaderRoute: typeof RealmIdUserAppsRouteImport
       parentRoute: typeof RealmIdUserRouteRoute
     }
     '/$realmId/user/bind-email': {
@@ -2586,6 +2714,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/manage/client-apps/new'
       preLoaderRoute: typeof ManageClientAppsNewRouteImport
       parentRoute: typeof ManageClientAppsRoute
+    }
+    '/manage/employee-groups/': {
+      id: '/manage/employee-groups/'
+      path: '/employee-groups'
+      fullPath: '/manage/employee-groups/'
+      preLoaderRoute: typeof ManageEmployeeGroupsIndexRouteImport
+      parentRoute: typeof ManageRouteRoute
+    }
+    '/manage/employee-groups/$groupId': {
+      id: '/manage/employee-groups/$groupId'
+      path: '/employee-groups/$groupId'
+      fullPath: '/manage/employee-groups/$groupId'
+      preLoaderRoute: typeof ManageEmployeeGroupsGroupIdRouteImport
+      parentRoute: typeof ManageRouteRoute
     }
     '/manage/points/default-config': {
       id: '/manage/points/default-config'
@@ -2775,6 +2917,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/$realmId/manage/client-apps/new'
       preLoaderRoute: typeof RealmIdManageClientAppsNewRouteImport
       parentRoute: typeof RealmIdManageClientAppsRoute
+    }
+    '/$realmId/manage/employee-groups/': {
+      id: '/$realmId/manage/employee-groups/'
+      path: '/employee-groups'
+      fullPath: '/$realmId/manage/employee-groups/'
+      preLoaderRoute: typeof RealmIdManageEmployeeGroupsIndexRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
+    }
+    '/$realmId/manage/employee-groups/$groupId': {
+      id: '/$realmId/manage/employee-groups/$groupId'
+      path: '/employee-groups/$groupId'
+      fullPath: '/$realmId/manage/employee-groups/$groupId'
+      preLoaderRoute: typeof RealmIdManageEmployeeGroupsGroupIdRouteImport
+      parentRoute: typeof RealmIdManageRouteRoute
     }
     '/$realmId/manage/points/default-config': {
       id: '/$realmId/manage/points/default-config'
@@ -3114,6 +3270,7 @@ interface RealmIdAuthRouteRouteChildren {
   RealmIdAuthLoginRoute: typeof RealmIdAuthLoginRoute
   RealmIdAuthRegisterRoute: typeof RealmIdAuthRegisterRoute
   RealmIdAuthResetPasswordRoute: typeof RealmIdAuthResetPasswordRoute
+  RealmIdAuthSamlContinueRoute: typeof RealmIdAuthSamlContinueRoute
   RealmIdAuthSignupRoute: typeof RealmIdAuthSignupRoute
   RealmIdAuthVerifyEmailRoute: typeof RealmIdAuthVerifyEmailRoute
 }
@@ -3124,6 +3281,7 @@ const RealmIdAuthRouteRouteChildren: RealmIdAuthRouteRouteChildren = {
   RealmIdAuthLoginRoute: RealmIdAuthLoginRoute,
   RealmIdAuthRegisterRoute: RealmIdAuthRegisterRoute,
   RealmIdAuthResetPasswordRoute: RealmIdAuthResetPasswordRoute,
+  RealmIdAuthSamlContinueRoute: RealmIdAuthSamlContinueRoute,
   RealmIdAuthSignupRoute: RealmIdAuthSignupRoute,
   RealmIdAuthVerifyEmailRoute: RealmIdAuthVerifyEmailRoute,
 }
@@ -3320,10 +3478,12 @@ interface RealmIdManageRouteRouteChildren {
   RealmIdManageSubscriptionRoute: typeof RealmIdManageSubscriptionRoute
   RealmIdManageSubscriptionHistoryRoute: typeof RealmIdManageSubscriptionHistoryRoute
   RealmIdManageIndexRoute: typeof RealmIdManageIndexRoute
+  RealmIdManageEmployeeGroupsGroupIdRoute: typeof RealmIdManageEmployeeGroupsGroupIdRoute
   RealmIdManageUsersUserIdRoute: typeof RealmIdManageUsersUserIdRoute
   RealmIdManageWebhooksNewRoute: typeof RealmIdManageWebhooksNewRoute
   RealmIdManageWebhooksRevealRoute: typeof RealmIdManageWebhooksRevealRoute
   RealmIdManageAuditIndexRoute: typeof RealmIdManageAuditIndexRoute
+  RealmIdManageEmployeeGroupsIndexRoute: typeof RealmIdManageEmployeeGroupsIndexRoute
   RealmIdManageUsersIndexRoute: typeof RealmIdManageUsersIndexRoute
   RealmIdManageWebhooksIndexRoute: typeof RealmIdManageWebhooksIndexRoute
   RealmIdManageWebhooksWebhookIdEditRoute: typeof RealmIdManageWebhooksWebhookIdEditRoute
@@ -3341,10 +3501,13 @@ const RealmIdManageRouteRouteChildren: RealmIdManageRouteRouteChildren = {
   RealmIdManageSubscriptionRoute: RealmIdManageSubscriptionRoute,
   RealmIdManageSubscriptionHistoryRoute: RealmIdManageSubscriptionHistoryRoute,
   RealmIdManageIndexRoute: RealmIdManageIndexRoute,
+  RealmIdManageEmployeeGroupsGroupIdRoute:
+    RealmIdManageEmployeeGroupsGroupIdRoute,
   RealmIdManageUsersUserIdRoute: RealmIdManageUsersUserIdRoute,
   RealmIdManageWebhooksNewRoute: RealmIdManageWebhooksNewRoute,
   RealmIdManageWebhooksRevealRoute: RealmIdManageWebhooksRevealRoute,
   RealmIdManageAuditIndexRoute: RealmIdManageAuditIndexRoute,
+  RealmIdManageEmployeeGroupsIndexRoute: RealmIdManageEmployeeGroupsIndexRoute,
   RealmIdManageUsersIndexRoute: RealmIdManageUsersIndexRoute,
   RealmIdManageWebhooksIndexRoute: RealmIdManageWebhooksIndexRoute,
   RealmIdManageWebhooksWebhookIdEditRoute:
@@ -3398,6 +3561,7 @@ const RealmIdUserSecurityRouteWithChildren =
   RealmIdUserSecurityRoute._addFileChildren(RealmIdUserSecurityRouteChildren)
 
 interface RealmIdUserRouteRouteChildren {
+  RealmIdUserAppsRoute: typeof RealmIdUserAppsRoute
   RealmIdUserBindEmailRoute: typeof RealmIdUserBindEmailRoute
   RealmIdUserInvoicesRoute: typeof RealmIdUserInvoicesRouteWithChildren
   RealmIdUserMySubscriptionsRoute: typeof RealmIdUserMySubscriptionsRouteWithChildren
@@ -3411,6 +3575,7 @@ interface RealmIdUserRouteRouteChildren {
 }
 
 const RealmIdUserRouteRouteChildren: RealmIdUserRouteRouteChildren = {
+  RealmIdUserAppsRoute: RealmIdUserAppsRoute,
   RealmIdUserBindEmailRoute: RealmIdUserBindEmailRoute,
   RealmIdUserInvoicesRoute: RealmIdUserInvoicesRouteWithChildren,
   RealmIdUserMySubscriptionsRoute: RealmIdUserMySubscriptionsRouteWithChildren,
@@ -3466,6 +3631,7 @@ interface AuthRouteRouteChildren {
   AuthLoginRoute: typeof AuthLoginRoute
   AuthRegisterRoute: typeof AuthRegisterRoute
   AuthResetPasswordRoute: typeof AuthResetPasswordRoute
+  AuthSamlContinueRoute: typeof AuthSamlContinueRoute
   AuthSignupRoute: typeof AuthSignupRoute
   AuthVerifyEmailRoute: typeof AuthVerifyEmailRoute
 }
@@ -3476,6 +3642,7 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthLoginRoute: AuthLoginRoute,
   AuthRegisterRoute: AuthRegisterRoute,
   AuthResetPasswordRoute: AuthResetPasswordRoute,
+  AuthSamlContinueRoute: AuthSamlContinueRoute,
   AuthSignupRoute: AuthSignupRoute,
   AuthVerifyEmailRoute: AuthVerifyEmailRoute,
 }
@@ -3666,10 +3833,12 @@ interface ManageRouteRouteChildren {
   ManageSubscriptionRoute: typeof ManageSubscriptionRoute
   ManageSubscriptionHistoryRoute: typeof ManageSubscriptionHistoryRoute
   ManageIndexRoute: typeof ManageIndexRoute
+  ManageEmployeeGroupsGroupIdRoute: typeof ManageEmployeeGroupsGroupIdRoute
   ManageUsersUserIdRoute: typeof ManageUsersUserIdRoute
   ManageWebhooksNewRoute: typeof ManageWebhooksNewRoute
   ManageWebhooksRevealRoute: typeof ManageWebhooksRevealRoute
   ManageAuditIndexRoute: typeof ManageAuditIndexRoute
+  ManageEmployeeGroupsIndexRoute: typeof ManageEmployeeGroupsIndexRoute
   ManageUsersIndexRoute: typeof ManageUsersIndexRoute
   ManageWebhooksIndexRoute: typeof ManageWebhooksIndexRoute
   ManageWebhooksWebhookIdEditRoute: typeof ManageWebhooksWebhookIdEditRoute
@@ -3687,10 +3856,12 @@ const ManageRouteRouteChildren: ManageRouteRouteChildren = {
   ManageSubscriptionRoute: ManageSubscriptionRoute,
   ManageSubscriptionHistoryRoute: ManageSubscriptionHistoryRoute,
   ManageIndexRoute: ManageIndexRoute,
+  ManageEmployeeGroupsGroupIdRoute: ManageEmployeeGroupsGroupIdRoute,
   ManageUsersUserIdRoute: ManageUsersUserIdRoute,
   ManageWebhooksNewRoute: ManageWebhooksNewRoute,
   ManageWebhooksRevealRoute: ManageWebhooksRevealRoute,
   ManageAuditIndexRoute: ManageAuditIndexRoute,
+  ManageEmployeeGroupsIndexRoute: ManageEmployeeGroupsIndexRoute,
   ManageUsersIndexRoute: ManageUsersIndexRoute,
   ManageWebhooksIndexRoute: ManageWebhooksIndexRoute,
   ManageWebhooksWebhookIdEditRoute: ManageWebhooksWebhookIdEditRoute,
@@ -3740,6 +3911,7 @@ const UserSecurityRouteWithChildren = UserSecurityRoute._addFileChildren(
 )
 
 interface UserRouteRouteChildren {
+  UserAppsRoute: typeof UserAppsRoute
   UserBindEmailRoute: typeof UserBindEmailRoute
   UserInvoicesRoute: typeof UserInvoicesRouteWithChildren
   UserMySubscriptionsRoute: typeof UserMySubscriptionsRouteWithChildren
@@ -3753,6 +3925,7 @@ interface UserRouteRouteChildren {
 }
 
 const UserRouteRouteChildren: UserRouteRouteChildren = {
+  UserAppsRoute: UserAppsRoute,
   UserBindEmailRoute: UserBindEmailRoute,
   UserInvoicesRoute: UserInvoicesRouteWithChildren,
   UserMySubscriptionsRoute: UserMySubscriptionsRouteWithChildren,

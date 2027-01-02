@@ -1,3 +1,7 @@
+import { UserRestoreConfirmDialog } from './user-restore-confirm-dialog'
+import { ConfirmDialog } from '@/components/shared'
+import { getUserRestorePreview, type UserRestorePreviewResponse } from '@/lib/api-generated'
+import { handleApiResponse } from '@/lib/api-utils'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
@@ -182,6 +186,39 @@ export function EditUserDialog({
     })
   }, [open, attributeEntries, setAttributeValues, setFieldErrors])
 
+  const [preview, setPreview] = useState<UserRestorePreviewResponse | null>(null)
+  const [disable, setDisable] = useState(false)
+  const [loadingPreview, setLoadingPreview] = useState(false)
+  const confirmed = useRef(false)
+  // Attributes persist before the restore-preview gate, so a cancelled
+  // restore must surface what already landed (zero-writes invariant does not
+  // cover this path — the restore itself runs in the confirm dialog).
+  const attributesPersistedRef = useRef(false)
+  function saved() {
+    setPreview(null)
+    queryClient.invalidateQueries({ queryKey: queryKeys.usersList(realmId) })
+    queryClient.invalidateQueries({ queryKey: queryKeys.adminUser(realmId, user.id) })
+    queryClient.invalidateQueries({ queryKey: queryKeys.eic(realmId) })
+    onOpenChange(false)
+  }
+  function restorePreviewCancelled() {
+    setPreview(null)
+    if (attributesPersistedRef.current)
+      setAttributeBanner(m['users.attributes_saved_restore_cancelled']())
+  }
+  async function loadPreview() {
+    setLoadingPreview(true)
+    try {
+      const result = handleApiResponse(await getUserRestorePreview({ path: { userId: user.id } }))
+      if (result.requiresConfirmation || result.retainedApps.length) {
+        setPreview(result)
+        return true
+      }
+      return false
+    } finally {
+      setLoadingPreview(false)
+    }
+  }
   const { isSubmitting, mutate } = useFormMutation({
     // Generated client resolves non-2xx as ({ data, error }); rethrow so error paths run.
     mutationFn: (data: UpdateUserFormData) =>
@@ -193,10 +230,7 @@ export function EditUserDialog({
         return response.data
       }),
     getSuccessMessage: () => m['users.user_updated']({ email: user.email }),
-    invalidateQueries: [queryKeys.usersList(realmId)],
-    onSuccess: () => {
-      onOpenChange(false)
-    },
+    onSuccess: saved,
   })
 
   const form = useAppForm({
@@ -207,6 +241,13 @@ export function EditUserDialog({
       status: user.status === 'normal' || user.status === 'forbidden' ? user.status : undefined,
     },
     onSubmit: async ({ value }) => {
+      if (!canManage) return
+      if (user.status === 'normal' && value.status === 'forbidden' && !confirmed.current) {
+        setDisable(true)
+        return
+      }
+      confirmed.current = false
+      attributesPersistedRef.current = false
       setPartialSave(null)
       setAttributeBanner(null)
 
@@ -241,6 +282,7 @@ export function EditUserDialog({
               }
             } else {
               attributesPersisted = true
+              attributesPersistedRef.current = true
               setFieldErrors(Object.create(null))
               void queryClient.invalidateQueries({
                 queryKey: queryKeys.userAttributes(realmId, user.id),
@@ -260,7 +302,19 @@ export function EditUserDialog({
       //    base not); attributesPersisted=false means nothing was persisted, so the
       //    banner states the plain base-profile failure.
       try {
-        await mutate(value)
+        const restoring = user.status === 'forbidden' && value.status === 'normal'
+        if (restoring && (await loadPreview())) return
+        try {
+          await mutate(value)
+        } catch (err) {
+          if (
+            restoring &&
+            resolveApiError(err).code === 'EIC_RESTORE_CONFIRMATION_REQUIRED' &&
+            (await loadPreview())
+          )
+            return
+          throw err
+        }
       } catch (baseError) {
         setPartialSave({
           attributesPersisted,
@@ -271,6 +325,10 @@ export function EditUserDialog({
   })
 
   useEffect(() => {
+    setPreview(null)
+    setDisable(false)
+    confirmed.current = false
+    attributesPersistedRef.current = false
     if (open) {
       form.reset({
         email: user.email,
@@ -281,138 +339,166 @@ export function EditUserDialog({
   }, [form, open, user])
 
   const showAttributeSection = attributeEntries !== undefined && attributeEntries.length > 0
-  const isSubmittingAnything = isSubmitting || savingAttributes || isSavingRoles
+  const isSubmittingAnything = loadingPreview || isSubmitting || savingAttributes || isSavingRoles
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg" data-testid="user-edit-dialog">
-        <DialogHeader>
-          <DialogTitle data-testid="user-edit-dialog-title">{m['users.edit_title']()}</DialogTitle>
-          <DialogDescription>{m['users.edit_description']()}</DialogDescription>
-        </DialogHeader>
+    <>
+      {open && preview && (
+        <UserRestoreConfirmDialog
+          preview={preview}
+          nickname={form.state.values.nickname}
+          realmId={realmId}
+          close={restorePreviewCancelled}
+          saved={saved}
+        />
+      )}
+      {open && disable && (
+        <ConfirmDialog
+          open
+          title={m['eic.disable']()}
+          description={user.email + ' · ' + m['eic.disableWarning']()}
+          confirmLabel={m['eic.disable']()}
+          cancelLabel={m['common.cancel']()}
+          onOpenChange={setDisable}
+          onConfirm={() => {
+            confirmed.current = true
+            setDisable(false)
+            void form.handleSubmit()
+          }}
+        />
+      )}
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent className="sm:max-w-lg" data-testid="user-edit-dialog">
+          <DialogHeader>
+            <DialogTitle data-testid="user-edit-dialog-title">
+              {m['users.edit_title']()}
+            </DialogTitle>
+            <DialogDescription>{m['users.edit_description']()}</DialogDescription>
+          </DialogHeader>
 
-        <AppForm>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              form.handleSubmit()
-            }}
-            className="space-y-4"
-          >
-            <TextField
-              form={form}
-              name="email"
-              label={m['users.form_email']()}
-              inputId="email"
-              type="email"
-              dataTestId="user-edit-email-input"
-              disabled
-              helpText={m['users.form_email_readonly']()}
-            />
+          <AppForm>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                e.stopPropagation()
+                form.handleSubmit()
+              }}
+              className="space-y-4"
+            >
+              <TextField
+                form={form}
+                name="email"
+                label={m['users.form_email']()}
+                inputId="email"
+                type="email"
+                dataTestId="user-edit-email-input"
+                disabled
+                helpText={m['users.form_email_readonly']()}
+              />
 
-            <TextField
-              form={form}
-              name="nickname"
-              label={m['users.form_nickname']()}
-              inputId="nickname"
-              dataTestId="user-edit-nickname-input"
-            />
+              <TextField
+                form={form}
+                name="nickname"
+                label={m['users.form_nickname']()}
+                inputId="nickname"
+                dataTestId="user-edit-nickname-input"
+              />
 
-            <form.Field
-              name="status"
-              children={(field) => (
-                <div className="space-y-2">
-                  <Label htmlFor="status">{m['users.form_status']()}</Label>
-                  <Select
-                    value={String(field.state.value ?? '')}
-                    onValueChange={(value) => field.handleChange(value as 'normal' | 'forbidden')}
-                    data-testid="user-edit-status-select"
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={m['users.form_select_status']()} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {getWritableUserStatusOptions().map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {(field.state.meta.isTouched || form.state.isSubmitted) &&
-                    field.state.meta.errors.length > 0 && (
-                      <p className="text-sm text-destructive">
-                        {getFieldErrorMessage(field.state.meta)}
-                      </p>
-                    )}
-                </div>
+              <form.Field
+                name="status"
+                children={(field) => (
+                  <div className="space-y-2">
+                    <Label htmlFor="status">{m['users.form_status']()}</Label>
+                    <Select
+                      value={String(field.state.value ?? '')}
+                      onValueChange={(value) => field.handleChange(value as 'normal' | 'forbidden')}
+                      disabled={!canManage || isSubmittingAnything}
+                    >
+                      <SelectTrigger data-testid="user-edit-status-select">
+                        <SelectValue placeholder={m['users.form_select_status']()} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {getWritableUserStatusOptions().map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {(field.state.meta.isTouched || form.state.isSubmitted) &&
+                      field.state.meta.errors.length > 0 && (
+                        <p className="text-sm text-destructive">
+                          {getFieldErrorMessage(field.state.meta)}
+                        </p>
+                      )}
+                  </div>
+                )}
+              />
+
+              <div className="space-y-2">
+                <label className="block text-sm font-medium" data-testid="user-edit-roles-label">
+                  {m['users.manage_roles_assign_label']()}
+                </label>
+                <RoleSelector
+                  roles={rolesData ?? []}
+                  selectedRoleIds={selectedRoleIds}
+                  onChange={handleRoleChange}
+                  disabled={isSavingRoles || !canManage || isLoadingRoles || isLoadingUserRoles}
+                  placeholder={
+                    isLoadingRoles || isLoadingUserRoles
+                      ? m['users.manage_roles_loading']()
+                      : m['users.manage_roles_select_placeholder']()
+                  }
+                  clientNames={clientNames}
+                />
+                <p className="text-xs text-muted-foreground">{m['users.manage_roles_help']()}</p>
+              </div>
+
+              {showAttributeSection && (
+                <UserAttributesSection
+                  entries={attributeEntries}
+                  values={attributeValues}
+                  onChange={handleAttributeChange}
+                  errors={fieldErrors}
+                  disabled={!canManage}
+                />
               )}
-            />
 
-            <div className="space-y-2">
-              <label className="block text-sm font-medium" data-testid="user-edit-roles-label">
-                {m['users.manage_roles_assign_label']()}
-              </label>
-              <RoleSelector
-                roles={rolesData ?? []}
-                selectedRoleIds={selectedRoleIds}
-                onChange={handleRoleChange}
-                disabled={isSavingRoles || !canManage || isLoadingRoles || isLoadingUserRoles}
-                placeholder={
-                  isLoadingRoles || isLoadingUserRoles
-                    ? m['users.manage_roles_loading']()
-                    : m['users.manage_roles_select_placeholder']()
-                }
-                clientNames={clientNames}
-              />
-              <p className="text-xs text-muted-foreground">{m['users.manage_roles_help']()}</p>
-            </div>
+              {attributeBanner && (
+                <p className="text-sm text-destructive" data-testid="user-attribute-banner">
+                  {attributeBanner}
+                </p>
+              )}
 
-            {showAttributeSection && (
-              <UserAttributesSection
-                entries={attributeEntries}
-                values={attributeValues}
-                onChange={handleAttributeChange}
-                errors={fieldErrors}
-                disabled={!canManage}
-              />
-            )}
+              {partialSave && (
+                <p className="text-sm text-destructive" data-testid="user-edit-partial-save-error">
+                  {partialSave.attributesPersisted
+                    ? m['users.partial_save_error']({ reason: partialSave.reason })
+                    : m['users.base_save_error']({ reason: partialSave.reason })}
+                </p>
+              )}
 
-            {attributeBanner && (
-              <p className="text-sm text-destructive" data-testid="user-attribute-banner">
-                {attributeBanner}
-              </p>
-            )}
-
-            {partialSave && (
-              <p className="text-sm text-destructive" data-testid="user-edit-partial-save-error">
-                {partialSave.attributesPersisted
-                  ? m['users.partial_save_error']({ reason: partialSave.reason })
-                  : m['users.base_save_error']({ reason: partialSave.reason })}
-              </p>
-            )}
-
-            <DialogFooter>
-              <Button
-                type="button"
-                onClick={() => onOpenChange(false)}
-                variant="outline"
-                data-testid="user-edit-cancel-button"
-              >
-                {m['common.cancel']()}
-              </Button>
-              <Button
-                type="submit"
-                disabled={isSubmittingAnything}
-                data-testid="user-edit-submit-button"
-              >
-                {isSubmittingAnything ? m['users.form_editing']() : m['users.edit_title']()}
-              </Button>
-            </DialogFooter>
-          </form>
-        </AppForm>
-      </DialogContent>
-    </Dialog>
+              <DialogFooter>
+                <Button
+                  type="button"
+                  onClick={() => onOpenChange(false)}
+                  variant="outline"
+                  data-testid="user-edit-cancel-button"
+                >
+                  {m['common.cancel']()}
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={!canManage || isSubmittingAnything}
+                  data-testid="user-edit-submit-button"
+                >
+                  {isSubmittingAnything ? m['users.form_editing']() : m['users.edit_title']()}
+                </Button>
+              </DialogFooter>
+            </form>
+          </AppForm>
+        </DialogContent>
+      </Dialog>
+    </>
   )
 }

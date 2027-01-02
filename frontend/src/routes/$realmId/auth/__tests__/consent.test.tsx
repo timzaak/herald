@@ -562,3 +562,41 @@ describe('OAuthConsentPage — cross-app SSO reauth (US-SP-008 / DEC-support-pho
     expect(window.location.href).not.toContain('oncewise.example')
   })
 })
+
+describe('application MFA', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    authenticated = true
+    sessionRealm = 'test-realm'
+    currentSearch = { ...OAUTH_SEARCH }
+  })
+  it('never silently approves a remembered grant or offers a password under MFA', async () => {
+    mockProbe.mockResolvedValue({
+      data: {
+        consent_required: false,
+        mfaRequired: true,
+        allowedReauthFactors: ['password', 'totp'],
+      },
+    })
+    mockBeginReauth.mockResolvedValue({ data: { availableFactors: ['password', 'totp'] } })
+    renderWithProviders(<OAuthConsentPage />)
+    expect(await screen.findByTestId('sso-reauth-totp-input')).toBeVisible()
+    expect(screen.queryByTestId('sso-reauth-password-input')).toBeNull()
+    expect(mockDecision).not.toHaveBeenCalled()
+  })
+  it('requires enrollment instead of approving', async () => {
+    mockProbe.mockResolvedValue({ data: { consent_required: false, mfaEnrollmentRequired: true } })
+    renderWithProviders(<OAuthConsentPage />)
+    expect(await screen.findByRole('link', { name: 'Security settings' })).toHaveAttribute(
+      'href',
+      '/test-realm/user/security'
+    )
+    expect(mockDecision).not.toHaveBeenCalled()
+  })
+  it('explains missing assignment without offering approval', async () => {
+    mockProbe.mockResolvedValue({ error: { code: 'EIC_ASSIGNMENT_REQUIRED' } })
+    renderWithProviders(<OAuthConsentPage />)
+    expect(await screen.findByText(/assign this app/)).toBeVisible()
+    expect(mockDecision).not.toHaveBeenCalled()
+  })
+})

@@ -36,6 +36,21 @@ export const PHONE_FACTOR_LABELS: Record<ReauthFactor, () => string> = {
   passkey: m['profile.phone_factor_passkey'],
 }
 
+export const DEFAULT_STRONG_FACTORS: readonly string[] = ['totp', 'passkey']
+
+/**
+ * Effective factors for a reauth probe: with app-level MFA required, password
+ * is excluded (strong defaults when missing); otherwise the server list passes
+ * through — an empty probe list is stale and treated as unrestricted.
+ */
+export function strongReauthFactors(
+  allowed: readonly string[] | undefined,
+  mfaRequired: boolean
+): readonly string[] | undefined {
+  if (!mfaRequired) return allowed && allowed.length > 0 ? allowed : undefined
+  return (allowed ?? DEFAULT_STRONG_FACTORS).filter((f) => f !== 'password')
+}
+
 export type ReauthPhase =
   | 'idle' // begin not started yet (surfaces that gate begin behind a confirm step)
   | 'loading' // first begin in flight
@@ -56,6 +71,7 @@ export interface UseReauthFactorsOptions {
   /** Receives the single-use ticket right after a factor verifies. */
   onVerified: (reauthToken: string) => void
   copy: ReauthCopy
+  allowedFactors?: readonly string[]
   /** Whether begin fires on mount; phone-unbind begins from its confirm step. */
   beginOnMount?: boolean
   /**
@@ -84,6 +100,7 @@ export function useReauthFactors({
   targetOperation,
   onVerified,
   copy,
+  allowedFactors,
   beginOnMount = true,
   onBeginFailure,
 }: UseReauthFactorsOptions) {
@@ -117,7 +134,9 @@ export function useReauthFactors({
         handleBeginFailure('response-error')
         return
       }
-      const available = narrowFactors(response.data?.availableFactors ?? [])
+      const available = narrowFactors(response.data?.availableFactors ?? []).filter(
+        (f) => !allowedFactors || allowedFactors.includes(f)
+      )
       if (available.length === 0) {
         handleBeginFailure('no-factors')
         return

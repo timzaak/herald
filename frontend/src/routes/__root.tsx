@@ -1,3 +1,4 @@
+import { matchesFreshLogin } from '@/lib/saml-fresh-login'
 import {
   createRootRouteWithContext,
   Outlet,
@@ -126,7 +127,9 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     // user; exempt it from the authenticated-bounce or the continuation params
     // are dropped and the authorization can never finish (it forwards anonymous
     // users to /auth/login itself).
-    const isOAuthConsentRoute = routePath.startsWith('/auth/consent')
+    const freshLogin = matchesFreshLogin(realmId, routePath, loginParams.get('redirect'))
+    const isOAuthConsentRoute =
+      routePath.startsWith('/auth/consent') || routePath === '/auth/saml-continue'
 
     try {
       const targetClientId =
@@ -230,6 +233,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         authenticated &&
         sessionMatchesRealm &&
         !isOAuthConsentRoute &&
+        !freshLogin &&
         !isOrgLogin &&
         !isConsentTicketFailedLogin
       ) {

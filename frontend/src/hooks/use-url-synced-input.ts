@@ -25,10 +25,13 @@ export function useUrlSyncedInput(
   }
 
   useEffect(() => {
-    if (debounced !== urlValue) {
+    // Commit only once the debounce has settled: right after an external URL
+    // change the stale debounced value differs from the followed input, and
+    // committing it would revert the navigation (Back / filter-clearing link).
+    if (debounced === input && debounced !== urlValue) {
       onCommit(debounced || undefined)
     }
-  }, [debounced, urlValue, onCommit])
+  }, [debounced, input, urlValue, onCommit])
 
   return [input, setInput]
 }

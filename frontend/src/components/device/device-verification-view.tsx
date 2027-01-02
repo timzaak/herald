@@ -1,4 +1,9 @@
-import { useState, useEffect } from 'react'
+import { SsoReauthPanel } from '@/components/auth/sso-reauth-panel'
+import { strongReauthFactors } from '@/components/auth/use-reauth-factors'
+import { MfaEnrollmentRequiredCard } from '@/components/auth/mfa-enrollment-required-card'
+import { resolveApiError } from '@/lib/error-utils'
+import { eicError } from '@/lib/eic-error-utils'
+import { useState, useEffect, useRef } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { deviceVerify, deviceConfirm, recordConsent } from '@/lib/api-generated'
 import type { DeviceVerifyResponse, LegalAgreementSummary } from '@/lib/api-generated'
@@ -19,6 +24,28 @@ interface DeviceVerificationViewProps {
 }
 
 export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificationViewProps) {
+  return (
+    <DeviceFlow
+      key={JSON.stringify([realmId, initialCode])}
+      realmId={realmId}
+      initialCode={initialCode}
+    />
+  )
+}
+function DeviceFlow({ realmId, initialCode }: DeviceVerificationViewProps) {
+  const [challenge, setChallenge] = useState<'step' | 'enroll' | null>(null)
+  const [stepUp, setStepUp] = useState(true)
+  // The verified ticket, kept across the legal-consent detour: on
+  // consent_required the backend only stashes it (not consumed), so the
+  // post-consent resubmit must carry it again — else a second factor prompt.
+  const [reauthToken, setReauthToken] = useState<string | null>(null)
+  const current = useRef(false)
+  useEffect(() => {
+    current.current = true
+    return () => {
+      current.current = false
+    }
+  }, [])
   const { data: publicConfig } = useQuery(publicConfigQueryOptions(realmId))
   const [pageState, setPageState] = useState<PageState>(initialCode ? 'verifying' : 'input')
   const [error, setError] = useState<string | null>(null)
@@ -49,9 +76,13 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
   })
 
   const confirmMutation = useMutation({
-    mutationFn: async (approved: boolean) => {
+    mutationFn: async ({ approved, reauthToken }: { approved: boolean; reauthToken?: string }) => {
       const response = await deviceConfirm({
-        body: { user_code: userCode, approved },
+        body: {
+          user_code: toBackendCode(userCode),
+          approved,
+          ...(approved && reauthToken ? { reauthToken } : {}),
+        },
         path: { realmId },
       })
       if (response.error) throw response.error
@@ -59,6 +90,8 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
     },
     onSuccess: (data) => {
       setError(null)
+      current.current = true
+      setChallenge(null)
       if (data.consent_required && data.agreements && data.agreements.length > 0) {
         setConsentAgreements(data.agreements)
         return
@@ -68,7 +101,24 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
       setPageState('result')
     },
     onError: (err: unknown) => {
-      setError(getErrorMessage(err))
+      current.current = true
+      const code = resolveApiError(err).code
+      // 'reauth_required' (no EIC_ prefix) is the phone-policy rejection: the
+      // session's auth method may not authorize this app until a reauth
+      // verifies — same surface as the EIC_MFA_* step-up.
+      if (
+        code === 'EIC_MFA_STEP_UP_REQUIRED' ||
+        code === 'EIC_MFA_ENROLLMENT_REQUIRED' ||
+        code === 'reauth_required'
+      ) {
+        setError(null)
+        setStepUp(code === 'EIC_MFA_STEP_UP_REQUIRED')
+        setChallenge(
+          code === 'EIC_MFA_STEP_UP_REQUIRED' || code === 'reauth_required' ? 'step' : 'enroll'
+        )
+        return
+      }
+      setError(eicError(err))
     },
   })
 
@@ -86,7 +136,8 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
     },
     onSuccess: () => {
       setConsentAgreements(null)
-      confirmMutation.mutate(true)
+      if (current.current)
+        confirmMutation.mutate({ approved: true, reauthToken: reauthToken ?? undefined })
     },
     onError: (err: unknown) => {
       setError(getErrorMessage(err))
@@ -104,13 +155,14 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
 
   function handleCodeSubmit(code: string) {
     setError(null)
+    current.current = true
     setUserCode(code)
     setPageState('verifying')
     verifyMutation.mutate(code)
   }
 
   function handleConfirm(approved: boolean) {
-    confirmMutation.mutate(approved)
+    confirmMutation.mutate({ approved })
   }
 
   function handleConsentDecline() {
@@ -152,7 +204,30 @@ export function DeviceVerificationView({ realmId, initialCode }: DeviceVerificat
             </div>
           )}
 
-          {pageState === 'confirmed' && verifyResponse && !consentAgreements && (
+          {challenge === 'enroll' && <MfaEnrollmentRequiredCard />}
+          {challenge === 'step' && (
+            <SsoReauthPanel
+              // MFA step-up never accepts the password factor; the
+              // phone-policy reauth challenge allows the session's factors.
+              allowedFactors={strongReauthFactors(undefined, stepUp)}
+              isPending={confirmMutation.isPending}
+              onVerified={(token) => {
+                // current flips false after the ticket is consumed, so a
+                // second verification can't double-submit the confirmation.
+                if (current.current && challenge === 'step') {
+                  current.current = false
+                  setReauthToken(token)
+                  confirmMutation.mutate({ approved: true, reauthToken: token })
+                }
+              }}
+              onCancel={() => {
+                current.current = false
+                setChallenge(null)
+                setPageState('input')
+              }}
+            />
+          )}
+          {!challenge && pageState === 'confirmed' && verifyResponse && !consentAgreements && (
             <AuthorizeConfirm
               clientAppName={verifyResponse.client_app_name}
               clientAppIconUrl={verifyResponse.client_app_icon_url}

@@ -1,3 +1,4 @@
+import { listPortalApps } from '@/lib/api-generated'
 import { samlCallbackOrigin } from '@/lib/enterprise-callback'
 import { queryOptions, keepPreviousData, type QueryClient } from '@tanstack/react-query'
 import { redirect } from '@tanstack/react-router'
@@ -167,6 +168,7 @@ const clientErrorRetry = (failureCount: number, error: unknown): boolean => {
 }
 
 export const queryKeys = {
+  eic: (realmId: string) => [QUERY_KEYS.EIC, realmId] as const,
   enterpriseApps: (realm: string) => [QUERY_KEYS.ENTERPRISE_IDENTITY_APPS, realm] as const,
   enterpriseOrgs: (realm: string, app: string) =>
     [QUERY_KEYS.ENTERPRISE_IDENTITY_ORGS, realm, app] as const,
@@ -1963,3 +1965,10 @@ export const publishFromDraftMutation = async (
   if (response.error) throw response.error
   return response.data as PublishVersionResponse
 }
+export const userPortalAppsQueryOptions = (realmId: string) =>
+  queryOptions({
+    queryKey: [...queryKeys.eic(realmId), 'portal'],
+    queryFn: async () => handleApiResponse(await listPortalApps()),
+    retry: false,
+    staleTime: 0,
+  })

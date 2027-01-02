@@ -23,7 +23,7 @@ export function ProfileMobileHeader() {
         to={realmPath({ ...realmContext, realmId }, '/user')}
         aria-label={m['profile_hub.back']()}
         data-testid="profile-mobile-back"
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent"
+        className="flex size-11 shrink-0 items-center justify-center rounded-lg text-foreground transition-colors hover:bg-accent"
       >
         <ArrowLeft className="size-5" />
       </Link>
