@@ -71,6 +71,9 @@ export class ClientAppsPage extends BasePage {
   readonly deleteConfirmDialog: Locator
   readonly deleteConfirmButton: Locator
 
+  readonly secretResultDialog: Locator
+  readonly secretDialogCloseButton: Locator
+
   readonly successMessage: Locator
 
   // Built-in MCP client (herald-mcp): located by data-client-id, never row index or display text
@@ -122,6 +125,11 @@ export class ClientAppsPage extends BasePage {
 
     this.deleteConfirmDialog = this.page.locator('[data-testid="delete-confirmation-dialog"]')
     this.deleteConfirmButton = this.page.locator('[data-testid="confirm-delete-button"]')
+
+    // The dialog has a footer "Close" button and shadcn's own X button (rendered
+    // after the children); .last() targets the X without locale-dependent copy.
+    this.secretResultDialog = this.page.locator(SELECTORS.clientAppForm.secretResultDialog)
+    this.secretDialogCloseButton = this.secretResultDialog.locator('button').last()
 
     this.successMessage = this.page.locator('[data-sonner-toast][data-type="success"]')
 
@@ -383,8 +391,28 @@ export class ClientAppsPage extends BasePage {
     await this.smartClick(this.submitButton)
     this.logger?.testCode.log('Clicked submit button')
 
-    await expect(this.successMessage.first()).toBeVisible({ timeout: 10000 })
-    this.logger?.testCode.log('Success message appeared')
+    // Create / edit+regenerate parks on the form behind a one-time secret dialog;
+    // a plain edit returns with a toast. Race them — the toast self-dismisses in
+    // ~4s, which a sequential dialog wait would outrun.
+    const secretDialogShown = await Promise.race([
+      this.secretResultDialog
+        .waitFor({ state: 'visible', timeout: 10000 })
+        .then(() => true)
+        .catch(() => false),
+      this.successMessage.first()
+        .waitFor({ state: 'visible', timeout: 10000 })
+        .then(() => false)
+        .catch(() => false),
+    ])
+
+    if (secretDialogShown) {
+      this.logger?.testCode.log('Secret result dialog appeared')
+      await this.smartClick(this.secretDialogCloseButton)
+      this.logger?.testCode.log('Closed secret result dialog')
+    } else {
+      await expect(this.successMessage.first()).toBeVisible({ timeout: 10000 })
+      this.logger?.testCode.log('Success message appeared')
+    }
 
     await expect(this.container).toBeVisible({ timeout: 10000 })
     this.logger?.testCode.log('Navigated back to list page')
@@ -393,6 +421,18 @@ export class ClientAppsPage extends BasePage {
   async cancelForm(): Promise<void> {
     await this.smartClick(this.cancelButton)
     this.logger?.testCode.log('Clicked cancel button')
+
+    // A dirty form raises the router's unsaved-changes guard; leaving must be
+    // confirmed before the list page can render again. Race it with the list
+    // container — a clean form navigates straight back without the dialog.
+    const leaveGuardButton = this.page.locator(
+      '[data-testid="unsaved-changes-leave-button"]',
+    )
+    await expect(leaveGuardButton.or(this.container)).toBeVisible({ timeout: 5000 })
+    if (await leaveGuardButton.isVisible()) {
+      await this.smartClick(leaveGuardButton)
+      this.logger?.testCode.log('Confirmed leave on unsaved-changes dialog')
+    }
 
     await expect(this.container).toBeVisible({ timeout: 5000 })
   }
@@ -550,6 +590,21 @@ export class ClientAppsPage extends BasePage {
 
   async toggleRowEnabled(appId: string, expectedEnabled: boolean): Promise<void> {
     await this.clickRowSwitch(appId)
+
+    // UX-07: disabling the built-in MCP client permanently revokes existing
+    // authorizations, so a confirm dialog gates the toggle before any toast.
+    // Other rows and re-enabling run the toggle directly.
+    const confirmDisableButton = this.page.locator(
+      '[data-testid="confirm-disable-mcp-client-button"]',
+    )
+    await expect(confirmDisableButton.or(this.successMessage.first())).toBeVisible({
+      timeout: 10000,
+    })
+    if (!expectedEnabled && (await confirmDisableButton.isVisible())) {
+      await this.smartClick(confirmDisableButton)
+      this.logger?.testCode.log('Confirmed MCP client disable dialog')
+    }
+
     await expect(this.successMessage.first()).toBeVisible({ timeout: 10000 })
     await this.expectRowStatus(appId, expectedEnabled ? 'Enabled' : 'Disabled')
     await expect(
@@ -623,11 +678,9 @@ export class ClientAppsPage extends BasePage {
 
   async getClientIdByName(name: string): Promise<string> {
     const nameCell = this.page.getByText(name, { exact: true }).first()
-    const isVisible = await nameCell.isVisible({ timeout: 5000 }).catch(() => false)
-
-    if (!isVisible) {
-      return ''
-    }
+    // The list row lands with the post-navigation refetch; isVisible() is an
+    // instant check that loses that race — wait for the row to actually render.
+    await expect(nameCell).toBeVisible({ timeout: 10000 })
 
     const row = nameCell.locator('xpath=ancestor::tr[1]')
     const appId = await row.getAttribute('data-app-id')

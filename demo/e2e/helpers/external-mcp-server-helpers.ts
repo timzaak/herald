@@ -88,10 +88,14 @@ async function startServer(config: {
   if (config.proxyBackend) env.EXT_MCP_PROXY_BACKEND = config.proxyBackend
   if (config.proxyFrontend) env.EXT_MCP_PROXY_FRONTEND = config.proxyFrontend
 
+  // Windows resolves npm shims as .cmd batch files, and Node (CVE-2024-27980
+  // fix) refuses spawning those without a shell — plain spawn('npx') fails
+  // with ENOENT/EINVAL. shell:true resolves npx.cmd on win32, no-op elsewhere.
   const child = spawn('npx', ['tsx', 'e2e/fixtures/external-mcp-server.ts'], {
     cwd: DEMO_DIR,
     env,
     stdio: ['ignore', 'pipe', 'pipe'],
+    shell: process.platform === 'win32',
   })
 
   const startupErrors: string[] = []

@@ -2,6 +2,7 @@
 // failures never cascade.
 
 import { test, expect, cleanupTestData } from './fixtures/demo-page.fixtures'
+import type { APIRequestContext } from '@playwright/test'
 import {
   BASE_URL,
   MCP_CLIENT_ID,
@@ -323,49 +324,102 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
   })
 
 
-  test('MCP authorize with missing or foreign resource returns invalid_target', async () => {
+  test('MCP authorize with missing or foreign resource returns invalid_target', async ({
+    loginPage,
+  }) => {
     const realmId = DEMO_ADMIN.realmId
 
-    await test.step('When: Authorize omits the resource indicator', async () => {
-      const result = await mcpAuthorize(realmId)
+    // herald-mcp seeds disabled (migration 0001, opt-in): the disabled-client gate
+    // 403s before resource/scope validation, so this pure-API probe needs it
+    // enabled; the state found at locate time is restored in finally.
+    await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, realmId)
+    const adminApiContext = await createBearerApiContext(loginPage.getAccessToken())
 
-      await test.step('Then: 302 back to the loopback callback with invalid_target, no code', async () => {
-        expect(result.status).toBe(302)
-        expect(result.redirectLocation).toContain('error=invalid_target')
-        expect(result.redirectLocation).not.toContain('code=')
-      })
+    let mcpAppId: string
+    let originallyEnabled: boolean
+    await test.step('Given: built-in MCP client is enabled (seeded disabled — opt-in)', async () => {
+      const located = await locateBuiltinMcpClient(adminApiContext)
+      mcpAppId = located.appId
+      originallyEnabled = located.enabled
+      if (!originallyEnabled) {
+        const response = await adminApiContext.put(`${BASE_URL}/api/client/${mcpAppId}`, {
+          data: { enabled: true },
+        })
+        expect(response.ok()).toBe(true)
+      }
     })
 
-    await test.step('When: Authorize points the resource at another realm', async () => {
-      const result = await mcpAuthorize(realmId, {
-        resource: mcpResourceUri(BASE_URL, 'realm1'),
+    try {
+      await test.step('When: Authorize omits the resource indicator', async () => {
+        const result = await mcpAuthorize(realmId)
+
+        await test.step('Then: 302 back to the loopback callback with invalid_target, no code', async () => {
+          expect(result.status).toBe(302)
+          expect(result.redirectLocation).toContain('error=invalid_target')
+          expect(result.redirectLocation).not.toContain('code=')
+        })
       })
 
-      await test.step('Then: Also invalid_target — an agent cannot hop tenants', async () => {
-        expect(result.status).toBe(302)
-        expect(result.redirectLocation).toContain('error=invalid_target')
-        expect(result.redirectLocation).not.toContain('code=')
+      await test.step('When: Authorize points the resource at another realm', async () => {
+        const result = await mcpAuthorize(realmId, {
+          resource: mcpResourceUri(BASE_URL, 'realm1'),
+        })
+
+        await test.step('Then: Also invalid_target — an agent cannot hop tenants', async () => {
+          expect(result.status).toBe(302)
+          expect(result.redirectLocation).toContain('error=invalid_target')
+          expect(result.redirectLocation).not.toContain('code=')
+        })
       })
-    })
+    } finally {
+      await adminApiContext
+        .put(`${BASE_URL}/api/client/${mcpAppId}`, { data: { enabled: originallyEnabled } })
+        .catch(() => undefined)
+    }
   })
 
 
-  test('MCP authorize with a non-MCP scope token returns invalid_scope', async () => {
+  test('MCP authorize with a non-MCP scope token returns invalid_scope', async ({
+    loginPage,
+  }) => {
     const realmId = DEMO_ADMIN.realmId
 
-    await test.step('When: Authorize requests openid alongside an MCP scope', async () => {
-      const result = await mcpAuthorize(realmId, {
-        resource: mcpResourceUri(BASE_URL, realmId),
-        // openid is not an mcp:* wire scope — MCP clients only ever receive MCP credentials
-        scope: 'openid mcp:profile:read',
-      })
+    await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, realmId)
+    const adminApiContext = await createBearerApiContext(loginPage.getAccessToken())
 
-      await test.step('Then: 302 back with invalid_scope, no code', async () => {
-        expect(result.status).toBe(302)
-        expect(result.redirectLocation).toContain('error=invalid_scope')
-        expect(result.redirectLocation).not.toContain('code=')
-      })
+    let mcpAppId: string
+    let originallyEnabled: boolean
+    await test.step('Given: built-in MCP client is enabled (seeded disabled — opt-in)', async () => {
+      const located = await locateBuiltinMcpClient(adminApiContext)
+      mcpAppId = located.appId
+      originallyEnabled = located.enabled
+      if (!originallyEnabled) {
+        const response = await adminApiContext.put(`${BASE_URL}/api/client/${mcpAppId}`, {
+          data: { enabled: true },
+        })
+        expect(response.ok()).toBe(true)
+      }
     })
+
+    try {
+      await test.step('When: Authorize requests openid alongside an MCP scope', async () => {
+        const result = await mcpAuthorize(realmId, {
+          resource: mcpResourceUri(BASE_URL, realmId),
+          // openid is not an mcp:* wire scope — MCP clients only ever receive MCP credentials
+          scope: 'openid mcp:profile:read',
+        })
+
+        await test.step('Then: 302 back with invalid_scope, no code', async () => {
+          expect(result.status).toBe(302)
+          expect(result.redirectLocation).toContain('error=invalid_scope')
+          expect(result.redirectLocation).not.toContain('code=')
+        })
+      })
+    } finally {
+      await adminApiContext
+        .put(`${BASE_URL}/api/client/${mcpAppId}`, { data: { enabled: originallyEnabled } })
+        .catch(() => undefined)
+    }
   })
 
 
@@ -382,14 +436,7 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
     await test.step('Given: Admin locates the built-in MCP client via the admin API', async () => {
       await loginPage.loginAsAdmin(DEMO_ADMIN.email, DEMO_ADMIN.password, realmId)
       adminApiContext = await createBearerApiContext(loginPage.getAccessToken())
-      const listResponse = await adminApiContext.get(`${BASE_URL}/api/client?page=0&pageSize=50`)
-      expect(listResponse.ok()).toBe(true)
-      const items = (await listResponse.json()).items as Array<{
-        id: string
-        clientId: string
-      }>
-      mcpAppId = items.find((item) => item.clientId === MCP_CLIENT_ID)!.id
-      expect(mcpAppId).toBeTruthy()
+      mcpAppId = (await locateBuiltinMcpClient(adminApiContext)).appId
     })
 
     try {
@@ -419,3 +466,21 @@ test.describe('[OAuth PKCE] Error and Edge Case Demo Tests', () => {
     })
   })
 })
+
+// Shared admin-API harness for the MCP probes and the disabled-client scenario:
+// locates the built-in herald-mcp client and reports the enabled state found at
+// locate time so callers can restore it.
+async function locateBuiltinMcpClient(
+  adminApiContext: APIRequestContext,
+): Promise<{ appId: string; enabled: boolean }> {
+  const listResponse = await adminApiContext.get(`${BASE_URL}/api/client?page=0&pageSize=50`)
+  expect(listResponse.ok()).toBe(true)
+  const items = (await listResponse.json()).items as Array<{
+    id: string
+    clientId: string
+    enabled: boolean
+  }>
+  const hit = items.find((item) => item.clientId === MCP_CLIENT_ID)
+  expect(hit, 'built-in herald-mcp client must exist in the admin realm').toBeTruthy()
+  return { appId: hit!.id, enabled: hit!.enabled === true }
+}

@@ -14,6 +14,7 @@ import {
   oauthTokenExchange,
   seedOAuthClientApp,
   completeOAuthLoginAndGetAuthCode,
+  completeConsentLoginAndGetRedirect,
   blockExternalCallback,
   isLoginApiResponse,
 } from './helpers/oauth-helpers'
@@ -122,11 +123,19 @@ test.describe('[OAuth PKCE] Happy Path Demo Tests', () => {
       expect(capturedLoginBody).toBeTruthy()
 
       const redirectTo: string = capturedLoginBody!.redirectTo
-      expect(redirectTo).toContain(redirectUri)
-      expect(redirectTo).toContain('code=')
-      expect(redirectTo).toContain(`state=${state}`)
 
-      authCode = new URL(redirectTo).searchParams.get('code')!
+      // Deferred consent: a fresh client's login redirectTo is the consent page URL, not
+      // the code callback — complete the consent leg (probe → approve → decision) to reach
+      // the final callback URL. A remembered grant skips straight to the code.
+      const finalRedirect = new URL(redirectTo).searchParams.get('code')
+        ? redirectTo
+        : await completeConsentLoginAndGetRedirect(page, redirectTo)
+
+      expect(finalRedirect).toContain(redirectUri)
+      expect(finalRedirect).toContain('code=')
+      expect(finalRedirect).toContain(`state=${state}`)
+
+      authCode = new URL(finalRedirect).searchParams.get('code')!
       expect(authCode).toBeTruthy()
       expect(authCode).toMatch(/^ac_/)
     })

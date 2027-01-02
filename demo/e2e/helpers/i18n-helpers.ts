@@ -7,11 +7,17 @@ export async function switchToLocale(
   page: Page,
   locale: 'en' | 'zh-CN',
 ): Promise<void> {
-  await page.locator(SELECTORS.languageSwitcher.trigger).click()
   const itemSelector =
     locale === 'en'
       ? SELECTORS.languageSwitcher.enItem
       : SELECTORS.languageSwitcher.zhItem
+  // A concurrent re-render (route data still settling) can swallow the Radix
+  // Select's open toggle, leaving the menu closed after the click. Retry the
+  // click-until-open block as a whole — clicking a closed trigger only opens it.
+  await expect(async () => {
+    await page.locator(SELECTORS.languageSwitcher.trigger).click()
+    await page.locator(itemSelector).waitFor({ state: 'visible', timeout: 2000 })
+  }).toPass({ timeout: 15000 })
   await page.locator(itemSelector).click()
 
   // Wait until the locale is persisted in localStorage

@@ -11,7 +11,10 @@ import {
   recordRefundViaDialog,
   seedPaidExternalInvoice,
 } from '../billing-admin/helpers/credit-note-helpers'
-import { navigateToInvoiceAdminPage } from '../billing-admin/helpers/invoice-helpers'
+import {
+  navigateToInvoiceAdminPage,
+  futureDueDate,
+} from '../billing-admin/helpers/invoice-helpers'
 
 const REALM_ID = DEMO_ADMIN.realmId
 
@@ -59,7 +62,7 @@ test.describe('[Regular User] Credit Note User Visibility Demo Tests', () => {
           billingEmail: 'user-refund-demo@example.com',
           sellerName: 'Herald Demo',
           lineItems: [{ name: 'Service', quantity: '1', unitPrice: 10000 }],
-          dueDate: '2026-12-31',
+          dueDate: futureDueDate(),
         })
         invoiceId = getInvoiceIdByNumber(REALM_ID, invoiceNumber)
         console.log(`[Test] Paid manual invoice created: ${invoiceNumber} (${invoiceId})`)

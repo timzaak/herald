@@ -43,12 +43,14 @@ test.describe('[Regular User] wechat-support — in-WeChat JSAPI purchase', () =
       await demoLogger.testCode.log(`WeChat demo env seeded (mock ${env.mock.url})`)
     }
 
+    // No strict landing-page assertion: after admin seeding, the post-login
+    // redirect may restore the previous /manage location for this regular user;
+    // every scenario below navigates explicitly to its target page.
     await loginWithCredentials(page, {
       realmId: REALM_ID,
       email: USER_EMAIL,
       password: TEST_DATA.CREDENTIALS.DEFAULT_PASSWORD,
     })
-    await page.waitForURL('**/user/profile**')
     await demoLogger.testCode.log('Regular user logged in (WeChat UA)')
   })
 

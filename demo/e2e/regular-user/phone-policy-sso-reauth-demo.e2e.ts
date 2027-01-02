@@ -254,12 +254,20 @@ test.describe('[Regular User] Client phone policy and cross-app SSO reauth', () 
         await api.dispose()
       }
 
-      await loginPage.loginAsUser(USER_EMAIL, USER_PASSWORD, REALM_ID)
+      // Attach the collector before the login redirect: the post-login landing
+      // already mounts the phone section, so the 403 can fire before a
+      // later-attached listener would see it.
       const phoneStatuses = collectStatuses(page, '/api/user/phone')
+      await loginPage.loginAsUser(USER_EMAIL, USER_PASSWORD, REALM_ID)
       await security.gotoSecurity(REALM_ID)
       await expect(security.securityTab, 'disabled must expose zero phone UI').toHaveCount(0)
       await expect(security.statusCard).toHaveCount(0)
-      expect(phoneStatuses, 'The phone status API must refuse a phone-disabled app').toContain(403)
+      // The route-level status query resolves 403 asynchronously after mount;
+      // the count assertions above pass while it is still in flight, so poll
+      // for the refusal instead of reading the collector once.
+      await expect
+        .poll(async () => [...phoneStatuses], { timeout: 10000 })
+        .toContain(403)
 
       expect(
         await getUserPhoneByEmail(USER_EMAIL, REALM_ID),

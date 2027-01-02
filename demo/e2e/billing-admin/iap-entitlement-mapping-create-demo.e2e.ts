@@ -24,19 +24,19 @@ test.describe('[Billing Admin] IAP entitlement mapping 创建 (US-IAP-002)', () 
       await loginAsAdmin(page, { realmId: DEMO_ADMIN.realmId })
       const providersPage = new PaymentProvidersPage(page)
 
-      // Production-shaped credentials; no live App Store API calls on the management path.
       await providersPage.goto(DEMO_ADMIN.realmId)
       await providersPage.configureIapProvider('apple', {
         bundleId: 'com.cas.iap.demo',
         issuerId: 'iap-apple-issuer-demo',
         keyId: 'IAPDEMOKEY1',
+        appAppleId: '1234567890',
         privateKeyP8: [
           '-----BEGIN PRIVATE KEY-----',
           'MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgiapdemoiapdemoiapdem',
           'Pa5eiTcXkDTUkJiumGmfvNq-1h8WodLJvL3ObG02Il2CgYIKoZIzj0DAQehRANCAAS',
           '-----END PRIVATE KEY-----',
         ].join('\n'),
-        environment: 'production',
+        environment: 'sandbox',
       })
 
       await providersPage.goto(DEMO_ADMIN.realmId)

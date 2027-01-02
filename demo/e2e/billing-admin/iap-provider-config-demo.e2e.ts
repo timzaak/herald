@@ -55,8 +55,9 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
         bundleId: createBundleId,
         issuerId: createIssuerId,
         keyId: createKeyId,
+        appAppleId: '1234567890',
         privateKeyP8,
-        environment: 'production',
+        environment: 'sandbox',
       })
       await demoLogger.testCode.log('Apple provider created')
     })
@@ -76,8 +77,9 @@ test.describe('US-IAP-001 — IAP provider configuration', () => {
           bundleId: `${createBundleId}-edited`,
           issuerId: `${createIssuerId}-edited`,
           keyId: `${createKeyId}E`,
+          appAppleId: '1234567890', // edit form does not preload the saved non-secret value; re-send it or the backend rejects the empty row
           privateKeyP8, // ignored: skipSensitive is true
-          environment: 'production',
+          environment: 'sandbox',
         },
         { editSensitiveLeaveEmpty: true },
       )

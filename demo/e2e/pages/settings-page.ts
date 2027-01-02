@@ -627,6 +627,20 @@ export class SettingsPage extends BasePage {
 
     await this.smartClick(toggleButton)
 
+    // Disabling an enabled provider asks for confirmation before revoking its
+    // access; enabling toggles directly. Confirm the dialog when it appears
+    // (its action button is the dialog's last footer button, no own testid).
+    const disableConfirm = this.page
+      .locator('[data-testid="disable-provider-dialog"] button')
+      .last()
+    const dialogShown = await disableConfirm
+      .waitFor({ state: 'visible', timeout: 3000 })
+      .then(() => true)
+      .catch(() => false)
+    if (dialogShown) {
+      await this.smartClick(disableConfirm)
+    }
+
     await this.page.waitForTimeout(2000)
   }
 
@@ -715,7 +729,9 @@ export class SettingsPage extends BasePage {
     const clientIdElement = providerRow.getByTestId(`provider-client-id-${providerType}`)
     await expect(clientIdElement).toBeVisible({ timeout: 10000 })
     const text = await clientIdElement.textContent()
-    const match = text?.match(/clientId:\s*(.+)/)
+    // Label casing drifted over time ("clientId:" vs "Client ID:") — match
+    // case-insensitively and allow the space inside "Client ID".
+    const match = text?.match(/client\s*id:\s*(.+)/i)
     return match ? match[1] : null
   }
 

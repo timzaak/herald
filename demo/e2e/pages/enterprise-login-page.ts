@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { generatePKCEPair, oauthAuthorize, oauthTokenExchange } from '../helpers/oauth-helpers'
 import { BASE_URL } from '../helpers/environment-setup'
+import { SELECTORS } from '../selectors'
 import { BACKEND_BASE_URL } from '../helpers/ext-api-helper'
 import { BasePage } from './base-page'
 
@@ -58,6 +59,18 @@ export class EnterpriseLoginPage extends BasePage {
     await expect(heading).toBeInViewport()
     await checkEnterprisePanel(this.page, 'login')
     return async () => {
+      // Deferred OAuth consent: the first login for a client stops on the consent
+      // page before the code redirect; a remembered grant skips it entirely.
+      const landedOnConsent = await this.page
+        .waitForURL(
+          (url) => url.href.startsWith(redirectUri + '?') || url.pathname.includes('/auth/consent'),
+          { timeout: 15000 },
+        )
+        .then(() => this.page.url().includes('/auth/consent'))
+        .catch(() => false)
+      if (landedOnConsent) {
+        await this.page.locator(SELECTORS.oauthConsent.authorizeButton).click()
+      }
       await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'))
       const result = new URL(this.page.url()).searchParams
       expect(result.get('state')).toBe(params.state)
@@ -129,6 +142,10 @@ export class EnterpriseLoginPage extends BasePage {
   async proveAccount(password: string) {
     const original = this.page.getByLabel('Password', { exact: true })
     await expect(original).toBeVisible()
+    // The challenge form re-renders while its pending-status query settles; a
+    // keystroke into the pre-settle input is lost with the replaced DOM. Drain
+    // the query round-trips before interacting with the form.
+    await this.page.waitForLoadState('networkidle')
     await original.fill('not-the-password')
     await original.press('Enter')
     await expect(this.page.getByRole('alert')).toContainText('Verification failed')

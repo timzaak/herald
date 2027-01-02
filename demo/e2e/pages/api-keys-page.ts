@@ -294,6 +294,20 @@ export class ApiKeysPage extends BasePage {
     await this.smartClick(this.cancelButton);
     this.logger?.testCode.log("Clicked cancel button");
 
+    // A dirty form raises the router's unsaved-changes guard; leaving must be
+    // confirmed before the list page can render again. Race it with the list
+    // container — a clean form navigates straight back without the dialog.
+    const leaveGuardButton = this.page.locator(
+      '[data-testid="unsaved-changes-leave-button"]',
+    );
+    await expect(leaveGuardButton.or(this.container)).toBeVisible({
+      timeout: 5000,
+    });
+    if (await leaveGuardButton.isVisible()) {
+      await this.smartClick(leaveGuardButton);
+      this.logger?.testCode.log("Confirmed leave on unsaved-changes dialog");
+    }
+
     await expect(this.container).toBeVisible({ timeout: 5000 });
   }
 

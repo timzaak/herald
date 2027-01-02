@@ -95,7 +95,10 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
         // bucket-grouped card renders. Asserted via the shared prefix locator
         // (`firstBalanceCard`) to keep US-PU-001 intent ("my balance is
         // visible") without resolving a specific bucket UUID in this suite.
-        await expect(page.locator(SELECTORS.pointsUser.firstBalanceCard)).toBeVisible({
+        // `.first()`: the user may hold several buckets (quota demos grant
+        // extras that outlive their cleanup), rendering multiple cards —
+        // US-PU-001 only asserts that A balance card is visible.
+        await expect(page.locator(SELECTORS.pointsUser.firstBalanceCard).first()).toBeVisible({
           timeout: 15000,
         })
         // LOUD NOTE: the legacy `points-balance` (balanceAmount) and
@@ -326,9 +329,13 @@ test.describe('[Points User] Comprehensive Demo Tests', () => {
         await loginPage.loginAsUser(TEST_USER, 'password', TEST_REALM)
         await page.goto(`/${TEST_REALM}/user/points`)
 
-        // Apply a filter first
-        await page.locator(SELECTORS.pointsUser.filterType).click()
-        await page.getByRole('option', { name: 'Recharge' }).click()
+        // Apply a filter first. The type dropdown's open toggle can be swallowed
+        // by a concurrent re-render (menu opens without items); retry the
+        // open-and-pick block as a whole until the option is clickable.
+        await expect(async () => {
+          await page.locator(SELECTORS.pointsUser.filterType).click()
+          await page.getByRole('option', { name: 'Recharge' }).click({ timeout: 3000 })
+        }).toPass({ timeout: 20000 })
         await page.locator(SELECTORS.pointsUser.applyFiltersButton).click()
         // Wait for the filter query to settle before proceeding: the Apply
         // submit sets the transactions query into a loading state, during which

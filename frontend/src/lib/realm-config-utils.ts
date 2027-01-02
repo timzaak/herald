@@ -133,7 +133,9 @@ export function parseEmailConfig(configs: RealmConfigResponse[]): EmailConfigFor
 
 /**
  * Secret fields (resendApiKey, smtpPassword) are only included when changed
- * (i.e. differing from the masked placeholder).
+ * (i.e. differing from the masked placeholder). Rows whose value is empty are
+ * omitted entirely: the batch upsert rejects empty `config_value` (#17), and a
+ * realm configuring Resend first has no SMTP fields to send.
  */
 export function buildEmailConfigRequest(config: EmailConfigForm) {
   const entries: {
@@ -151,7 +153,7 @@ export function buildEmailConfigRequest(config: EmailConfigForm) {
       configValue: config.smtpEncryption,
       isSecret: false,
     },
-  ]
+  ].filter((entry) => entry.configValue !== '')
 
   if (config.resendApiKey && config.resendApiKey !== MASKED_SECRET) {
     entries.push({
@@ -202,6 +204,8 @@ export function parseSmsConfig(configs: RealmConfigResponse[]): SmsConfigForm {
 /**
  * Secret fields only included when newly entered — the masked placeholder
  * never round-trips, so unchanged credentials are preserved server-side.
+ * Rows whose value is empty are omitted: the batch upsert rejects empty
+ * `config_value` (#17), and the unselected provider's fields are all empty.
  */
 export function buildSmsConfigRequest(config: SmsConfigForm): UpsertRealmConfigRequest[] {
   const entries: {
@@ -232,7 +236,7 @@ export function buildSmsConfigRequest(config: SmsConfigForm): UpsertRealmConfigR
       configValue: config.twilioContentSid ?? '',
       isSecret: false,
     },
-  ]
+  ].filter((entry) => entry.configValue !== '')
 
   if (config.aliyunAccessKeySecret && config.aliyunAccessKeySecret !== MASKED_SECRET) {
     entries.push({

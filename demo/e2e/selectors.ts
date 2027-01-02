@@ -329,6 +329,7 @@ export const SELECTORS = {
     iconUrlInput: '[data-testid="icon-url-input"]',
     cancelButton: '[data-testid="cancel-button"]',
     submitButton: '[data-testid="submit-button"]',
+    secretResultDialog: '[data-testid="client-app-secret-dialog"]',
   },
 
   apiKeys: {
