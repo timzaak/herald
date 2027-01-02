@@ -44,35 +44,50 @@ export async function setupWechatPayRealm(
   }
   await loginPage.loginAsAdmin(admin.email, admin.password, realmId)
   const apiContext = await createBearerApiContext(loginPage.getAccessToken())
-  await ensureDemoUser(apiContext)
-  await seedWechatConfig(apiContext, realmId, {
-    appId: 'wx-demo-appid-001',
-    mchId: '1900000109',
-    privateKeyPem: material.merchantPrivateKeyPem,
-    serialNo: 'DEMO-MCH-SERIAL-0001',
-    apiV3Key: material.apiV3Key,
-    notifyUrl: `https://demo.invalid/api/third/pay/${realmId}/wechat/webhooks`,
-    platformPublicKeyPem: material.platform.publicKeyPem,
-    baseUrl: mock.url,
-  })
-  await apiContext.dispose()
+  let provisioned = false
+  try {
+    await ensureDemoUser(apiContext)
+    await seedWechatConfig(apiContext, realmId, {
+      appId: 'wx-demo-appid-001',
+      mchId: '1900000109',
+      privateKeyPem: material.merchantPrivateKeyPem,
+      serialNo: 'DEMO-MCH-SERIAL-0001',
+      apiV3Key: material.apiV3Key,
+      notifyUrl: `https://demo.invalid/api/third/pay/${realmId}/wechat/webhooks`,
+      platformPublicKeyPem: material.platform.publicKeyPem,
+      baseUrl: mock.url,
+    })
+    provisioned = true
+  } finally {
+    // A failed run must not leak the API context nor leave the mock's port
+    // bound; the specs keep the mock only after successful provisioning.
+    await apiContext.dispose()
+    if (!provisioned) await mock.close()
+  }
 
   return { mock, material, demoUser: { email: DEMO_USER_EMAIL, password: DEMO_USER_PASSWORD } }
 }
 
 async function ensureDemoUser(api: APIRequestContext): Promise<void> {
   const baseUrl = process.env.BASE_URL || 'http://localhost:3000'
-  const listed = await api.get(`${baseUrl}/api/users?email=${encodeURIComponent(DEMO_USER_EMAIL)}`)
-  if (!listed.ok()) {
-    throw new Error(
-      `[wechat-demo-setup] demo user lookup failed: ${listed.status()} ${await listed.text().catch(() => '')}`,
+  // The email filter is partial-match and the list is paged: only an exact
+  // hit may skip creation — a same-page partial match is another account.
+  for (let pageIndex = 0; ; pageIndex++) {
+    const listed = await api.get(
+      `${baseUrl}/api/users?email=${encodeURIComponent(DEMO_USER_EMAIL)}&page=${pageIndex}&pageSize=50`,
     )
+    if (!listed.ok()) {
+      throw new Error(
+        `[wechat-demo-setup] demo user lookup failed: ${listed.status()} ${await listed.text().catch(() => '')}`,
+      )
+    }
+    const body = (await listed.json()) as
+      | Array<{ email?: string }>
+      | { items?: Array<{ email?: string }>; data?: Array<{ email?: string }>; users?: Array<{ email?: string }> }
+    const rows = Array.isArray(body) ? body : (body.items ?? body.data ?? body.users ?? [])
+    if (rows.some((row) => row.email === DEMO_USER_EMAIL)) return
+    if (rows.length === 0) break
   }
-  const body = (await listed.json()) as
-    | unknown[]
-    | { data?: unknown[]; items?: unknown[]; users?: unknown[] }
-  const rows: unknown[] = Array.isArray(body) ? body : (body.data ?? body.items ?? body.users ?? [])
-  if (rows.length > 0) return
 
   const created = await api.post(`${baseUrl}/api/users`, {
     data: { email: DEMO_USER_EMAIL, password: DEMO_USER_PASSWORD, roleIds: [] },

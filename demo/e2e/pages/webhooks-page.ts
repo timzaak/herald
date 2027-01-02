@@ -287,32 +287,37 @@ export class WebhooksPage extends BasePage {
     const button = row.locator(
       status === 'disabled' ? SELECTORS.webhooks.disableButton : SELECTORS.webhooks.enableButton
     )
-    // Register the waiter before any click: the status POST can complete before
-    // an awaited click returns, and a late listener misses the response.
-    const statusPost = this.page.waitForResponse(
-      (resp) =>
-        /\/api\/webhooks\/[^/]+\/status$/.test(new URL(resp.url()).pathname) &&
-        resp.request().method() === 'POST',
-      { timeout: 10000 },
-    )
-    // Disabling a live subscription asks for confirmation before the status
-    // POST fires; enabling runs directly. Confirm the dialog when present.
-    if (status === 'disabled') {
-      await this.smartClick(button)
-      const dialogShown = await this.page
-        .locator('[data-testid="disable-webhook-dialog"]')
-        .waitFor({ state: 'visible', timeout: 5000 })
-        .then(() => true)
-        .catch(() => false)
-      if (dialogShown) {
-        await this.smartClick(
-          this.page.locator('[data-testid="confirm-disable-webhook-button"]')
-        )
-      }
-    } else {
-      await this.smartClick(button)
-    }
-    const response = await statusPost
+    // Register the waiter before any click and race it with the click flow:
+    // the status POST can complete before an awaited click returns, and a
+    // Promise.all ensures the waiter's rejection is handled even if a click
+    // fails first.
+    const [response] = await Promise.all([
+      this.page.waitForResponse(
+        (resp) =>
+          /\/api\/webhooks\/[^/]+\/status$/.test(new URL(resp.url()).pathname) &&
+          resp.request().method() === 'POST',
+        { timeout: 10000 },
+      ),
+      (async () => {
+        // Disabling a live subscription asks for confirmation before the
+        // status POST fires; enabling runs directly. Confirm when present.
+        if (status === 'disabled') {
+          await this.smartClick(button)
+          const dialogShown = await this.page
+            .locator('[data-testid="disable-webhook-dialog"]')
+            .waitFor({ state: 'visible', timeout: 5000 })
+            .then(() => true)
+            .catch(() => false)
+          if (dialogShown) {
+            await this.smartClick(
+              this.page.locator('[data-testid="confirm-disable-webhook-button"]')
+            )
+          }
+        } else {
+          await this.smartClick(button)
+        }
+      })(),
+    ] as const)
     expect(
       response.ok(),
       `Subscription status write rejected: POST ${response.url()}`
