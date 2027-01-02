@@ -486,12 +486,16 @@ test.describe('[Realm Admin] White-label 配置综合演示测试', () => {
 
     await test.step('场景2 [US-WL-003]: 低对比度主色按配置应用于终端用户页面', async () => {
       await openPublicLoginPage(page, realmId)
-      // 低对比度主色仍按配置渲染（#ffff00）。
-      const primary = await getAuthAccentPrimary(page)
-      const normalized = primary.toLowerCase().replace(/\s+/g, '')
-      const matchesHex = normalized.includes('#ffff00')
-      const matchesRgb = normalized.includes('rgb(255,255,0)')
-      expect(matchesHex || matchesRgb).toBeTruthy()
+      // 低对比度主色仍按配置渲染（#ffff00）。The brand wrapper renders before
+      // the public white-label query applies the accent inline style, so poll
+      // until the CSS var carries the published value instead of reading once.
+      await expect
+        .poll(async () => {
+          const primary = await getAuthAccentPrimary(page)
+          const normalized = primary.toLowerCase().replace(/\s+/g, '')
+          return normalized.includes('#ffff00') || normalized.includes('rgb(255,255,0)')
+        }, { timeout: 10000 })
+        .toBe(true)
       demoLogger.testCode.log('低对比度主色已按配置应用于登录页')
     })
 

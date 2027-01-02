@@ -62,6 +62,8 @@ import {
   buildEmailConfigRequest,
   parseSmsConfig,
   buildSmsConfigRequest,
+  clearedEmailConfigKeys,
+  clearedSmsConfigKeys,
   parseLdapConfig,
   buildLdapConfigRequest,
   normalizeWhiteLabelConfig,
@@ -743,9 +745,42 @@ export function SettingsPage() {
       .catch(() => {})
   }
 
+  // Cleared saved rows are deleted before the upsert (Reply-To precedent):
+  // the batch upsert rejects empty `config_value` (#17), and skipping the row
+  // would silently keep the stored value under a success toast. 404 = the row
+  // is already gone; any other failure stops the save.
+  async function deleteClearedConfigRows(
+    configType: 'email' | 'sms',
+    configKeys: string[]
+  ): Promise<boolean> {
+    let allCleared = true
+    for (const configKey of configKeys) {
+      const result = await deleteRealmConfig({ path: { configType, configKey } })
+      if (result.error && result.response?.status !== 404) {
+        toast.error(resolveConfigSaveError(result.error))
+        allCleared = false
+        break
+      }
+    }
+    // Refresh even on failure: deletes before the failing one already landed.
+    if (configKeys.length > 0) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.realmConfigs(realmId) })
+    }
+    return allCleared
+  }
+
   async function saveEmailConfig(config: EmailConfigForm) {
     if (!ensureConfigUpdateAllowed()) return
 
+    const cleared = await deleteClearedConfigRows(
+      'email',
+      clearedEmailConfigKeys(config, emailConfig)
+    )
+    if (!cleared) {
+      // Stored rows may differ from the form even though the upsert was skipped.
+      queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
+      return
+    }
     await mutation.mutateAsync(buildEmailConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.emailStatus(realmId) })
   }
@@ -755,6 +790,11 @@ export function SettingsPage() {
 
     // The shared generic `mutation` invalidates `realmConfigs`; the status
     // badge + switch gate additionally need `smsStatus` (email precedent).
+    const cleared = await deleteClearedConfigRows('sms', clearedSmsConfigKeys(config, smsConfig))
+    if (!cleared) {
+      queryClient.invalidateQueries({ queryKey: queryKeys.smsStatus(realmId) })
+      return
+    }
     await mutation.mutateAsync(buildSmsConfigRequest(config)).catch(() => {})
     queryClient.invalidateQueries({ queryKey: queryKeys.smsStatus(realmId) })
   }

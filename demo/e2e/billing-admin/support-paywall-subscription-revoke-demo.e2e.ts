@@ -125,10 +125,19 @@ test.beforeAll(async ({ browser }) => {
       ? 'one_time'
       : 'recurring'
 
-    const mappingId = await resolveMappingId(apiContext, TEST_REALM, priceKey)
+    const { mappingId, grantedRoleIds } = await resolveMappingGrantState(
+      apiContext,
+      TEST_REALM,
+      priceKey,
+    )
 
-    await mappingsPage.selectGrantedRoles(priceKey, [roleId])
-    await mappingsPage.saveChanges()
+    // Idempotent setup on API-persisted grantedRoleIds — NOT UI chips: loading
+    // badges can't tell "not granted" from "not yet loaded", and re-selecting a
+    // granted role no-ops, hanging saveChanges() on the disabled save button.
+    if (!grantedRoleIds.includes(roleId)) {
+      await mappingsPage.selectGrantedRoles(priceKey, [roleId])
+      await mappingsPage.saveChanges()
+    }
 
     const userId = await resolveUserIdByEmail(apiContext, TEST_REALM, REGULAR_USER_EMAIL)
     if (!userId) {
@@ -666,16 +675,20 @@ async function resolveClientAppId(
   return hit.id
 }
 
-async function resolveMappingId(
+// Mapping id + granted-role state from one lookup. grantedRoleIds is always
+// serialized top-level (empty array when ungranted) on both the direct GET and
+// the list fallback (EntitlementMappingResponse, backend/api-billing types.rs).
+async function resolveMappingGrantState(
   request: APIRequestContext,
   realmId: string,
   priceKey: string,
-): Promise<string> {
+): Promise<{ mappingId: string; grantedRoleIds: string[] }> {
   const direct = await request.get(
     `${backendBaseUrl()}/api/bill/entitlement-mappings/${priceKey}`,
   )
   if (direct.ok()) {
-    return priceKey
+    const body = (await direct.json()) as { grantedRoleIds?: string[] }
+    return { mappingId: priceKey, grantedRoleIds: body.grantedRoleIds ?? [] }
   }
   if (![400, 404].includes(direct.status())) {
     throw new Error(
@@ -695,6 +708,7 @@ async function resolveMappingId(
     external_price_id?: string | null
     externalProductId?: string
     external_product_id?: string
+    grantedRoleIds?: string[]
   }[] = Array.isArray(body) ? body : body.items ?? []
   const hit = items.find(
     (m) =>
@@ -707,7 +721,7 @@ async function resolveMappingId(
   if (!hit) {
     throw new Error(`mapping ${priceKey} not found in ${realmId}`)
   }
-  return hit.id
+  return { mappingId: hit.id, grantedRoleIds: hit.grantedRoleIds ?? [] }
 }
 
 async function resolveUserIdByEmail(

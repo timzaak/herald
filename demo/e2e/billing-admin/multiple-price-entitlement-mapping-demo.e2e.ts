@@ -154,23 +154,51 @@ test.describe('[Billing Admin] 多价格 Entitlement 映射同步与配置 (US-E
       await expect(mappingsPage.getSharedKeyChip(providerOwnedKey)).toBeVisible()
     })
 
-    await test.step('When: 用 PointDistributionRuleEditor 配置月/年规则', async () => {
-      await mappingsPage.configureFixedPointRule(
-        STRIPE_PRO_MONTHLY_PRICE_ID,
-        STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_MONTHLY_PRICE_ID],
+    // Idempotent-setup probe on API-persisted rule state, NOT the UI form: on
+    // already-saved amounts configureFixedPointRule is a no-op, the save button
+    // stays disabled, and saveChangesAwaitBatchPut times out with no batch PUT.
+    const apiContext = await createBearerApiContext(loginPage.getAccessToken())
+    let alreadyConfigured: boolean
+    try {
+      alreadyConfigured = await isFixedRuleStatePersisted(apiContext, demoLogger, [
+        {
+          priceKey: STRIPE_PRO_MONTHLY_PRICE_ID,
+          targetAmount: STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_MONTHLY_PRICE_ID],
+        },
+        {
+          priceKey: STRIPE_PRO_ANNUAL_PRICE_ID,
+          targetAmount: STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_ANNUAL_PRICE_ID],
+        },
+      ])
+    } finally {
+      await apiContext.dispose()
+    }
+    if (alreadyConfigured) {
+      await demoLogger.testCode.log(
+        'S2 target fixed-rule amounts already persisted for monthly+annual; ' +
+          'skipping configure+save round-trip and verifying persistence directly',
       )
-      await mappingsPage.configureFixedPointRule(
-        STRIPE_PRO_ANNUAL_PRICE_ID,
-        STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_ANNUAL_PRICE_ID],
-      )
-    })
+    }
 
-    await test.step('When: 保存批次', async () => {
-      await expect(mappingsPage.saveMappingButton).toBeVisible()
-      const saveResponse = await mappingsPage.saveChangesAwaitBatchPut()
-      await demoLogger.testCode.log(`Batch PUT responded ${saveResponse.status()}`)
-      expect([200, 201]).toContain(saveResponse.status())
-    })
+    if (!alreadyConfigured) {
+      await test.step('When: 用 PointDistributionRuleEditor 配置月/年规则', async () => {
+        await mappingsPage.configureFixedPointRule(
+          STRIPE_PRO_MONTHLY_PRICE_ID,
+          STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_MONTHLY_PRICE_ID],
+        )
+        await mappingsPage.configureFixedPointRule(
+          STRIPE_PRO_ANNUAL_PRICE_ID,
+          STRIPE_MULTI_PRO_POINTS_STRATEGY[STRIPE_PRO_ANNUAL_PRICE_ID],
+        )
+      })
+
+      await test.step('When: 保存批次', async () => {
+        await expect(mappingsPage.saveMappingButton).toBeVisible()
+        const saveResponse = await mappingsPage.saveChangesAwaitBatchPut()
+        await demoLogger.testCode.log(`Batch PUT responded ${saveResponse.status()}`)
+        expect([200, 201]).toContain(saveResponse.status())
+      })
+    }
 
     await test.step('Then: reload 后规则金额与只读共享 key 均持久', async () => {
       await page.reload()
@@ -411,6 +439,76 @@ async function fetchMappingsList(
   }
   await demoLogger.testCode.log(`Fetched ${items.length} entitlement mappings`)
   return items as MappingRecord[]
+}
+
+interface FixedRuleTarget {
+  priceKey: string
+  targetAmount: number
+}
+
+// PointDistributionRuleResponse subset (camelCase); pointsAmount absent when unset
+interface FixedRuleRecord {
+  grantMode?: string
+  pointsAmount?: number | null
+  enabled?: boolean
+}
+
+/**
+ * True only when EVERY target persists exactly what S2's configure+save would
+ * produce — partial state must still run the UI flow. Unresolvable on both
+ * lookup paths = unconfigured; any other non-2xx is a test failure.
+ */
+async function isFixedRuleStatePersisted(
+  apiContext: APIRequestContext,
+  demoLogger: UnifiedLogger,
+  targets: FixedRuleTarget[],
+): Promise<boolean> {
+  for (const target of targets) {
+    let pointRules: FixedRuleRecord[] | undefined
+    const direct = await apiContext.get(
+      `${BASE_URL}/api/bill/entitlement-mappings/${target.priceKey}`,
+    )
+    if ([400, 404].includes(direct.status())) {
+      // Path param parses as UUID — Stripe price ids (price_...) never hit it. Resolve by
+      // external_price_id through the list handler instead (same response shape per item).
+      await demoLogger.testCode.log(
+        `Direct GET mapping ${target.priceKey} returned ${direct.status()}; resolving via mappings list`,
+      )
+      const items = await fetchMappingsList(apiContext, demoLogger)
+      const hit = items.find(
+        (item) =>
+          item.externalPriceId === target.priceKey ||
+          (item as { external_price_id?: string }).external_price_id === target.priceKey,
+      )
+      if (!hit) {
+        await demoLogger.testCode.log(
+          `Mapping ${target.priceKey} not found in mappings list; treating as unconfigured`,
+        )
+        return false
+      }
+      pointRules = (hit as { pointRules?: FixedRuleRecord[] }).pointRules
+    } else if (!direct.ok()) {
+      const body = await direct.text().catch(() => '<unreadable body>')
+      throw new Error(
+        `GET entitlement-mappings/${target.priceKey} failed ${direct.status()}: ${body}`,
+      )
+    } else {
+      pointRules = ((await direct.json()) as { pointRules?: FixedRuleRecord[] }).pointRules
+    }
+
+    const firstEnabledFixed = (pointRules ?? []).filter(
+      (rule) => rule.enabled === true && rule.grantMode === 'fixed',
+    )[0]
+    if (!firstEnabledFixed || firstEnabledFixed.pointsAmount !== target.targetAmount) {
+      await demoLogger.testCode.log(
+        `Mapping ${target.priceKey} first enabled fixed rule amount ` +
+          `${firstEnabledFixed ? String(firstEnabledFixed.pointsAmount) : 'none'} ` +
+          `!= target ${target.targetAmount}; original configure+save flow will run`,
+      )
+      return false
+    }
+  }
+  return true
 }
 
 async function findSinglePriceProductId(

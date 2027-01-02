@@ -8,6 +8,7 @@ import {
   createInvoice,
   issueInvoice,
 } from './helpers/invoice-helpers'
+import { futureDueDate } from '../helpers/billing/invoice-due-date-helpers'
 import {
   closeInvoiceDetailDialog,
   createAndPayManualInvoice,
@@ -58,7 +59,7 @@ test.describe('[Billing Admin] Manual Credit Note Refund Demo Tests', () => {
         billingEmail: 'manual-refund-demo@example.com',
         sellerName: 'Herald Demo',
         lineItems: [{ name: 'Service', quantity: '1', unitPrice: 10000 }],
-        dueDate: '2026-12-31',
+        dueDate: futureDueDate(),
       })
       invoiceId = getInvoiceIdByNumber(DEMO_ADMIN.realmId, invoiceNumber)
       console.log(`[Test] Paid manual invoice created: ${invoiceNumber} (${invoiceId})`)
@@ -132,7 +133,7 @@ test.describe('[Billing Admin] Manual Credit Note Refund Demo Tests', () => {
         billingEmail: 'over-refund-validation@example.com',
         sellerName: 'Herald Demo',
         lineItems: [{ name: 'Service', quantity: '1', unitPrice: 5000 }],
-        dueDate: '2026-12-31',
+        dueDate: futureDueDate(),
       })
     })
 
@@ -177,7 +178,7 @@ test.describe('[Billing Admin] Manual Credit Note Refund Demo Tests', () => {
         billingEmail: 'unpaid-refund-button-check@example.com',
         sellerName: 'Herald Demo',
         lineItems: [{ name: 'Service', quantity: '1', unitPrice: 3000 }],
-        dueDate: '2026-12-31',
+        dueDate: futureDueDate(),
       })
       await issueInvoice(page, invoiceNumber)
     })

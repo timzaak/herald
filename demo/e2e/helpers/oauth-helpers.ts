@@ -4,6 +4,7 @@
 import { type APIRequestContext, type Page, type Response, type Route, expect } from '@playwright/test'
 import * as crypto from 'node:crypto'
 import { BASE_URL } from './environment-setup'
+import { SELECTORS } from '../selectors'
 
 export { BASE_URL }
 
@@ -231,6 +232,91 @@ export function isLoginApiResponse(resp: Response): boolean {
   return resp.url().includes('/api/auth/') && resp.url().includes('/login') && resp.request().method() === 'POST'
 }
 
+/**
+ * Completes the deferred-consent leg and returns the final callback URL carrying
+ * code=. consent_required=false auto-approves without a click; the code first
+ * appears in the approve decision's redirect_to. Needs blockExternalCallback.
+ */
+export async function completeConsentLoginAndGetRedirect(
+  page: Page,
+  redirectTo: string,
+): Promise<string> {
+  // Consent continuation URLs are /{realmId}/auth/consent?... — the realm scopes the probe.
+  const redirectUrl = new URL(redirectTo)
+  expect(redirectUrl.pathname).toContain('/auth/consent')
+  const realmId = redirectUrl.pathname.split('/')[1]
+  expect(realmId, 'consent URL must carry the realm path segment').toBeTruthy()
+
+  let capturedProbe: { consent_required?: boolean } | undefined
+  let capturedDecision: { redirect_to?: string } | undefined
+  // Pathname predicate avoids query-string mismatch from glob matching.
+  const consentRoutePredicate = (url: URL) => url.pathname === `/api/oauth/${realmId}/consent`
+  await page.route(consentRoutePredicate, async (route) => {
+    const response = await route.fetch()
+    const body = await response.text()
+    try {
+      const parsed = JSON.parse(body)
+      if (route.request().method() === 'GET') {
+        capturedProbe = parsed
+      } else {
+        capturedDecision = parsed
+      }
+    } catch {
+      /* not JSON */
+    }
+    await route.fulfill({ response, body })
+  })
+
+  try {
+    const consentCard = page.locator(SELECTORS.oauthConsent.card)
+    const authorizeButton = page.locator(SELECTORS.oauthConsent.authorizeButton)
+    // Exit only on decidable signals: the card wrapper alone renders pre-probe
+    // and for remembered grants, but an ENABLED authorize button appears only
+    // after the probe lands and when manual approval is actually required.
+    await expect
+      .poll(
+        async () =>
+          capturedProbe !== undefined ||
+          capturedDecision !== undefined ||
+          page.url().includes('code=') ||
+          ((await authorizeButton.isVisible()) && (await authorizeButton.isEnabled())),
+        { timeout: 15000 },
+      )
+      .toBe(true)
+
+    // A captured probe decides; the button fallback covers a probe that beat
+    // the route install. The button is absent from the navigated-away callback
+    // page, where isEnabled() would throw — isVisible() gates it.
+    const consentShown =
+      capturedProbe?.consent_required === true ||
+      (capturedProbe === undefined &&
+        capturedDecision === undefined &&
+        !page.url().includes('code=') &&
+        (await authorizeButton.isVisible()) &&
+        (await authorizeButton.isEnabled()))
+    if (consentShown) {
+      await expect(consentCard).toBeVisible({ timeout: 10000 })
+      await authorizeButton.click()
+    }
+
+    // The capture route installs only after the login response, so a remembered grant's
+    // auto-approve can complete before capture — the blocked callback URL
+    // (blockExternalCallback) still carries the code; prefer the captured decision.
+    await expect
+      .poll(
+        () =>
+          capturedDecision?.redirect_to ?? (page.url().includes('code=') ? page.url() : ''),
+        { timeout: 15000 },
+      )
+      .not.toBe('')
+    const finalRedirect: string = capturedDecision?.redirect_to ?? page.url()
+    expect(finalRedirect).toContain('code=')
+    return finalRedirect
+  } finally {
+    await page.unroute(consentRoutePredicate).catch(() => undefined)
+  }
+}
+
 // extraAuthorizeParams carries the MCP client's resource/scope when targeting the built-in herald-mcp client.
 export async function completeOAuthLoginAndGetAuthCode(
   page: Page,
@@ -292,10 +378,18 @@ export async function completeOAuthLoginAndGetAuthCode(
   expect(capturedLoginBody).toBeTruthy()
 
   const redirectTo: string = capturedLoginBody!.redirectTo
-  expect(redirectTo).toContain('code=')
 
-  const authCode = new URL(redirectTo).searchParams.get('code')!
+  // Remembered-grant path (pre-deferred-consent contract): the login redirectTo already
+  // carries the code — no consent round-trip needed.
+  const directCode = new URL(redirectTo).searchParams.get('code')
+  if (directCode) {
+    return { authCode: directCode, pkce }
+  }
+
+  // Deferred-consent path: the login page navigated to the consent URL itself; complete
+  // the consent leg and take the code from the final callback URL.
+  const finalRedirect = await completeConsentLoginAndGetRedirect(page, redirectTo)
+  const authCode = new URL(finalRedirect).searchParams.get('code')!
   expect(authCode).toBeTruthy()
-
   return { authCode, pkce }
 }

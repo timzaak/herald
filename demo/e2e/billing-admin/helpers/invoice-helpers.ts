@@ -117,19 +117,30 @@ export async function createInvoice(
 
   await page.getByTestId('invoice-due-date').fill(data.dueDate)
 
+  // Register before submit: take the invoice number from the create API response. Extracting it
+  // from the table races the list refresh and can match stale rows left by earlier failed runs.
+  // The exact-path match excludes action sub-paths such as /issue and /mark-paid.
+  const createResponsePromise = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'POST' && response.url().endsWith('/api/bill/invoices'),
+    { timeout: 10000 },
+  )
+
   await page.getByTestId('invoice-form-submit-button').click()
+
+  const createResponse = await createResponsePromise
+  if (!createResponse.ok()) {
+    throw new Error(`Invoice creation failed with status ${createResponse.status()}`)
+  }
+  const body = (await createResponse.json()) as { invoiceNumber?: string }
+  if (!body.invoiceNumber) {
+    throw new Error(`Create invoice response is missing invoiceNumber: ${JSON.stringify(body)}`)
+  }
 
   await page.waitForURL(`**/manage/billing/invoices`, { timeout: 10000 })
   await expect(page.getByTestId('invoice-admin-page')).toBeVisible({ timeout: 10000 })
 
-  // New invoices are always Draft; the status filter avoids matching stale rows from previous failed runs.
-  const row = page.locator('tr').filter({ hasText: data.billingName }).filter({ hasText: 'Draft' }).first()
-  await expect(row).toBeVisible({ timeout: 10000 })
-  const invoiceNumber = await row.locator('td').nth(1).textContent()
-  if (!invoiceNumber) {
-    throw new Error('Could not extract invoice number from table')
-  }
-  return invoiceNumber.trim()
+  return body.invoiceNumber
 }
 
 export async function editInvoice(

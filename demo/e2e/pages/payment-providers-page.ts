@@ -148,6 +148,10 @@ export class PaymentProvidersPage extends BasePage {
       await this.fillField(this.page.getByTestId('apple-private-key-p8-input'), fields.privateKeyP8)
     }
 
+    if (fields.appAppleId) {
+      await this.fillField(this.page.getByTestId('apple-app-id-input'), fields.appAppleId)
+    }
+
     await this.selectAppleEnvironment(fields.environment)
 
     await this.page.getByTestId('apple-config-page-submit-button').click()
@@ -217,6 +221,8 @@ export interface AppleFields {
   /** .p8 private key (PEM): required on create, leave empty to keep on edit */
   privateKeyP8: string
   environment: 'production' | 'sandbox'
+  /** App Apple ID: schema-required for production; the backend rejects an empty non-secret row, so always resend it on edit */
+  appAppleId?: string
 }
 
 export interface GoogleFields {

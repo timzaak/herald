@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, type APIRequestContext } from '@playwright/test'
 import { generatePKCEPair, oauthAuthorize, oauthTokenExchange } from '../helpers/oauth-helpers'
 import { BASE_URL } from '../helpers/environment-setup'
+import { SELECTORS } from '../selectors'
 import { BACKEND_BASE_URL } from '../helpers/ext-api-helper'
 import { BasePage } from './base-page'
 
@@ -58,7 +59,42 @@ export class EnterpriseLoginPage extends BasePage {
     await expect(heading).toBeInViewport()
     await checkEnterprisePanel(this.page, 'login')
     return async () => {
-      await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'))
+      // Deferred OAuth consent: a first-time login stops on the consent page
+      // for manual approval; a remembered grant visits it but auto-approves.
+      const landedOnConsent = await this.page
+        .waitForURL(
+          (url) => url.href.startsWith(redirectUri + '?') || url.pathname.includes('/auth/consent'),
+          { timeout: 15000 },
+        )
+        .then(() => this.page.url().includes('/auth/consent'))
+        .catch(() => false)
+      if (landedOnConsent) {
+        // Click only when manual approval is really pending: the card wrapper
+        // renders for remembered grants too, and their auto-approve keeps the
+        // authorize button disabled until the callback navigation completes.
+        const authorizeButton = this.page.locator(SELECTORS.oauthConsent.authorizeButton)
+        const needsApproval = await authorizeButton
+          .waitFor({ state: 'visible', timeout: 3000 })
+          .then(() =>
+            expect
+              .poll(
+                // URL first: isEnabled() throws when the button is gone from
+                // the navigated-away callback page.
+                async () =>
+                  this.page.url().includes('code=') || (await authorizeButton.isEnabled()),
+                { timeout: 5000 },
+              )
+              .toBe(true),
+          )
+          .then(() => !this.page.url().includes('code='))
+          .catch(() => false)
+        if (needsApproval) {
+          await authorizeButton.click()
+        }
+      }
+      await expect(this.page).toHaveURL((url) => url.href.startsWith(redirectUri + '?'), {
+        timeout: 15000,
+      })
       const result = new URL(this.page.url()).searchParams
       expect(result.get('state')).toBe(params.state)
       const token = await oauthTokenExchange(BASE_URL, 'admin', {
@@ -129,6 +165,10 @@ export class EnterpriseLoginPage extends BasePage {
   async proveAccount(password: string) {
     const original = this.page.getByLabel('Password', { exact: true })
     await expect(original).toBeVisible()
+    // The challenge form re-renders while its pending-status query settles; a
+    // keystroke into the pre-settle input is lost with the replaced DOM. Drain
+    // the query round-trips before interacting with the form.
+    await this.page.waitForLoadState('networkidle')
     await original.fill('not-the-password')
     await original.press('Enter')
     await expect(this.page.getByRole('alert')).toContainText('Verification failed')

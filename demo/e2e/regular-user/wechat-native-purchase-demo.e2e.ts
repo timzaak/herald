@@ -39,10 +39,13 @@ test.describe('[Regular User] wechat-support — Native QR purchase + WeChat cal
       await demoLogger.testCode.log(`WeChat demo env seeded (mock ${env.mock.url})`)
     }
 
+    // Dedicated permission-free purchaser (see wechat-demo-setup): the shared
+    // seed user's landing depends on sibling-spec role grants; this account
+    // deterministically lands on the profile route asserted below.
     await loginWithCredentials(page, {
       realmId: REALM_ID,
-      email: USER_EMAIL,
-      password: TEST_DATA.CREDENTIALS.DEFAULT_PASSWORD,
+      email: env!.demoUser.email,
+      password: env!.demoUser.password,
     })
     // Regular users land on the session-scoped profile route post-login.
     await page.waitForURL('**/user/profile**')

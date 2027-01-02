@@ -73,6 +73,12 @@ export class AdminLegalHelper extends BasePage {
     )
     const publishButton = card.locator(SELECTORS.legalConsent.legalPublishButton(agreementType))
     await this.smartClick(publishButton)
+    // Publishing mints an immutable version and forces tenant re-consent, so
+    // the UI gates the POST behind a confirm dialog (portaled to the page
+    // root, outside the card) — approve it to proceed.
+    await this.smartClick(
+      this.page.locator(`[data-testid="legal-publish-confirm-${agreementType}"]`)
+    )
     const publishResponse = await publishResponsePromise
     expect(publishResponse.ok()).toBe(true)
 
@@ -109,6 +115,9 @@ export class AdminLegalHelper extends BasePage {
     expect((await save).ok()).toBe(true)
     const publish = this.page.waitForResponse(response => response.url().includes(`/agreements/${agreementType}/publish`) && response.request().method() === 'POST')
     await this.smartClick(card.locator(SELECTORS.legalConsent.legalPublishButton(agreementType)))
+    await this.smartClick(
+      this.page.locator(`[data-testid="legal-publish-confirm-${agreementType}"]`)
+    )
     expect((await publish).ok()).toBe(true)
     await expect(card.locator(SELECTORS.legalConsent.legalModeBadge('link'))).toBeVisible()
   }

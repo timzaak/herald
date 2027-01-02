@@ -4,7 +4,9 @@
 // client-scoped keys (backend/api-auth/src/sms_otp.rs, user_phone.rs) and the camelCase
 // `ScopedSmsOtp` payload (backend/api-base/src/application/http/auth/util.rs). Drift breaks the demo.
 
-import { createHash } from 'node:crypto'
+import { createHash, createHmac } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import Redis from 'ioredis'
 import { toE164 } from './phone-format'
 
@@ -79,8 +81,10 @@ function scopedRecord(
   ttlSecs: number
 ): ScopedSmsOtp {
   return {
-    // Production stores the sha256 DIGEST (verify hashes and compares digests).
-    code: createHash('sha256').update(code).digest('hex'),
+    // Production stores a keyed digest: claim paths hash the submitted code with
+    // HMAC-SHA256(pepper, code) where pepper = HMAC(jwt.secret,
+    // "herald-verification-code-pepper-v1") (backend/domain code_digest.rs).
+    code: verificationCodeDigest(code),
     realmId,
     clientId,
     userId,
@@ -90,6 +94,20 @@ function scopedRecord(
     maxAttempts: SMS_OTP_MAX_ATTEMPTS,
     expiresAtMs: Date.now() + ttlSecs * 1000,
   }
+}
+
+/**
+ * Mirrors backend `hash_verification_code`: the demo backend derives the pepper
+ * from the committed demo JWT secret, so read it from the same config file
+ * instead of duplicating the value (drift breaks the digest silently).
+ */
+function verificationCodeDigest(code: string): string {
+  const tomlPath = fileURLToPath(new URL('../../../../backend/config/demo.toml', import.meta.url))
+  const match = readFileSync(tomlPath, 'utf-8').match(/\[jwt\][^\[]*?secret\s*=\s*"([^"]+)"/s)
+  const jwtSecret = match?.[1]
+  if (!jwtSecret) throw new Error(`[SmsOtp Redis Helper] jwt secret not found in ${tomlPath}`)
+  const pepper = createHmac('sha256', jwtSecret).update('herald-verification-code-pepper-v1').digest()
+  return createHmac('sha256', pepper).update(code).digest('hex')
 }
 
 async function readCodeAtKey(key: string): Promise<string | null> {

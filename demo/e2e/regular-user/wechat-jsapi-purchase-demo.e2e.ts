@@ -43,12 +43,14 @@ test.describe('[Regular User] wechat-support — in-WeChat JSAPI purchase', () =
       await demoLogger.testCode.log(`WeChat demo env seeded (mock ${env.mock.url})`)
     }
 
+    // Dedicated permission-free purchaser (see wechat-demo-setup): the shared
+    // seed user's landing varies with sibling-spec role grants. No strict
+    // landing assertion regardless; every scenario navigates explicitly.
     await loginWithCredentials(page, {
       realmId: REALM_ID,
-      email: USER_EMAIL,
-      password: TEST_DATA.CREDENTIALS.DEFAULT_PASSWORD,
+      email: env!.demoUser.email,
+      password: env!.demoUser.password,
     })
-    await page.waitForURL('**/user/profile**')
     await demoLogger.testCode.log('Regular user logged in (WeChat UA)')
   })
 

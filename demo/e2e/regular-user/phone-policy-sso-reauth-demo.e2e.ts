@@ -99,10 +99,12 @@ async function loginViaSmsOtp(
   await expect(page).toHaveURL(new RegExp(`/${REALM_ID}/user/profile(?:\\?|$)`))
 }
 
-function collectStatuses(page: Page, pathname: string): number[] {
+function collectStatuses(page: Page, pathname: string, pagePathPrefix?: string): number[] {
   const statuses: number[] = []
   page.on('response', response => {
-    if (new URL(response.url()).pathname === pathname) statuses.push(response.status())
+    if (new URL(response.url()).pathname !== pathname) return
+    if (pagePathPrefix !== undefined && !page.url().includes(pagePathPrefix)) return
+    statuses.push(response.status())
   })
   return statuses
 }
@@ -254,12 +256,20 @@ test.describe('[Regular User] Client phone policy and cross-app SSO reauth', () 
         await api.dispose()
       }
 
+      // Scope to the security page's own query (a login-era landing 403 must
+      // not satisfy this poll); the pre-login attach stays because a restored
+      // /user/security landing fires the query during login itself.
+      const phoneStatuses = collectStatuses(page, '/api/user/phone', '/user/security')
       await loginPage.loginAsUser(USER_EMAIL, USER_PASSWORD, REALM_ID)
-      const phoneStatuses = collectStatuses(page, '/api/user/phone')
       await security.gotoSecurity(REALM_ID)
       await expect(security.securityTab, 'disabled must expose zero phone UI').toHaveCount(0)
       await expect(security.statusCard).toHaveCount(0)
-      expect(phoneStatuses, 'The phone status API must refuse a phone-disabled app').toContain(403)
+      // The route-level status query resolves 403 asynchronously after mount;
+      // the count assertions above pass while it is still in flight, so poll
+      // for the refusal instead of reading the collector once.
+      await expect
+        .poll(async () => [...phoneStatuses], { timeout: 10000 })
+        .toContain(403)
 
       expect(
         await getUserPhoneByEmail(USER_EMAIL, REALM_ID),
