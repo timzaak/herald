@@ -12,16 +12,18 @@ pub struct RetryStats {
     pub scanned: usize,
     pub reprocessed: usize,
     pub failed: usize,
+    pub capped: usize,
 }
 
 /// Reliability backstop for the ImmediateCancel role revoke (BE-D05): a webhook the API failed to
-/// process is eventually re-run, so a cancel/expire/refund can never permanently miss its revoke.
+/// process is retried and escalated for manual review if automatic retries are exhausted.
 /// Safe to run alongside `WebhookCompensationJob` — `reprocess_event` is idempotent.
 pub struct PaymentEventRetryJob {
     pg_pool: PgPool,
     processor: Arc<dyn WebhookEventProcessor>,
     batch_size: i64,
     backoff_secs: i64,
+    max_retries: i32,
 }
 
 impl PaymentEventRetryJob {
@@ -30,12 +32,14 @@ impl PaymentEventRetryJob {
         processor: Arc<dyn WebhookEventProcessor>,
         batch_size: i64,
         backoff_secs: i64,
+        max_retries: i32,
     ) -> Self {
         Self {
             pg_pool,
             processor,
             batch_size,
             backoff_secs,
+            max_retries,
         }
     }
 
@@ -58,11 +62,13 @@ impl PaymentEventRetryJob {
             WHERE processed = false
               AND event_type NOT LIKE 'iap\_%'
               AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+              AND retry_count < $2
             ORDER BY created_at
             LIMIT $1
             "#,
         )
         .bind(self.batch_size)
+        .bind(self.max_retries)
         .fetch_all(&self.pg_pool)
         .await?;
 
@@ -96,29 +102,48 @@ impl PaymentEventRetryJob {
                     stats.reprocessed = stats.reprocessed.saturating_add(1);
                 }
                 Err(e) => {
-                    // Back off without marking processed; the row stays eligible once next_retry_at elapses.
-                    warn!(
-                        payment_event_id = %id,
-                        realm_id = %realm_id,
-                        payment_provider = %payment_provider,
-                        event_type = %event_type,
-                        error = %e,
-                        backoff_secs = self.backoff_secs,
-                        "Reprocessing payment_event failed; scheduling retry"
-                    );
-                    if let Err(update_err) = sqlx::query(
-                        "UPDATE payment_event SET next_retry_at = NOW() + ($1 * INTERVAL '1 second') WHERE id = $2",
+                    // Only the worker crossing the limit escalates, even if sweeps overlap.
+                    match sqlx::query_scalar::<_, i32>(
+                        "UPDATE payment_event
+                         SET next_retry_at = NOW() + ($1 * INTERVAL '1 second'),
+                             retry_count = retry_count + 1
+                         WHERE id = $2 AND processed = false AND retry_count < $3
+                         RETURNING retry_count",
                     )
                     .bind(self.backoff_secs)
                     .bind(id)
-                    .execute(&self.pg_pool)
+                    .bind(self.max_retries)
+                    .fetch_optional(&self.pg_pool)
                     .await
                     {
-                        error!(
+                        Ok(Some(count)) if count == self.max_retries => {
+                            stats.capped = stats.capped.saturating_add(1);
+                            error!(
+                                needs_manual_review = true,
+                                payment_event_id = %id,
+                                realm_id = %realm_id,
+                                payment_provider = %payment_provider,
+                                event_type = %event_type,
+                                retry_count = count,
+                                error = %e,
+                                "Payment event retry limit reached, leaving event unprocessed"
+                            );
+                        }
+                        Ok(Some(_)) => warn!(
+                            payment_event_id = %id,
+                            realm_id = %realm_id,
+                            payment_provider = %payment_provider,
+                            event_type = %event_type,
+                            error = %e,
+                            backoff_secs = self.backoff_secs,
+                            "Reprocessing payment_event failed; scheduling retry"
+                        ),
+                        Ok(None) => {}
+                        Err(update_err) => error!(
                             payment_event_id = %id,
                             error = %update_err,
-                            "Failed to set next_retry_at backoff on failed payment_event"
-                        );
+                            "Failed to record payment_event retry failure"
+                        ),
                     }
                     stats.failed = stats.failed.saturating_add(1);
                 }
@@ -129,6 +154,7 @@ impl PaymentEventRetryJob {
             scanned = stats.scanned,
             reprocessed = stats.reprocessed,
             failed = stats.failed,
+            capped = stats.capped,
             "Payment event retry sweep completed"
         );
 

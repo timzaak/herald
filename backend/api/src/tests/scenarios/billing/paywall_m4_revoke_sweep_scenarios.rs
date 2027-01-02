@@ -413,6 +413,7 @@ mod tests {
             }),
             batch_size,
             backoff_secs,
+            10,
         )
     }
 
@@ -971,6 +972,78 @@ mod tests {
             count_payment_roles_by_source_id(ctx, user_id, &source_id).await,
             0,
             "no re-grant after terminal cancel: the canceled subscription must not re-grant the role"
+        );
+    }
+
+    #[test_context(RevokeSweepTestContext)]
+    #[tokio::test]
+    async fn test_payment_event_retry_job_escalates_once_without_starving_other_realms(
+        ctx: &mut RevokeSweepTestContext,
+    ) {
+        #[derive(Clone, Default)]
+        struct Log(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Log {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let pool = &ctx.app_state.pool;
+        sqlx::query(
+            "INSERT INTO payment_event
+                (realm_id, external_event_id, event_type, payload, retry_count, created_at)
+             VALUES ($1, 'poison', 'subscription.canceled', jsonb_build_object('id','poison'), 0, NOW() - INTERVAL '1 hour'),
+                    ('other', 'valid', 'subscription.canceled', jsonb_build_object('id','valid'), 1, NOW())",
+        )
+        .bind(&ctx._realm_id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // A one-row batch and no cooldown make an uncapped oldest event monopolize every sweep.
+        let job = PaymentEventRetryJob::new(
+            pool.clone(),
+            Arc::new(MockProcessor::with_fail_on("poison")),
+            1,
+            0,
+            2,
+        );
+        let log = Log::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::ERROR)
+            .with_writer(move || writer.clone())
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let first = job.run().await.unwrap();
+        assert_eq!((first.failed, first.capped), (1, 0));
+        assert!(!String::from_utf8_lossy(&log.0.lock().unwrap()).contains("needs_manual_review"));
+        let second = job.run().await.unwrap();
+        assert_eq!((second.failed, second.capped), (1, 1));
+        assert_eq!(job.run().await.unwrap().reprocessed, 1);
+        assert_eq!(job.run().await.unwrap().scanned, 0);
+        let logs = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert_eq!(
+            logs.matches("needs_manual_review=true").count(),
+            1,
+            "{logs}"
+        );
+
+        let rows: Vec<(String, bool, i32)> = sqlx::query_as(
+            "SELECT external_event_id, processed, retry_count FROM payment_event ORDER BY created_at",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            [("poison".into(), false, 2), ("valid".into(), true, 1)],
+            "manual review must preserve the missed revoke and allow another realm's retry to succeed"
         );
     }
 
